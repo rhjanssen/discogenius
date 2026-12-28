@@ -28,7 +28,7 @@ export interface PlexPlaylist {
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const LIST_TIMEOUT_MS = 120_000;
-const TRACK_PAGE = 2_000;
+const CONTAINER_PAGE = 2_000;
 const PLAYLIST_URI_CHUNK = 100;
 
 export function extractMusicBrainzIdFromPlexGuids(guid: string | undefined, guids: string[]): string | null {
@@ -133,8 +133,8 @@ export class PlexClient {
     await this.request("GET", `/library/sections/${encodedSection}/refresh?path=${encodedPath}`);
   }
 
-  async listArtists(sectionId: string): Promise<PlexLibraryItem[]> {
-    return this.listByType(sectionId, 8);
+  async listArtists(sectionId: string, options?: { isCancelled?: () => boolean }): Promise<PlexLibraryItem[]> {
+    return this.listByType(sectionId, 8, undefined, options);
   }
 
   async findArtistsByTitle(sectionId: string, title: string): Promise<PlexLibraryItem[]> {
@@ -143,39 +143,59 @@ export class PlexClient {
     return this.listByType(sectionId, 8, trimmed);
   }
 
-  async listAlbums(sectionId: string): Promise<PlexLibraryItem[]> {
-    return this.listByType(sectionId, 9);
+  async listAlbums(sectionId: string, options?: { isCancelled?: () => boolean }): Promise<PlexLibraryItem[]> {
+    return this.listByType(sectionId, 9, undefined, options);
   }
 
-  private async listByType(sectionId: string, type: 8 | 9, title?: string): Promise<PlexLibraryItem[]> {
+  private async listByType(
+    sectionId: string,
+    type: 8 | 9,
+    title?: string,
+    options?: { isCancelled?: () => boolean },
+  ): Promise<PlexLibraryItem[]> {
     const encodedSection = encodeURIComponent(sectionId);
-    const params = new URLSearchParams({ type: String(type), includeGuids: "1" });
-    if (title) params.set("title", title);
-    const data = await this.request<{
-      MediaContainer?: {
-        Metadata?: Array<{
-          ratingKey?: string | number;
-          title?: string;
-          guid?: string;
-          Guid?: Array<{ id?: string }>;
-        }>;
-      };
-    }>("GET", `/library/sections/${encodedSection}/all?${params.toString()}`, LIST_TIMEOUT_MS);
+    const out: PlexLibraryItem[] = [];
+    for (let start = 0; ; start += CONTAINER_PAGE) {
+      if (options?.isCancelled?.()) break;
+      const params = new URLSearchParams({
+        type: String(type),
+        includeGuids: "1",
+        "X-Plex-Container-Start": String(start),
+        "X-Plex-Container-Size": String(CONTAINER_PAGE),
+      });
+      if (title) params.set("title", title);
+      const data = await this.request<{
+        MediaContainer?: {
+          totalSize?: number;
+          Metadata?: Array<{
+            ratingKey?: string | number;
+            title?: string;
+            guid?: string;
+            Guid?: Array<{ id?: string }>;
+          }>;
+        };
+      }>("GET", `/library/sections/${encodedSection}/all?${params.toString()}`, LIST_TIMEOUT_MS);
 
-    const metadata = data?.MediaContainer?.Metadata ?? [];
-    return metadata
-      .filter((item) => item.ratingKey != null)
-      .map((item) => ({
-        ratingKey: String(item.ratingKey),
-        title: String(item.title ?? ""),
-        guid: String(item.guid ?? ""),
-        guids: normalizeGuids(item.Guid),
-      }));
+      const metadata = data?.MediaContainer?.Metadata ?? [];
+      for (const item of metadata) {
+        if (item.ratingKey == null) continue;
+        out.push({
+          ratingKey: String(item.ratingKey),
+          title: String(item.title ?? ""),
+          guid: String(item.guid ?? ""),
+          guids: normalizeGuids(item.Guid),
+        });
+      }
+      if (metadata.length === 0 || metadata.length < CONTAINER_PAGE) break;
+      const totalSize = data?.MediaContainer?.totalSize;
+      if (typeof totalSize === "number" && start + metadata.length >= totalSize) break;
+    }
+    return out;
   }
 
   /** Every track with the files behind it, page by page: a library can have hundreds of thousands. */
   async *tracks(sectionId: string): AsyncGenerator<PlexTrack> {
-    for (let start = 0; ; start += TRACK_PAGE) {
+    for (let start = 0; ; start += CONTAINER_PAGE) {
       const data = await this.request<{
         MediaContainer?: {
           Metadata?: Array<{
@@ -187,7 +207,7 @@ export class PlexClient {
         };
       }>(
         "GET",
-        `/library/sections/${encodeURIComponent(sectionId)}/all?type=10&X-Plex-Container-Start=${start}&X-Plex-Container-Size=${TRACK_PAGE}`,
+        `/library/sections/${encodeURIComponent(sectionId)}/all?type=10&X-Plex-Container-Start=${start}&X-Plex-Container-Size=${CONTAINER_PAGE}`,
         LIST_TIMEOUT_MS,
       );
       const page = data?.MediaContainer?.Metadata ?? [];
@@ -200,7 +220,7 @@ export class PlexClient {
           files: (track.Media ?? []).flatMap((media) => media.Part ?? []).flatMap((part) => part.file ?? []),
         };
       }
-      if (page.length < TRACK_PAGE) return;
+      if (page.length < CONTAINER_PAGE) return;
     }
   }
 

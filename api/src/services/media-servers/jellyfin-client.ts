@@ -87,16 +87,36 @@ export class JellyfinClient {
     });
   }
 
-  async listAlbums(): Promise<JellyfinAlbum[]> {
-    const data = await this.request<{
-      Items?: Array<{ Id?: string; Name?: string; Path?: string; ProviderIds?: Record<string, string | undefined> }>;
-    }>("GET", "/Items?Recursive=true&IncludeItemTypes=MusicAlbum&Fields=ProviderIds,Path", undefined, LIST_TIMEOUT_MS);
-    return (data?.Items ?? []).flatMap((item) => item.Id ? [{
-      id: item.Id,
-      name: String(item.Name ?? ""),
-      path: item.Path,
-      releaseMbid: item.ProviderIds?.MusicBrainzAlbum ?? null,
-    }] : []);
+  async listAlbums(options?: { isCancelled?: () => boolean }): Promise<JellyfinAlbum[]> {
+    const out: JellyfinAlbum[] = [];
+    for (let startIndex = 0; ; startIndex += ITEM_PAGE_SIZE) {
+      if (options?.isCancelled?.()) break;
+      const params = new URLSearchParams({
+        Recursive: "true",
+        IncludeItemTypes: "MusicAlbum",
+        Fields: "ProviderIds,Path",
+        StartIndex: String(startIndex),
+        Limit: String(ITEM_PAGE_SIZE),
+      });
+      const data = await this.request<{
+        Items?: Array<{ Id?: string; Name?: string; Path?: string; ProviderIds?: Record<string, string | undefined> }>;
+        TotalRecordCount?: number;
+      }>("GET", `/Items?${params.toString()}`, undefined, LIST_TIMEOUT_MS);
+      const page = data?.Items ?? [];
+      for (const item of page) {
+        if (!item.Id) continue;
+        out.push({
+          id: item.Id,
+          name: String(item.Name ?? ""),
+          path: item.Path,
+          releaseMbid: item.ProviderIds?.MusicBrainzAlbum ?? null,
+        });
+      }
+      if (page.length === 0 || page.length < ITEM_PAGE_SIZE) break;
+      const total = data?.TotalRecordCount;
+      if (typeof total === "number" && startIndex + page.length >= total) break;
+    }
+    return out;
   }
 
   /** Forget what it knows of the album and read the tags and NFO files again. */
@@ -121,9 +141,10 @@ export class JellyfinClient {
       }));
   }
 
-  async listAudioItems(): Promise<JellyfinAudioItem[]> {
+  async listAudioItems(options?: { isCancelled?: () => boolean }): Promise<JellyfinAudioItem[]> {
     const out: JellyfinAudioItem[] = [];
     for (let startIndex = 0; ; startIndex += ITEM_PAGE_SIZE) {
+      if (options?.isCancelled?.()) break;
       const params = new URLSearchParams({
         Recursive: "true",
         IncludeItemTypes: "Audio",

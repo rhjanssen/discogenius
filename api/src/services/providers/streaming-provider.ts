@@ -17,6 +17,8 @@ export interface ProviderCapabilities {
   videoPreviews: boolean;
   videoDownloads: boolean;
   artwork: boolean;
+  /** Animated album motion cover art (e.g., TIDAL videoCover, Apple editorialVideo). */
+  albumVideoCovers?: boolean;
   editorialMetadata: boolean;
   providerIds: boolean;
   spatialFormats?: string[];

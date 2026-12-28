@@ -350,6 +350,8 @@ export function parseMediaServersConfigContract(value: unknown): MediaServersCon
 export interface MediaServerComparisonContract {
   status: "never" | "running" | "done" | "failed";
   message: string;
+  /** Number of split or misidentified items found in the last completed comparison. */
+  repairableCount?: number;
 }
 
 export function parseMediaServerComparisonContract(value: unknown): MediaServerComparisonContract {
@@ -357,6 +359,9 @@ export function parseMediaServerComparisonContract(value: unknown): MediaServerC
   return {
     status: expectOneOf(record.status, ["never", "running", "done", "failed"], "comparison.status"),
     message: expectString(record.message, "comparison.message"),
+    ...(record.repairableCount !== undefined
+      ? { repairableCount: expectNumber(record.repairableCount, "comparison.repairableCount") }
+      : {}),
   };
 }
 

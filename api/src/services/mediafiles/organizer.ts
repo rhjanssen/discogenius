@@ -92,6 +92,16 @@ export function getAlbumVideoCoverName(albumCoverName: string): string {
   return `${parsedName.name}.mp4`;
 }
 
+export function providerSupportsAlbumVideoCovers(providerId: string | null | undefined): boolean {
+  const normalized = String(providerId || "").trim();
+  if (!normalized) return false;
+  try {
+    return streamingProviderManager.getStreamingProvider(normalized).capabilities?.albumVideoCovers === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Prefer the canonical Albums.video_cover id/URL. When missing (common after a
  * list-only artist scan that omitted motion art), ask the provider plugin and
@@ -116,7 +126,7 @@ export async function resolveAlbumVideoCoverForLibrary(options: {
 
   try {
     const provider = streamingProviderManager.getStreamingProvider(providerId);
-    if (typeof provider.getAlbum !== "function") {
+    if (provider.capabilities?.albumVideoCovers !== true || typeof provider.getAlbum !== "function") {
       return null;
     }
     const album = await provider.getAlbum(providerAlbumId);
@@ -2938,18 +2948,22 @@ export class OrganizerService {
         }
       }
 
-      const albumVideoCover: AlbumVideoCoverRequest | undefined = metadataConfig.save_album_cover ? {
-        artistId,
-        libraryId: raw.libraryId ?? null,
-        albumId: albumIds[0],
-        albumDir: targetAlbumDir,
-        libraryRoot: targetRoot,
-        storedVideoCover: canonicalAlbumForNaming?.videoCover || null,
-        provider: streamingProviderId,
-        providerAlbumId: albumIds[0],
-        releaseGroupMbid: jobReleaseGroupMbid || canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
-        releaseMbid: jobReleaseMbid || canonicalContext?.releaseMbid || null,
-      } : undefined;
+      const storedVideoCover = String(canonicalAlbumForNaming?.videoCover || "").trim() || null;
+      const albumVideoCover: AlbumVideoCoverRequest | undefined =
+        metadataConfig.save_album_cover && (Boolean(storedVideoCover) || providerSupportsAlbumVideoCovers(streamingProviderId))
+          ? {
+            artistId,
+            libraryId: raw.libraryId ?? null,
+            albumId: albumIds[0],
+            albumDir: targetAlbumDir,
+            libraryRoot: targetRoot,
+            storedVideoCover,
+            provider: streamingProviderId,
+            providerAlbumId: albumIds[0],
+            releaseGroupMbid: jobReleaseGroupMbid || canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
+            releaseMbid: jobReleaseMbid || canonicalContext?.releaseMbid || null,
+          }
+          : undefined;
 
       if (metadataConfig.save_nfo) {
         const artistNfoPath = path.join(artistDir, "artist.nfo");
@@ -3607,18 +3621,22 @@ export class OrganizerService {
         }
       }
 
-      const albumVideoCover: AlbumVideoCoverRequest | undefined = metadataConfig.save_album_cover ? {
-        artistId,
-        libraryId: raw.libraryId ?? null,
-        albumId: libraryAlbumId,
-        albumDir: targetAlbumDir,
-        libraryRoot: targetRoot,
-        storedVideoCover: canonicalAlbum?.videoCover || null,
-        provider: streamingProviderId,
-        providerAlbumId: albumId,
-        releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
-        releaseMbid: trackIdentity.canonicalReleaseMbid || null,
-      } : undefined;
+      const storedVideoCover = String(canonicalAlbum?.videoCover || "").trim() || null;
+      const albumVideoCover: AlbumVideoCoverRequest | undefined =
+        metadataConfig.save_album_cover && (Boolean(storedVideoCover) || providerSupportsAlbumVideoCovers(streamingProviderId))
+          ? {
+            artistId,
+            libraryId: raw.libraryId ?? null,
+            albumId: libraryAlbumId,
+            albumDir: targetAlbumDir,
+            libraryRoot: targetRoot,
+            storedVideoCover,
+            provider: streamingProviderId,
+            providerAlbumId: albumId,
+            releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
+            releaseMbid: trackIdentity.canonicalReleaseMbid || null,
+          }
+          : undefined;
 
       if (metadataConfig.save_nfo) {
         const artistNfoPath = path.join(artistDir, "artist.nfo");

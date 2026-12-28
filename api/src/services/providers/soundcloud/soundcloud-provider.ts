@@ -307,6 +307,7 @@ export class SoundCloudProvider implements StreamingProvider {
     videoPreviews: false,
     videoDownloads: false,
     artwork: true,
+    albumVideoCovers: false,
     editorialMetadata: false,
     providerIds: true,
     stereoQuality: "Up to lossy MP3/AAC (progressive or HLS)",

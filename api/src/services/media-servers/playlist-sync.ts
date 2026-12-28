@@ -35,6 +35,26 @@ export interface PlaylistSyncReport {
   errors: string[];
 }
 
+export interface PlaylistSyncOptions {
+  isCancelled?: () => boolean;
+  onProgress?: (progress: number, description: string) => void;
+  yieldToEventLoop?: () => Promise<void>;
+}
+
+function checkSyncCancelled(options?: PlaylistSyncOptions): void {
+  if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+}
+
+function createSyncProgressReporter(onProgress?: (progress: number, description: string) => void) {
+  let highest = 0;
+  return (progress: number, description: string) => {
+    if (!onProgress) return;
+    const clamped = Math.max(highest, Math.min(99, Math.round(progress)));
+    highest = clamped;
+    onProgress(clamped, description);
+  };
+}
+
 export const playlistSyncMarker = (key: { provider: string; category: string; listId: string }): string =>
   `${MANAGED_PLAYLIST_MARKER_PREFIX}${key.provider}:${key.category}:${key.listId}`;
 
@@ -245,24 +265,37 @@ function indexPlaylists<T>(
 function claimExistingPlaylist<T>(
   marker: string,
   title: string,
-  hasItems: boolean,
+  state: { hasLocalFiles: boolean; hasIndexedItems: boolean },
   index: { managedByMarker: Map<string, T[]>; unmarkedByTitle: Map<string, T[]> },
 ): { existing: T | undefined; duplicates: T[] } {
   const marked = index.managedByMarker.get(marker) ?? [];
   if (marked.length > 0) {
-    if (!hasItems) return { existing: undefined, duplicates: marked };
-    const [existing, ...duplicates] = marked;
-    return { existing, duplicates };
+    if (state.hasIndexedItems) {
+      const [existing, ...duplicates] = marked;
+      return { existing, duplicates };
+    }
+    // Keep existing server playlists untouched when local files exist but the server hasn't indexed them yet.
+    if (state.hasLocalFiles) {
+      return { existing: marked[0], duplicates: [] };
+    }
+    return { existing: undefined, duplicates: marked };
   }
-  if (!hasItems) return { existing: undefined, duplicates: [] };
+  if (!state.hasIndexedItems) return { existing: undefined, duplicates: [] };
   const unmarked = index.unmarkedByTitle.get(title);
   return { existing: unmarked?.shift(), duplicates: [] };
 }
 
-async function attemptPlaylist(report: PlaylistSyncReport, label: string, work: () => Promise<void>): Promise<void> {
+async function attemptPlaylist(
+  report: PlaylistSyncReport,
+  label: string,
+  work: () => Promise<void>,
+  options?: PlaylistSyncOptions,
+): Promise<void> {
+  checkSyncCancelled(options);
   try {
     await work();
   } catch (error) {
+    checkSyncCancelled(options);
     report.errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -277,12 +310,15 @@ async function scanMissingPlexFolders(
   sections: PlexSection[],
   folders: MediaServerFolder[],
   missingLocalFolders: Set<string>,
+  options?: PlaylistSyncOptions,
 ): Promise<void> {
   for (const localFolder of missingLocalFolders) {
+    checkSyncCancelled(options);
     const remote = toRemoteFolder(localFolder, folders);
     if (!remote) continue;
     for (const section of sections) {
       if (!section.locations.some((location) => isInside(remote, location))) continue;
+      checkSyncCancelled(options);
       await plex.scanFolder(section.key, remote).catch((error) => {
         console.warn(`[MediaServers] Plex could not scan ${remote}: ${error instanceof Error ? error.message : String(error)}`);
       });
@@ -290,33 +326,60 @@ async function scanMissingPlexFolders(
   }
 }
 
-async function syncPlexPlaylists(playlists: FollowedPlaylistForSync[]): Promise<PlaylistSyncReport> {
+async function syncPlexPlaylists(
+  playlists: FollowedPlaylistForSync[],
+  options?: PlaylistSyncOptions,
+): Promise<PlaylistSyncReport> {
   const report = emptyReport("plex");
+  const reportProgress = createSyncProgressReporter(options?.onProgress);
+  checkSyncCancelled(options);
+  reportProgress(5, "Loading Plex libraries");
+
   const config = getConfigSection("media_servers")!;
   const plex = new PlexClient(config.plex_url, config.plex_token);
   const folders = mediaServerFolders("plex", { enabledOnly: true });
   const sections = matchingPlexAudioSections(await plex.getSections(), folders);
+  checkSyncCancelled(options);
   if (sections.length === 0) {
     report.errors.push("No Plex music library matches the configured folders.");
     return report;
   }
 
   const trackByLocalPath = new Map<string, string>();
-  for (const section of sections) {
+  let tracksSeen = 0;
+  for (let sectionIdx = 0; sectionIdx < sections.length; sectionIdx++) {
+    const section = sections[sectionIdx];
+    const sectionBase = 10 + (40 * sectionIdx) / sections.length;
+    const sectionSpan = 40 / sections.length;
+    reportProgress(sectionBase, `Indexing Plex tracks in ${section.title}`);
     for await (const track of plex.tracks(section.key)) {
-      if (!track.ratingKey) continue;
-      for (const file of track.files) {
-        const local = toLocalFolder(file, folders);
-        if (!local || isRecycleBinPath(local)) continue;
-        trackByLocalPath.set(comparablePath(local), track.ratingKey);
+      checkSyncCancelled(options);
+      tracksSeen += 1;
+      if (track.ratingKey) {
+        for (const file of track.files) {
+          const local = toLocalFolder(file, folders);
+          if (!local || isRecycleBinPath(local)) continue;
+          trackByLocalPath.set(comparablePath(local), track.ratingKey);
+        }
+      }
+      if (tracksSeen % 1_000 === 0) {
+        reportProgress(
+          sectionBase + sectionSpan * Math.min(0.95, tracksSeen / (tracksSeen + 5_000)),
+          `Indexing Plex tracks in ${section.title} (${tracksSeen.toLocaleString()} scanned)`,
+        );
+        if (options?.yieldToEventLoop) await options.yieldToEventLoop();
       }
     }
+    if (options?.yieldToEventLoop) await options.yieldToEventLoop();
   }
+  reportProgress(50, `Indexed ${tracksSeen.toLocaleString()} Plex tracks`);
 
+  checkSyncCancelled(options);
   const [machineId, existingPlaylists] = await Promise.all([
     plex.getMachineIdentifier(),
     plex.listPlaylists(),
   ]);
+  checkSyncCancelled(options);
   const indexed = indexPlaylists<PlexPlaylist>(existingPlaylists, (playlist) => ({
     title: playlist.title,
     marker: playlist.summary,
@@ -326,10 +389,16 @@ async function syncPlexPlaylists(playlists: FollowedPlaylistForSync[]): Promise<
   const seenMarkers = new Set<string>();
   const missingFolders = new Set<string>();
 
-  for (const playlist of playlists) {
+  for (let index = 0; index < playlists.length; index++) {
+    checkSyncCancelled(options);
+    const playlist = playlists[index];
     const marker = playlistSyncMarker(playlist);
     seenMarkers.add(marker);
     const title = formatPlaylistTitle(playlist);
+    reportProgress(
+      55 + 35 * ((index + 1) / Math.max(1, playlists.length)),
+      `Syncing Plex playlist ${index + 1}/${playlists.length}: ${playlist.title}`,
+    );
     const ratingKeys: string[] = [];
     for (const filePath of playlist.filePaths) {
       const ratingKey = trackByLocalPath.get(comparablePath(filePath));
@@ -339,15 +408,23 @@ async function syncPlexPlaylists(playlists: FollowedPlaylistForSync[]): Promise<
         missingFolders.add(path.dirname(filePath));
       }
     }
-    const { existing, duplicates } = claimExistingPlaylist(marker, title, ratingKeys.length > 0, indexed);
+    const { existing, duplicates } = claimExistingPlaylist(
+      marker,
+      title,
+      { hasLocalFiles: playlist.filePaths.length > 0, hasIndexedItems: ratingKeys.length > 0 },
+      indexed,
+    );
     for (const duplicate of duplicates) {
       await attemptPlaylist(report, duplicate.title, async () => {
         await plex.deletePlaylist(duplicate.ratingKey);
         report.deleted += 1;
-      });
+      }, options);
     }
     await attemptPlaylist(report, title, async () => {
-      if (ratingKeys.length === 0) return;
+      if (ratingKeys.length === 0) {
+        if (existing) report.unchanged += 1;
+        return;
+      }
       if (!existing) {
         const createdKey = await plex.createPlaylist(title, machineId, ratingKeys);
         await plex.updatePlaylistMetadata(createdKey, { summary: marker });
@@ -370,7 +447,8 @@ async function syncPlexPlaylists(playlists: FollowedPlaylistForSync[]): Promise<
         });
       }
       report.updated += 1;
-    });
+    }, options);
+    if (options?.yieldToEventLoop) await options.yieldToEventLoop();
   }
 
   for (const [marker, staleList] of indexed.managedByMarker) {
@@ -379,11 +457,14 @@ async function syncPlexPlaylists(playlists: FollowedPlaylistForSync[]): Promise<
       await attemptPlaylist(report, stale.title, async () => {
         await plex.deletePlaylist(stale.ratingKey);
         report.deleted += 1;
-      });
+      }, options);
     }
   }
 
-  if (missingFolders.size > 0) await scanMissingPlexFolders(plex, sections, folders, missingFolders);
+  if (missingFolders.size > 0) {
+    reportProgress(95, `Requesting Plex scan for ${missingFolders.size} unindexed folder(s)`);
+    await scanMissingPlexFolders(plex, sections, folders, missingFolders, options);
+  }
   return report;
 }
 
@@ -399,23 +480,38 @@ async function resolveJellyfinUserId(jellyfin: JellyfinClient): Promise<string |
   }
 }
 
-async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Promise<PlaylistSyncReport> {
+async function syncJellyfinPlaylists(
+  playlists: FollowedPlaylistForSync[],
+  options?: PlaylistSyncOptions,
+): Promise<PlaylistSyncReport> {
   const report = emptyReport("jellyfin");
+  const reportProgress = createSyncProgressReporter(options?.onProgress);
+  checkSyncCancelled(options);
+  reportProgress(10, "Loading Jellyfin audio items and playlists");
+
   const config = getConfigSection("media_servers")!;
   const jellyfin = new JellyfinClient(config.jellyfin_url, config.jellyfin_api_key);
   const folders = mediaServerFolders("jellyfin", { enabledOnly: true });
   const [userId, audioItems, existingPlaylists] = await Promise.all([
     resolveJellyfinUserId(jellyfin),
-    jellyfin.listAudioItems(),
+    jellyfin.listAudioItems({ isCancelled: options?.isCancelled }),
     jellyfin.listPlaylists(),
   ]);
+  checkSyncCancelled(options);
 
   const itemByLocalPath = new Map<string, string>();
-  for (const item of audioItems) {
+  for (let i = 0; i < audioItems.length; i++) {
+    const item = audioItems[i];
     const local = toLocalFolder(item.path, folders);
-    if (!local || isRecycleBinPath(local)) continue;
-    itemByLocalPath.set(comparablePath(local), item.id);
+    if (local && !isRecycleBinPath(local)) {
+      itemByLocalPath.set(comparablePath(local), item.id);
+    }
+    if ((i + 1) % 5_000 === 0) {
+      checkSyncCancelled(options);
+      if (options?.yieldToEventLoop) await options.yieldToEventLoop();
+    }
   }
+  reportProgress(50, `Indexed ${itemByLocalPath.size.toLocaleString()} Jellyfin tracks`);
 
   const indexed = indexPlaylists<JellyfinPlaylist>(existingPlaylists, (playlist) => ({
     title: playlist.name,
@@ -426,10 +522,16 @@ async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Prom
   const seenMarkers = new Set<string>();
   const missingFolders = new Set<string>();
 
-  for (const playlist of playlists) {
+  for (let index = 0; index < playlists.length; index++) {
+    checkSyncCancelled(options);
+    const playlist = playlists[index];
     const marker = playlistSyncMarker(playlist);
     seenMarkers.add(marker);
     const title = formatPlaylistTitle(playlist);
+    reportProgress(
+      55 + 35 * ((index + 1) / Math.max(1, playlists.length)),
+      `Syncing Jellyfin playlist ${index + 1}/${playlists.length}: ${playlist.title}`,
+    );
     const itemIds: string[] = [];
     for (const filePath of playlist.filePaths) {
       const itemId = itemByLocalPath.get(comparablePath(filePath));
@@ -439,15 +541,23 @@ async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Prom
         missingFolders.add(path.dirname(filePath));
       }
     }
-    const { existing, duplicates } = claimExistingPlaylist(marker, title, itemIds.length > 0, indexed);
+    const { existing, duplicates } = claimExistingPlaylist(
+      marker,
+      title,
+      { hasLocalFiles: playlist.filePaths.length > 0, hasIndexedItems: itemIds.length > 0 },
+      indexed,
+    );
     for (const duplicate of duplicates) {
       await attemptPlaylist(report, duplicate.name, async () => {
         await jellyfin.deleteItem(duplicate.id);
         report.deleted += 1;
-      });
+      }, options);
     }
     await attemptPlaylist(report, title, async () => {
-      if (itemIds.length === 0) return;
+      if (itemIds.length === 0) {
+        if (existing) report.unchanged += 1;
+        return;
+      }
       if (!existing) {
         const createdId = await jellyfin.createPlaylist(title, itemIds, userId);
         await jellyfin.updateItemMetadata(createdId, { Overview: marker }, userId);
@@ -475,7 +585,8 @@ async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Prom
         }, userId);
       }
       report.updated += 1;
-    });
+    }, options);
+    if (options?.yieldToEventLoop) await options.yieldToEventLoop();
   }
 
   for (const [marker, staleList] of indexed.managedByMarker) {
@@ -484,7 +595,7 @@ async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Prom
       await attemptPlaylist(report, stale.name, async () => {
         await jellyfin.deleteItem(stale.id);
         report.deleted += 1;
-      });
+      }, options);
     }
   }
 
@@ -492,6 +603,8 @@ async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Prom
     .map((folder) => toRemoteFolder(folder, folders))
     .filter((folder): folder is string => Boolean(folder));
   if (remoteMissing.length > 0) {
+    checkSyncCancelled(options);
+    reportProgress(95, `Notifying Jellyfin about ${remoteMissing.length} unindexed folder(s)`);
     await jellyfin.notifyFoldersChanged(remoteMissing).catch((error) => {
       console.warn(`[MediaServers] Jellyfin could not be told about playlist folders: ${error instanceof Error ? error.message : String(error)}`);
     });
@@ -502,26 +615,37 @@ async function syncJellyfinPlaylists(playlists: FollowedPlaylistForSync[]): Prom
 export async function syncPlaylistsToMediaServer(
   server: MediaServer,
   playlists: FollowedPlaylistForSync[] = loadFollowedPlaylistFiles(),
+  options?: PlaylistSyncOptions,
 ): Promise<PlaylistSyncReport> {
-  return server === "plex" ? syncPlexPlaylists(playlists) : syncJellyfinPlaylists(playlists);
+  return server === "plex" ? syncPlexPlaylists(playlists, options) : syncJellyfinPlaylists(playlists, options);
 }
 
 export async function syncMediaServerPlaylists(
   server?: MediaServer,
-  options?: { isCancelled?: () => boolean; yieldToEventLoop?: () => Promise<void> },
+  options?: PlaylistSyncOptions,
 ): Promise<PlaylistSyncReport[]> {
   const targets: MediaServer[] = server ? [server] : ["plex", "jellyfin"];
   const enabled = targets.filter(isServerEnabled);
   if (enabled.length === 0) return [];
+  const reportProgress = createSyncProgressReporter(options?.onProgress);
+  checkSyncCancelled(options);
+  reportProgress(5, "Loading followed playlists");
   const playlists = loadFollowedPlaylistFiles();
   const reports: PlaylistSyncReport[] = [];
-  for (const target of enabled) {
-    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+  for (let i = 0; i < enabled.length; i++) {
+    const target = enabled[i];
+    checkSyncCancelled(options);
     if (options?.yieldToEventLoop) await options.yieldToEventLoop();
+    const serverBase = 10 + (85 * i) / enabled.length;
+    const serverSpan = 85 / enabled.length;
     try {
-      reports.push(await syncPlaylistsToMediaServer(target, playlists));
+      reports.push(await syncPlaylistsToMediaServer(target, playlists, {
+        isCancelled: options?.isCancelled,
+        yieldToEventLoop: options?.yieldToEventLoop,
+        onProgress: (pct, description) => reportProgress(serverBase + (serverSpan * pct) / 100, description),
+      }));
     } catch (error) {
-      if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+      checkSyncCancelled(options);
       const report = emptyReport(target);
       report.errors.push(error instanceof Error ? error.message : String(error));
       reports.push(report);
