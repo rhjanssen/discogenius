@@ -2195,3 +2195,149 @@ test("computeExpectedPath caps inline video filenames to 255 bytes while preserv
   assert.ok(Buffer.byteLength(baseName, "utf8") <= 255, `Expected <= 255 bytes, got ${Buffer.byteLength(baseName, "utf8")}`);
   assert.ok(baseName.endsWith("-video.mp4"), `Expected -video.mp4 suffix, got ${baseName}`);
 });
+
+test("rebindFilesToMonitoredEditionsAsync commits multi-file rebinds and recording follows in one scan:rebind-monitored-editions grant", async () => {
+  const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+  const { db } = dbModule;
+
+  const artistMbid = "11111111-1111-4111-8111-111111111111";
+  const rgMbid = "22222222-2222-4222-8222-222222222222";
+  const relWrongMbid = "33333333-3333-4333-8333-333333333333";
+  const relPathMbid = "44444444-4444-4444-8444-444444444444";
+  const rec1Mbid = "55555555-5555-4555-8555-555555555551";
+  const rec2Mbid = "55555555-5555-4555-8555-555555555552";
+  const rec3Mbid = "55555555-5555-4555-8555-555555555553";
+  const rec3NewMbid = "55555555-5555-4555-8555-555555555554";
+  const trk1Wrong = "66666666-6666-4666-8666-666666666661";
+  const trk2Wrong = "66666666-6666-4666-8666-666666666662";
+  const trk1Path = "66666666-6666-4666-8666-666666666663";
+  const trk2Path = "66666666-6666-4666-8666-666666666664";
+  const trk3Path = "66666666-6666-4666-8666-666666666665";
+
+  const { metadataId: artistMetadataId } = seedCatalogArtist({ mbid: artistMbid, name: "Rebind Gate Artist" });
+
+  db.prepare("INSERT INTO Albums (mbid, artist_mbid, artist_metadata_id, title) VALUES (?, ?, ?, ?)")
+    .run(rgMbid, artistMbid, artistMetadataId, "Rebind Gate Album");
+  const rgId = (db.prepare("SELECT id FROM Albums WHERE mbid = ?").get(rgMbid) as { id: number }).id;
+
+  db.prepare("INSERT INTO AlbumEditions (mbid, release_group_mbid, release_group_id, artist_mbid, artist_metadata_id, title, media_count, track_count) VALUES (?, ?, ?, ?, ?, ?, 1, 3)")
+    .run(relWrongMbid, rgMbid, rgId, artistMbid, artistMetadataId, "Wrong Edition");
+  db.prepare("INSERT INTO AlbumEditions (mbid, release_group_mbid, release_group_id, artist_mbid, artist_metadata_id, title, media_count, track_count) VALUES (?, ?, ?, ?, ?, ?, 1, 3)")
+    .run(relPathMbid, rgMbid, rgId, artistMbid, artistMetadataId, "Path Edition");
+  const relWrongId = (db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get(relWrongMbid) as { id: number }).id;
+  const relPathId = (db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get(relPathMbid) as { id: number }).id;
+
+  const libraryId = seedLibraryReleaseSelection({
+    key: "rebind-gate",
+    releaseGroupMbid: rgMbid,
+    releaseMbid: relWrongMbid,
+    monitored: true,
+    spatial: false,
+  });
+
+  const insertRec = db.prepare("INSERT INTO Recordings (mbid, title, artist_mbid, is_video) VALUES (?, ?, ?, 0)");
+  insertRec.run(rec1Mbid, "Track One", artistMbid);
+  insertRec.run(rec2Mbid, "Track Two", artistMbid);
+  insertRec.run(rec3Mbid, "Track Three", artistMbid);
+  insertRec.run(rec3NewMbid, "Track Three Relinked", artistMbid);
+  const recId = (mbid: string) => (db.prepare("SELECT id FROM Recordings WHERE mbid = ?").get(mbid) as { id: number }).id;
+
+  const insertTrack = db.prepare(`
+    INSERT INTO Tracks (mbid, release_mbid, album_edition_id, recording_mbid, recording_id, title, medium_position, position)
+    VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+  `);
+  insertTrack.run(trk1Wrong, relWrongMbid, relWrongId, rec1Mbid, recId(rec1Mbid), "Track One", 1);
+  insertTrack.run(trk2Wrong, relWrongMbid, relWrongId, rec2Mbid, recId(rec2Mbid), "Track Two", 2);
+  insertTrack.run(trk1Path, relPathMbid, relPathId, rec1Mbid, recId(rec1Mbid), "Track One", 1);
+  insertTrack.run(trk2Path, relPathMbid, relPathId, rec2Mbid, recId(rec2Mbid), "Track Two", 2);
+  insertTrack.run(trk3Path, relPathMbid, relPathId, rec3Mbid, recId(rec3Mbid), "Track Three", 3);
+  const trackId = (mbid: string) => (db.prepare("SELECT id FROM Tracks WHERE mbid = ?").get(mbid) as { id: number }).id;
+
+  const folder = path.join(configModule.Config.getMusicPath(), "Rebind Gate Artist", `Rebind Gate Album {mbid-${relPathMbid}}`);
+  const insertFile = db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, library_id, release_group_id, album_edition_id, track_id, recording_id,
+      file_type, library_slot, library_root, file_path, relative_path, filename, extension,
+      canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid
+    ) VALUES (?, ?, ?, ?, ?, ?, 'track', 'stereo', 'music', ?, ?, ?, 'flac', ?, ?, ?, ?)
+  `);
+  const file1 = path.join(folder, "01 - Track One.flac");
+  const file2 = path.join(folder, "02 - Track Two.flac");
+  const file3 = path.join(folder, "03 - Track Three.flac");
+  insertFile.run(artistMetadataId, libraryId, rgId, relWrongId, trackId(trk1Wrong), recId(rec1Mbid), file1, path.relative(configModule.Config.getMusicPath(), file1), "01 - Track One.flac", rgMbid, relWrongMbid, trk1Wrong, rec1Mbid);
+  insertFile.run(artistMetadataId, libraryId, rgId, relWrongId, trackId(trk2Wrong), recId(rec2Mbid), file2, path.relative(configModule.Config.getMusicPath(), file2), "02 - Track Two.flac", rgMbid, relWrongMbid, trk2Wrong, rec2Mbid);
+  insertFile.run(artistMetadataId, libraryId, rgId, relPathId, trackId(trk3Path), recId(rec3Mbid), file3, path.relative(configModule.Config.getMusicPath(), file3), "03 - Track Three.flac", rgMbid, relPathMbid, trk3Path, rec3Mbid);
+
+  // Case 1: two files rebound from wrong edition to the path's edition in ONE labeled grant.
+  resetSqliteWriteMutexStatsForTests();
+  const rebindResult = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditionsAsync(artistMbid);
+  assert.equal(rebindResult.rebound, 2);
+
+  const diag1 = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
+  assert.equal(diag1["scan:rebind-monitored-editions"], 1, `expected 1 scan:rebind-monitored-editions grant, got ${JSON.stringify(diag1)}`);
+  assert.equal(diag1["sql:UPDATE TrackFiles"] ?? 0, 0, `expected 0 sql:UPDATE TrackFiles grants, got ${JSON.stringify(diag1)}`);
+
+  const bound = db.prepare("SELECT album_edition_id, track_id, canonical_release_mbid, canonical_track_mbid FROM TrackFiles WHERE file_path IN (?, ?) ORDER BY file_path")
+    .all(file1, file2) as Array<{ album_edition_id: number; track_id: number; canonical_release_mbid: string; canonical_track_mbid: string }>;
+  assert.deepEqual(bound, [
+    { album_edition_id: relPathId, track_id: trackId(trk1Path), canonical_release_mbid: relPathMbid, canonical_track_mbid: trk1Path },
+    { album_edition_id: relPathId, track_id: trackId(trk2Path), canonical_release_mbid: relPathMbid, canonical_track_mbid: trk2Path },
+  ]);
+
+  // Case 2: clean rerun acquires 0 write-gate grants.
+  resetSqliteWriteMutexStatsForTests();
+  const noopResult = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditionsAsync(artistMbid);
+  assert.equal(noopResult.rebound, 0);
+  assert.equal(sqliteWriteMutexDiagnostics().grants, 0);
+
+  // Case 3: track recording relink runs inside the same labeled grant (zero sql:UPDATE TrackFiles).
+  db.prepare("UPDATE Tracks SET recording_id = ?, recording_mbid = ? WHERE id = ?")
+    .run(recId(rec3NewMbid), rec3NewMbid, trackId(trk3Path));
+  resetSqliteWriteMutexStatsForTests();
+  await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditionsAsync(artistMbid);
+  const diag3 = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
+  assert.equal(diag3["scan:rebind-monitored-editions"], 1, `expected 1 scan:rebind-monitored-editions grant for follow, got ${JSON.stringify(diag3)}`);
+  assert.equal(diag3["sql:UPDATE TrackFiles"] ?? 0, 0, `expected 0 sql:UPDATE TrackFiles grants for follow, got ${JSON.stringify(diag3)}`);
+  assert.deepEqual(
+    db.prepare("SELECT recording_id, canonical_recording_mbid FROM TrackFiles WHERE file_path = ?").get(file3),
+    { recording_id: recId(rec3NewMbid), canonical_recording_mbid: rec3NewMbid },
+  );
+});
+
+test("pruneDuplicateTrackedAssetsAsync gates duplicate removal under scan:prune-duplicates and skips the gate when clean", async () => {
+  const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+  const { db } = dbModule;
+
+  const artistMbid = "77777777-7777-4777-8777-777777777777";
+  const rgMbid = "88888888-8888-4888-8888-888888888888";
+  seedCatalogArtist({ mbid: artistMbid, name: "Prune Gate Artist" });
+
+  // No duplicates -> 0 grants.
+  resetSqliteWriteMutexStatsForTests();
+  const cleanResult = await libraryFilesModule.LibraryFilesService.pruneDuplicateTrackedAssetsAsync(artistMbid);
+  assert.equal(cleanResult.removed, 0);
+  assert.equal(sqliteWriteMutexDiagnostics().grants, 0);
+
+  const coverDir = path.join(configModule.Config.getMusicPath(), "Prune Gate Artist", "Album");
+  const coverPath = path.join(coverDir, "cover.jpg");
+  // Two distinct file_path strings that resolve to the same physical cover file (duplicate DB alias).
+  const coverAliasPath = `${coverDir}${path.sep}.${path.sep}cover.jpg`;
+  const insertMeta = db.prepare(`
+    INSERT INTO MetadataFiles (
+      artist_id, canonical_release_group_mbid, type, file_type, library_root, library_slot,
+      file_path, relative_path, extension
+    ) VALUES (?, ?, 'AlbumImage', 'cover', 'music', 'stereo', ?, ?, 'jpg')
+  `);
+  insertMeta.run(artistMbid, rgMbid, coverPath, "Prune Gate Artist/Album/cover.jpg");
+  insertMeta.run(artistMbid, rgMbid, coverAliasPath, "Prune Gate Artist/Album/cover.jpg");
+
+  resetSqliteWriteMutexStatsForTests();
+  const pruneResult = await libraryFilesModule.LibraryFilesService.pruneDuplicateTrackedAssetsAsync(artistMbid);
+  assert.equal(pruneResult.removed, 1);
+  const diag = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
+  assert.equal(diag["scan:prune-duplicates"], 1, `expected 1 scan:prune-duplicates grant, got ${JSON.stringify(diag)}`);
+  assert.equal(
+    (db.prepare("SELECT COUNT(*) AS n FROM MetadataFiles WHERE artist_id = ?").get(artistMbid) as { n: number }).n,
+    1,
+  );
+});

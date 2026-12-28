@@ -939,7 +939,8 @@ export class ServarrMetadataService {
     const releases = (detail.Releases || []).map(release => ({
       ...release, Tracks: normalizeEditionTracks(release.Id, release.Tracks),
     }));
-    collectCatalogRedirects(releases.flatMap(release => release.Tracks));
+    const allReleaseTracks = releases.flatMap((release) => release.Tracks);
+    const allRecordingRedirects = collectCatalogRedirects(allReleaseTracks).recordings;
     const trackEditions = new Map<string, string>();
     for (const release of releases) for (const track of release.Tracks) {
       const previous = trackEditions.get(track.Id);
@@ -1152,6 +1153,132 @@ export class ServarrMetadataService {
       }
     }
 
+    const compareBinary = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+    const resolveCarriedValue = (incoming: string | null, stored: string | null | undefined): string | null =>
+      incoming === null ? (stored ?? null) : (incoming === "" ? null : incoming);
+
+    // Pre-diff AlbumEditions outside the write gate so unchanged editions do
+    // not touch cold AlbumEditions pages while holding release-group-header.
+    type StoredEditionRow = {
+      mbid: string;
+      title: string | null;
+      status: string | null;
+      country: string | null;
+      date: string | null;
+      barcode: string | null;
+      disambiguation: string | null;
+      media_count: number | null;
+      track_count: number | null;
+      label: string | null;
+      media: string | null;
+      old_foreign_ids: string | null;
+      catalog_numbers: string | null;
+      asin: string | null;
+      script: string | null;
+      language: string | null;
+    };
+    const releaseMbids = Array.from(new Set(releases.map((release) => release.Id))).sort(compareBinary);
+    const storedEditions = new Map<string, StoredEditionRow>();
+    if (releaseMbids.length > 0) {
+      const rows = db.prepare(`
+        SELECT mbid, title, status, country, date, barcode, disambiguation,
+          media_count, track_count, label, media, old_foreign_ids,
+          catalog_numbers, asin, script, language
+        FROM AlbumEditions WHERE mbid IN ${SQL_JSON_LIST}
+      `).all(jsonList(releaseMbids)) as StoredEditionRow[];
+      for (const row of rows) storedEditions.set(row.mbid, row);
+    }
+    const editionsToWrite: Array<{
+      id: string;
+      title: string;
+      status: string | null;
+      country: string;
+      date: string | null;
+      barcode: string | null;
+      disambiguation: string | null;
+      mediaCount: number;
+      trackCount: number;
+      label: string;
+      media: string;
+      oldForeignIds: string;
+      catalogNumbers: string | null;
+      asin: string | null;
+      script: string | null;
+      language: string | null;
+    }> = [];
+    for (const release of releases) {
+      const rawRelease = release as Record<string, any>;
+      const title = release.Title;
+      const status = release.Status || null;
+      const country = JSON.stringify(release.Country || []);
+      const date = release.ReleaseDate || null;
+      const barcode = release.Barcode ?? rawRelease.barcode ?? null;
+      const disambiguation = release.Disambiguation || null;
+      const mediaCount = release.MediaCount ?? release.MediumCount ?? (release.Media || []).length;
+      const trackCount = release.TrackCount ?? (release.Tracks || []).length;
+      const label = JSON.stringify(release.Label ?? rawRelease.label ?? []);
+      const media = JSON.stringify(release.Media ?? rawRelease.media ?? []);
+      const oldForeignIds = JSON.stringify(rawRelease.OldIds ?? rawRelease.oldids ?? []);
+      const catalogNumbers = carriedReleaseColumn(rawRelease, "CatalogNumbers");
+      const asin = carriedReleaseColumn(rawRelease, "Asin");
+      const script = carriedReleaseColumn(rawRelease, "Script");
+      const language = carriedReleaseColumn(rawRelease, "Language");
+      const stored = storedEditions.get(release.Id);
+      const differs = !stored
+        || (stored.title ?? null) !== (title ?? null)
+        || (stored.status ?? null) !== status
+        || (stored.country ?? null) !== country
+        || (stored.date ?? null) !== date
+        || (stored.barcode ?? null) !== (barcode ?? stored.barcode ?? null)
+        || (stored.disambiguation ?? null) !== disambiguation
+        || (stored.media_count ?? null) !== mediaCount
+        || (stored.track_count ?? null) !== trackCount
+        || (stored.label ?? null) !== label
+        || (stored.media ?? null) !== media
+        || (stored.old_foreign_ids ?? null) !== oldForeignIds
+        || (stored.catalog_numbers ?? null) !== resolveCarriedValue(catalogNumbers, stored.catalog_numbers)
+        || (stored.asin ?? null) !== resolveCarriedValue(asin, stored.asin)
+        || (stored.script ?? null) !== resolveCarriedValue(script, stored.script)
+        || (stored.language ?? null) !== resolveCarriedValue(language, stored.language);
+      if (!differs) continue;
+      editionsToWrite.push({
+        id: release.Id,
+        title,
+        status,
+        country,
+        date,
+        barcode,
+        disambiguation,
+        mediaCount,
+        trackCount,
+        label,
+        media,
+        oldForeignIds,
+        catalogNumbers,
+        asin,
+        script,
+        language,
+      });
+      storedEditions.set(release.Id, {
+        mbid: release.Id,
+        title,
+        status,
+        country,
+        date,
+        barcode: barcode ?? stored?.barcode ?? null,
+        disambiguation,
+        media_count: mediaCount,
+        track_count: trackCount,
+        label,
+        media,
+        old_foreign_ids: oldForeignIds,
+        catalog_numbers: stored ? resolveCarriedValue(catalogNumbers, stored.catalog_numbers) : catalogNumbers,
+        asin: stored ? resolveCarriedValue(asin, stored.asin) : asin,
+        script: stored ? resolveCarriedValue(script, stored.script) : script,
+        language: stored ? resolveCarriedValue(language, stored.language) : language,
+      });
+    }
+
     // Release group + its release rows are bounded and share one transaction —
     // the smallest atomic unit here, since a release row referencing an Albums
     // row that was never written is not a state any reader should observe.
@@ -1178,27 +1305,26 @@ export class ServarrMetadataService {
         );
         MusicBrainzArtistCreditService.ensurePrimaryScope(releaseGroupMbid, ownerArtistMbid, ownerArtistName);
 
-        for (const release of releases) {
-          const rawRelease = release as Record<string, any>;
+        for (const edition of editionsToWrite) {
           insertRelease.run(
-            release.Id,
+            edition.id,
             releaseGroupMbid,
             ownerArtistMbid,
-            release.Title,
-            release.Status || null,
-            JSON.stringify(release.Country || []),
-            release.ReleaseDate || null,
-            release.Barcode ?? rawRelease.barcode ?? null,
-            release.Disambiguation || null,
-            release.MediaCount ?? release.MediumCount ?? (release.Media || []).length,
-            release.TrackCount ?? (release.Tracks || []).length,
-            JSON.stringify(release.Label ?? rawRelease.label ?? []),
-            JSON.stringify(release.Media ?? rawRelease.media ?? []),
-            JSON.stringify(rawRelease.OldIds ?? rawRelease.oldids ?? []),
-            carriedReleaseColumn(rawRelease, "CatalogNumbers"),
-            carriedReleaseColumn(rawRelease, "Asin"),
-            carriedReleaseColumn(rawRelease, "Script"),
-            carriedReleaseColumn(rawRelease, "Language"),
+            edition.title,
+            edition.status,
+            edition.country,
+            edition.date,
+            edition.barcode,
+            edition.disambiguation,
+            edition.mediaCount,
+            edition.trackCount,
+            edition.label,
+            edition.media,
+            edition.oldForeignIds,
+            edition.catalogNumbers,
+            edition.asin,
+            edition.script,
+            edition.language,
           );
         }
       })();
@@ -1253,6 +1379,35 @@ export class ServarrMetadataService {
         track.DurationMs,
       );
     };
+    // Fetch all referenced canonical and redirect-old recordings in one sorted
+    // pass per release group so multi-edition albums avoid repeated random B-tree
+    // seeks across the Recordings index.
+    type StoredRecordingRow = {
+      mbid: string;
+      title: string | null;
+      length_ms: number | null;
+      disambiguation: string | null;
+      isrcs: string | null;
+      is_video: number | null;
+      artist_mbid: string | null;
+    };
+    const allRecordingLookupMbids = Array.from(new Set([
+      ...allReleaseTracks.map((track) => track.RecordingId),
+      ...allRecordingRedirects.keys(),
+    ])).sort(compareBinary);
+    const storedRecordings = new Map<string, StoredRecordingRow>();
+    if (allRecordingLookupMbids.length > 0) {
+      const rows = db.prepare(`
+        SELECT mbid, title, length_ms, disambiguation, isrcs, is_video, artist_mbid
+        FROM Recordings WHERE mbid IN ${SQL_JSON_LIST}
+      `).all(jsonList(allRecordingLookupMbids)) as StoredRecordingRow[];
+      for (const row of rows) storedRecordings.set(row.mbid, row);
+    }
+    const existingRedirectOldMbids = new Set<string>();
+    for (const oldMbid of allRecordingRedirects.keys()) {
+      if (storedRecordings.has(oldMbid)) existingRedirectOldMbids.add(oldMbid);
+    }
+
     const editionGroups = groupConnectedEditions(db, releases);
     // One connected edition group per transaction, same as chunk size 1.
     // A credit, relation, video-match, or audio/video identity collision rolls
@@ -1263,35 +1418,10 @@ export class ServarrMetadataService {
     for (const editions of editionGroups) {
       const groupTracks = editions.flatMap((release) => release.Tracks);
       const releaseIds = editions.map((release) => release.Id);
-      const recordingMbids = [...new Set(groupTracks.map((track) => track.RecordingId))];
       const trackMbids = [...new Set(groupTracks.map((track) => track.Id))];
 
       // Diff recordings, tracks, redirects, and follow-ups outside the write
       // gate so cold HDD SELECTs do not stall concurrent writers.
-      const storedRecordings = new Map<string, {
-        mbid: string;
-        title: string | null;
-        length_ms: number | null;
-        disambiguation: string | null;
-        isrcs: string | null;
-        is_video: number | null;
-        artist_mbid: string | null;
-      }>();
-      if (recordingMbids.length > 0) {
-        const rows = db.prepare(`
-          SELECT mbid, title, length_ms, disambiguation, isrcs, is_video, artist_mbid
-          FROM Recordings WHERE mbid IN ${SQL_JSON_LIST}
-        `).all(jsonList(recordingMbids)) as Array<{
-          mbid: string;
-          title: string | null;
-          length_ms: number | null;
-          disambiguation: string | null;
-          isrcs: string | null;
-          is_video: number | null;
-          artist_mbid: string | null;
-        }>;
-        for (const row of rows) storedRecordings.set(row.mbid, row);
-      }
       const recordingsToWrite: LidarrTrack[] = [];
       for (const track of groupTracks) {
         const facts = normalizeRecordingFacts(track);
@@ -1320,20 +1450,21 @@ export class ServarrMetadataService {
         });
       }
 
-      const recordingRedirects = collectCatalogRedirects(groupTracks).recordings;
-      const existingRedirectOldMbids = recordingRedirects.size > 0
-        ? new Set(
-            db.prepare(`SELECT mbid FROM Recordings WHERE mbid IN ${SQL_JSON_LIST}`)
-              .pluck()
-              .all(jsonList(Array.from(recordingRedirects.keys()))) as string[],
-          )
-        : new Set<string>();
-      const redirectsNeeded = existingRedirectOldMbids.size > 0;
-      const existingRedirectTargetMbids = new Set<string>();
-      for (const oldMbid of existingRedirectOldMbids) {
-        const target = recordingRedirects.get(oldMbid);
-        if (target) existingRedirectTargetMbids.add(target);
+      const groupRedirectOldMbids = new Set<string>();
+      const groupRedirectTargetMbids = new Set<string>();
+      if (existingRedirectOldMbids.size > 0) {
+        for (const track of groupTracks) {
+          const aliases = track.OldRecordingIds;
+          if (!aliases) continue;
+          for (const oldMbid of aliases) {
+            if (!existingRedirectOldMbids.has(oldMbid)) continue;
+            groupRedirectOldMbids.add(oldMbid);
+            const target = allRecordingRedirects.get(oldMbid);
+            if (target) groupRedirectTargetMbids.add(target);
+          }
+        }
       }
+      const redirectsNeeded = groupRedirectOldMbids.size > 0;
 
       const storedTracksByMbid = new Map<string, {
         id: number;
@@ -1480,10 +1611,10 @@ export class ServarrMetadataService {
       if (redirectsNeeded) {
         for (const release of editions) {
           const incomingTouchesRedirect = release.Tracks.some((track) =>
-            existingRedirectTargetMbids.has(track.RecordingId)
-            || Boolean(track.OldRecordingIds?.some((oldMbid) => existingRedirectOldMbids.has(oldMbid))));
+            groupRedirectTargetMbids.has(track.RecordingId)
+            || Boolean(track.OldRecordingIds?.some((oldMbid) => groupRedirectOldMbids.has(oldMbid))));
           const storedTouchesRedirect = (storedTracksByRelease.get(release.Id) ?? []).some((row) =>
-            existingRedirectOldMbids.has(row.recording_mbid));
+            groupRedirectOldMbids.has(row.recording_mbid));
           if (incomingTouchesRedirect || storedTouchesRedirect) {
             editionsNeedingRedirect.add(release.Id);
           }
@@ -1606,6 +1737,13 @@ export class ServarrMetadataService {
         }
       }
       if (committedRedirects) {
+        for (const track of atomicGroupTracks) {
+          if (!track.OldRecordingIds) continue;
+          for (const oldMbid of track.OldRecordingIds) {
+            existingRedirectOldMbids.delete(oldMbid);
+            storedRecordings.delete(oldMbid);
+          }
+        }
         try {
           await reconcilePendingVideoMediaCoverFolders();
         } catch (error) {

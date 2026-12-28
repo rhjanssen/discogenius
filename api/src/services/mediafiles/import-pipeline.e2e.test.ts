@@ -489,6 +489,13 @@ test("one track of an album nobody monitors is filed, and its artist joins the l
 });
 
 test("an import files audio without lyric or supplement lookups and queues them for the files it placed", async () => {
+  // Prior tidal imports in this file should have coalesced into a single queued
+  // EnrichImportedFiles row; clear it before FOURTH so this test inspects only FOURTH.
+  const priorQueued = dbModule.db.prepare("SELECT payload FROM commands WHERE name = 'EnrichImportedFiles' AND status = 'queued'")
+    .all() as Array<{ payload: string }>;
+  assert.equal(priorQueued.length, 1, "prior same-provider imports should coalesce into one queued EnrichImportedFiles row");
+  dbModule.db.prepare("DELETE FROM commands WHERE name = 'EnrichImportedFiles' AND status = 'queued'").run();
+
   const FOURTH = album("fourth", "Fourth Album");
   seed(FOURTH);
   const config = configModule.readConfig();
