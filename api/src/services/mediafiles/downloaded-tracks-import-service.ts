@@ -1774,8 +1774,13 @@ export class DownloadedTracksImportService {
                 assertImportedAudioTagsApplied(retagResult, `${type} ${providerId}`);
             }
             cancellationCheckpoint("after applying audio tag rules");
-            if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig) || metadataConfig.save_lyrics
-                || qualityConfig.embed_lyrics || organizeResult.albumVideoCover) {
+            if (shouldQueueImportEnrichment({
+                metadataConfig,
+                qualityConfig,
+                provider,
+                type,
+                albumVideoCover: organizeResult.albumVideoCover,
+            })) {
                 await withSqliteWriteGate(() => CommandQueueManager.push(CommandNames.EnrichImportedFiles, {
                     title: [resolved?.title ?? job.payload.title, resolved?.artist ?? job.payload.artist].filter(Boolean).join(" by "),
                     fileIds: importedFileIds,
@@ -2033,17 +2038,44 @@ export class DownloadedTracksImportService {
 }
 
 
+function needsTagSupplementRefresh(metadataConfig: ReturnType<typeof Config.getMetadataConfig>): boolean {
+    return (metadataConfig.write_audio_tags_policy ?? "no") !== "no"
+        || metadataConfig.embed_replaygain !== false;
+}
+
+export function shouldQueueImportEnrichment(options: {
+    metadataConfig: ReturnType<typeof Config.getMetadataConfig>;
+    qualityConfig: ReturnType<typeof Config.getQualityConfig>;
+    provider: string | null | undefined;
+    type: string;
+    albumVideoCover?: unknown;
+}): boolean {
+    const wantsSupplements = Boolean(options.provider)
+        && (options.type === "album" || options.type === "track")
+        && needsTagSupplementRefresh(options.metadataConfig);
+    const wantsLyrics = Boolean(options.metadataConfig.save_lyrics || options.qualityConfig.embed_lyrics);
+    return wantsSupplements || wantsLyrics || Boolean(options.albumVideoCover);
+}
+
 /**
  * Network extras for files an import already filed: provider tag supplements,
  * lyrics and the animated album cover. Each tolerates provider failure; the
  * audio stays filed either way. Re-running converges: sidecars that exist are
- * kept and the retag writes the same tags.
+ * kept and the retag writes the same tags only when new DB facts or
+ * embeddable lyrics arrived.
  */
 export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): Promise<void> {
     const fileIds = payload.fileIds;
-    if (payload.provider && (payload.albumProviderIds.length > 0 || payload.trackProviderIds.length > 0)) {
+    const metadataConfig = Config.getMetadataConfig();
+    const qualityConfig = Config.getQualityConfig();
+    let supplementsChanged = 0;
+    if (
+        needsTagSupplementRefresh(metadataConfig)
+        && payload.provider
+        && (payload.albumProviderIds.length > 0 || payload.trackProviderIds.length > 0)
+    ) {
         try {
-            await ProviderTrackTagSupplementService.refresh({
+            supplementsChanged = await ProviderTrackTagSupplementService.refresh({
                 providerId: payload.provider,
                 albumProviderIds: payload.albumProviderIds,
                 trackProviderIds: payload.trackProviderIds,
@@ -2056,18 +2088,25 @@ export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): 
         await OrganizerService.saveAlbumVideoCover(payload.albumVideoCover);
     }
     let lyricResult: TrackLyricsMaterializeResult | null = null;
-    try {
-        lyricResult = await TrackLyricsMaterializer.materializeForFileIds(fileIds);
-    } catch (error) {
-        console.warn(`[ImportEnrichment] Lyrics failed for ${fileIds.length} imported file(s):`, error);
+    if (metadataConfig.save_lyrics || qualityConfig.embed_lyrics) {
+        try {
+            lyricResult = await TrackLyricsMaterializer.materializeForFileIds(fileIds);
+        } catch (error) {
+            console.warn(`[ImportEnrichment] Lyrics failed for ${fileIds.length} imported file(s):`, error);
+        }
     }
-    const metadataConfig = Config.getMetadataConfig();
-    const qualityConfig = Config.getQualityConfig();
-    if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig)) {
-        const retagResult = await AudioTagService.apply(fileIds, {
+    const embeddableLyricFileIds = qualityConfig.embed_lyrics === true && lyricResult
+        ? fileIds.filter((id) => lyricResult!.lyricsByFileId.get(id) != null)
+        : [];
+    if (
+        isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig)
+        && (supplementsChanged > 0 || embeddableLyricFileIds.length > 0)
+    ) {
+        const retagFileIds = supplementsChanged > 0 ? fileIds : embeddableLyricFileIds;
+        const retagResult = await AudioTagService.apply(retagFileIds, {
             lyricsByFileId: lyricResult?.lyricsByFileId,
         });
-        assertImportedAudioTagsApplied(retagResult, `${fileIds.length} imported file(s)`);
+        assertImportedAudioTagsApplied(retagResult, `${retagFileIds.length} imported file(s)`);
     }
 }
 
