@@ -498,6 +498,21 @@ export async function computeFileSha256(filePath: string): Promise<string | null
   }
 }
 
+export type PreparedLibraryFileUpsert = {
+  artistMetadataId: number;
+  canonicalIdentity: LibraryFileIdentity;
+  matchingLibraries: Array<{ id: number; name: string; root_path: string }>;
+  existingPathRow: ExistingLibraryFileIdentity | null;
+  catalogIds: {
+    release_group_id: number | null;
+    album_edition_id: number | null;
+    track_id: number | null;
+    recording_id: number | null;
+  };
+  sourceProviderItemId: number | null;
+  sourceProviderItemIdResolved: boolean;
+};
+
 export type LibraryFileUpsertParams = {
   artistId: string;
   libraryId?: number | null;
@@ -530,6 +545,8 @@ export type LibraryFileUpsertParams = {
   preloadedCoverLinks?: PreloadedMediaCoverSidecarLinks;
   /** Prechecked path existence from `prepareTrackedAssetWrite` (avoids `fs.existsSync` inside the write gate). */
   existingPaths?: ReadonlyMap<string, boolean>;
+  /** Pre-resolved DB lookups from `prepareLibraryFileUpsert` so the write gate runs pure writes. */
+  preResolved?: PreparedLibraryFileUpsert;
   fileHash?: string | null;
   managedTagFingerprint?: string | null;
   replaygainTrackGain?: number | null;
@@ -2182,6 +2199,93 @@ export class LibraryFilesService {
     return { fileStat, preloadedCoverLinks, existingPaths };
   }
 
+  private static findMatchingLibraries(libraryRoot: string): Array<{ id: number; name: string; root_path: string }> {
+    const targetRoot = normalizeComparablePath(libraryRoot);
+    return (db.prepare(`
+      SELECT id, name, root_path
+      FROM Libraries
+      ORDER BY id
+    `).all() as Array<{ id: number; name: string; root_path: string }>).filter((library) =>
+      normalizeComparablePath(library.root_path) === targetRoot
+    );
+  }
+
+  private static findExistingTrackFileByPath(filePath: string): ExistingLibraryFileIdentity | undefined {
+    return db.prepare(`
+      SELECT id, library_id, artist_metadata_id, NULL AS album_id, provider_id AS media_id, file_path, relative_path, library_root, file_type, quality
+      FROM TrackFiles
+      WHERE file_path = ?
+      LIMIT 1
+    `).get(filePath) as ExistingLibraryFileIdentity | undefined;
+  }
+
+  private static resolveCatalogIds(canonicalIdentity: LibraryFileIdentity): PreparedLibraryFileUpsert["catalogIds"] {
+    return db.prepare(`
+      SELECT
+        (SELECT id FROM Albums WHERE mbid = ?) AS release_group_id,
+        (SELECT id FROM AlbumEditions WHERE mbid = ?) AS album_edition_id,
+        (SELECT id FROM Tracks WHERE mbid = ?) AS track_id,
+        (SELECT id FROM Recordings WHERE mbid = ?) AS recording_id
+    `).get(
+      canonicalIdentity.canonicalReleaseGroupMbid,
+      canonicalIdentity.canonicalReleaseMbid,
+      canonicalIdentity.canonicalTrackMbid,
+      canonicalIdentity.canonicalRecordingMbid,
+    ) as PreparedLibraryFileUpsert["catalogIds"];
+  }
+
+  /**
+   * Resolve catalog, library, existing-path, and source-provider lookups
+   * outside any SQLite write gate so `upsertLibraryFile` can commit pure writes.
+   */
+  static prepareLibraryFileUpsert(
+    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "preResolved">,
+  ): PreparedLibraryFileUpsert {
+    if (!String(params.artistId || "").trim()) {
+      throw new Error(`Cannot persist ${params.filePath}: artist id is required`);
+    }
+    const artistMetadataId = requireArtistMetadataId(params.artistId);
+    const canonicalIdentity = resolveLibraryFileIdentity(params);
+    const matchingLibraries = this.findMatchingLibraries(params.libraryRoot);
+    if (this.isTrackedAssetFileType(params.fileType)) {
+      return {
+        artistMetadataId,
+        canonicalIdentity,
+        matchingLibraries,
+        existingPathRow: null,
+        catalogIds: {
+          release_group_id: null,
+          album_edition_id: null,
+          track_id: null,
+          recording_id: null,
+        },
+        sourceProviderItemId: null,
+        sourceProviderItemIdResolved: false,
+      };
+    }
+
+    const existingPathRow = this.findExistingTrackFileByPath(params.filePath) ?? null;
+    const catalogIds = this.resolveCatalogIds(canonicalIdentity);
+    const explicitSource = normalizeSourceProvider(params.sourceProvider) || null;
+    const sourceProviderItemId = explicitSource && !isNonProviderSource(explicitSource)
+      ? this.resolveSourceProviderItemId(
+        params.sourceProvider,
+        canonicalIdentity.providerEntityType,
+        canonicalIdentity.providerId,
+      )
+      : null;
+
+    return {
+      artistMetadataId,
+      canonicalIdentity,
+      matchingLibraries,
+      existingPathRow,
+      catalogIds,
+      sourceProviderItemId,
+      sourceProviderItemIdResolved: true,
+    };
+  }
+
   static upsertLibraryFile(params: LibraryFileUpsertParams) {
     const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath)
       ?? params.libraryRoot;
@@ -2201,21 +2305,15 @@ export class LibraryFilesService {
     if (!String(params.artistId || "").trim()) {
       throw new Error(`Cannot persist ${params.filePath}: artist id is required`);
     }
-    const artistMetadataId = requireArtistMetadataId(params.artistId);
+    const preResolved = params.preResolved;
+    const artistMetadataId = preResolved?.artistMetadataId ?? requireArtistMetadataId(params.artistId);
 
     const relativePath = path.relative(params.libraryRoot, params.filePath);
     const filename = path.basename(params.filePath);
     const extension = path.extname(params.filePath).replace(".", "");
     const expectedPath = params.expectedPath || params.filePath;
-    const canonicalIdentity = resolveLibraryFileIdentity(params);
-    const targetRoot = normalizeComparablePath(params.libraryRoot);
-    const matchingLibraries = (db.prepare(`
-      SELECT id, name, root_path
-      FROM Libraries
-      ORDER BY id
-    `).all() as Array<{ id: number; name: string; root_path: string }>).filter((library) =>
-      normalizeComparablePath(library.root_path) === targetRoot
-    );
+    const canonicalIdentity = preResolved?.canonicalIdentity ?? resolveLibraryFileIdentity(params);
+    const matchingLibraries = preResolved?.matchingLibraries ?? this.findMatchingLibraries(params.libraryRoot);
     const requestedLibraryId = params.libraryId == null ? null : Number(params.libraryId);
     /**
      * The library that owns the root the file is actually in wins.
@@ -2330,30 +2428,11 @@ export class LibraryFilesService {
       return insertedId;
     }
 
-    const existingPathRow = db.prepare(`
-      SELECT id, library_id, artist_metadata_id, NULL AS album_id, provider_id AS media_id, file_path, relative_path, library_root, file_type, quality
-      FROM TrackFiles
-      WHERE file_path = ?
-      LIMIT 1
-    `).get(params.filePath) as ExistingLibraryFileIdentity | undefined;
+    const existingPathRow = preResolved !== undefined
+      ? (preResolved.existingPathRow ?? undefined)
+      : this.findExistingTrackFileByPath(params.filePath);
 
-    const catalogIds = db.prepare(`
-      SELECT
-        (SELECT id FROM Albums WHERE mbid = ?) AS release_group_id,
-        (SELECT id FROM AlbumEditions WHERE mbid = ?) AS album_edition_id,
-        (SELECT id FROM Tracks WHERE mbid = ?) AS track_id,
-        (SELECT id FROM Recordings WHERE mbid = ?) AS recording_id
-    `).get(
-      canonicalIdentity.canonicalReleaseGroupMbid,
-      canonicalIdentity.canonicalReleaseMbid,
-      canonicalIdentity.canonicalTrackMbid,
-      canonicalIdentity.canonicalRecordingMbid,
-    ) as {
-      release_group_id: number | null;
-      album_edition_id: number | null;
-      track_id: number | null;
-      recording_id: number | null;
-    };
+    const catalogIds = preResolved?.catalogIds ?? this.resolveCatalogIds(canonicalIdentity);
 
     const fileSize = params.fileStat?.size ?? null;
     const modifiedAt = params.fileStat?.modifiedAt ?? null;
@@ -2571,11 +2650,13 @@ export class LibraryFilesService {
     const explicitSource = normalizeSourceProvider(params.sourceProvider) || null;
     const sourceProvider = explicitSource ?? "unknown";
     const providerItemId = explicitSource && !isNonProviderSource(explicitSource)
-      ? this.resolveSourceProviderItemId(
-        params.sourceProvider,
-        canonicalIdentity.providerEntityType,
-        canonicalIdentity.providerId,
-      )
+      ? (preResolved?.sourceProviderItemIdResolved
+        ? preResolved.sourceProviderItemId
+        : this.resolveSourceProviderItemId(
+          params.sourceProvider,
+          canonicalIdentity.providerEntityType,
+          canonicalIdentity.providerId,
+        ))
       : null;
 
     const insert = db.prepare(`
@@ -2703,9 +2784,11 @@ export class LibraryFilesService {
           WHEN (TrackFiles.file_size IS NOT excluded.file_size OR TrackFiles.modified_at IS NOT excluded.modified_at) THEN NULL
           ELSE TrackFiles.lyrics_state
         END
+      WHERE TrackFiles.library_id IS NULL OR TrackFiles.library_id = excluded.library_id
+      RETURNING id
     `);
 
-    insert.run(
+    const persistedRow = insert.get(
       artistMetadataId,
       libraryId,
       catalogIds.release_group_id,
@@ -2755,7 +2838,22 @@ export class LibraryFilesService {
       params.replaygainAlbumGain ?? null,
       params.replaygainAlbumPeak ?? null,
       params.flacLevel8Checked ?? null,
-    );
+    ) as { id: number } | undefined;
+
+    if (!persistedRow) {
+      const conflictRow = db.prepare(`
+        SELECT id, library_id FROM TrackFiles WHERE file_path = ? LIMIT 1
+      `).get(params.filePath) as { id: number; library_id: number | null } | undefined;
+      if (conflictRow?.library_id != null && conflictRow.library_id !== libraryId) {
+        throw new Error(
+          `Playable file ${params.filePath} already belongs to library ${conflictRow.library_id}`,
+        );
+      }
+      throw new Error(
+        `TrackFiles upsert for ${params.filePath} completed without a resolvable row`,
+      );
+    }
+    const insertedId = persistedRow.id;
 
     if (params.removeFromUnmapped !== false) {
       db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(params.filePath);
@@ -2774,21 +2872,6 @@ export class LibraryFilesService {
         providerId: canonicalIdentity.providerId,
       });
     }
-
-    // SQLite leaves `last_insert_rowid()` unchanged when ON CONFLICT takes the
-    // UPDATE branch. A previous, unrelated insert can therefore make
-    // the statement result's `lastInsertRowid` identify the wrong TrackFiles
-    // row. Resolve the
-    // operation result from the unique path this statement just persisted.
-    const persistedRow = db.prepare(`
-      SELECT id FROM TrackFiles WHERE file_path = ? LIMIT 1
-    `).get(params.filePath) as { id: number } | undefined;
-    if (!persistedRow) {
-      throw new Error(
-        `TrackFiles upsert for ${params.filePath} completed without a resolvable row`,
-      );
-    }
-    const insertedId = persistedRow.id;
 
     if (!existingPathRow) {
       this.emitFileAdded({
