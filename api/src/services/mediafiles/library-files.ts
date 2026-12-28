@@ -547,6 +547,8 @@ export type LibraryFileUpsertParams = {
   existingPaths?: ReadonlyMap<string, boolean>;
   /** Pre-resolved stored paths from `prepareTrackedAssetWrite` (avoids `resolveStoredLibraryPath`'s `fs.existsSync` inside the write gate). */
   resolvedPaths?: ReadonlyMap<string, string>;
+  /** Precomputed expected paths from `prepareTrackedAssetWrite` (avoids `computeExpectedPath` and uncached case-sensitivity probes inside the write gate). */
+  expectedPaths?: ReadonlyMap<number, string | null>;
   /** Pre-resolved DB lookups from `prepareLibraryFileUpsert` so the write gate runs pure writes. */
   preResolved?: PreparedLibraryFileUpsert;
   fileHash?: string | null;
@@ -2158,15 +2160,37 @@ export class LibraryFilesService {
     return { resolvedPath: filePath, exists: false };
   }
 
+  private static selectTrackedAssetIdentityRows(
+    tableName: ExtraFileTableName,
+    identity: { sql: string; values: Array<string | null> },
+  ): TrackedAssetRow[] {
+    const fileTypeSelect = tableName === "LyricFiles" ? "'lyrics' AS file_type" : "file_type AS file_type";
+    return db.prepare(`
+      SELECT id AS id,
+        track_file_id,
+        artist_id AS artist_metadata_id,
+        COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
+        COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
+        file_path AS file_path,
+        relative_path AS relative_path,
+        library_root AS library_root,
+        ${fileTypeSelect},
+        extension AS extension,
+        expected_path AS expected_path,
+        last_updated AS verified_at,
+        last_updated AS modified_at,
+        added AS created_at
+      FROM ${tableName}
+      WHERE ${identity.sql}
+      ORDER BY id DESC
+    `).all(...identity.values) as TrackedAssetRow[];
+  }
+
   private static async prestatTrackedAssetRows(
-    rows: ReadonlyArray<{
-      file_path: string;
-      relative_path: string | null;
-      library_root: string | null;
-      expected_path?: string | null;
-    }>,
+    rows: ReadonlyArray<TrackedAssetRow>,
     existingPaths: Map<string, boolean>,
     resolvedPaths: Map<string, string>,
+    expectedPaths: Map<number, string | null>,
     pathsToWarm: Set<string>,
   ): Promise<void> {
     for (const row of rows) {
@@ -2192,9 +2216,13 @@ export class LibraryFilesService {
       pathsToWarm.add(resolved);
       pathsToWarm.add(path.dirname(resolved));
       pathsToWarm.add(row.file_path);
-      if (row.expected_path) {
-        pathsToWarm.add(row.expected_path);
-        pathsToWarm.add(path.dirname(row.expected_path));
+      if (!expectedPaths.has(row.id)) {
+        const expectedPath = row.expected_path || this.computeExpectedPath(row).expectedPath || null;
+        expectedPaths.set(row.id, expectedPath);
+        if (expectedPath) {
+          pathsToWarm.add(expectedPath);
+          pathsToWarm.add(path.dirname(expectedPath));
+        }
       }
     }
   }
@@ -2220,12 +2248,13 @@ export class LibraryFilesService {
   }
 
   static async prepareTrackedAssetWrite(
-    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths">,
+    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths">,
   ): Promise<{
     fileStat: LibraryFileStat | null;
     preloadedCoverLinks?: PreloadedMediaCoverSidecarLinks;
     existingPaths: Map<string, boolean>;
     resolvedPaths: Map<string, string>;
+    expectedPaths: Map<number, string | null>;
   }> {
     const fileStat = await readLibraryFileStat(params.filePath);
     const rawRelativePath = path.relative(params.libraryRoot, params.filePath);
@@ -2245,6 +2274,7 @@ export class LibraryFilesService {
       [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: rawRelativePath }), selfResolution.resolvedPath],
       [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: storedRelativePath }), selfResolution.resolvedPath],
     ]);
+    const expectedPaths = new Map<number, string | null>();
     const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath) ?? params.libraryRoot;
     const libraryRoots = (db.prepare("SELECT root_path FROM Libraries").pluck().all() as Array<string | null>)
       .filter((root): root is string => Boolean(root));
@@ -2260,7 +2290,7 @@ export class LibraryFilesService {
     ]);
     if (!this.isTrackedAssetFileType(params.fileType)) {
       await warmCaseSensitivityCache(pathsToWarm);
-      return { fileStat, existingPaths, resolvedPaths };
+      return { fileStat, existingPaths, resolvedPaths, expectedPaths };
     }
 
     const canonicalIdentity = resolveLibraryFileIdentity(params);
@@ -2321,21 +2351,12 @@ export class LibraryFilesService {
       providerId: canonicalIdentity.providerId,
     });
     if (identity) {
-      const siblingRows = db.prepare(`
-        SELECT file_path, relative_path, library_root, expected_path
-        FROM ${tableName}
-        WHERE ${identity.sql}
-      `).all(...identity.values) as Array<{
-        file_path: string;
-        relative_path: string | null;
-        library_root: string | null;
-        expected_path: string | null;
-      }>;
-      await this.prestatTrackedAssetRows(siblingRows, existingPaths, resolvedPaths, pathsToWarm);
+      const siblingRows = this.selectTrackedAssetIdentityRows(tableName, identity);
+      await this.prestatTrackedAssetRows(siblingRows, existingPaths, resolvedPaths, expectedPaths, pathsToWarm);
     }
 
     await warmCaseSensitivityCache(pathsToWarm);
-    return { fileStat, preloadedCoverLinks, existingPaths, resolvedPaths };
+    return { fileStat, preloadedCoverLinks, existingPaths, resolvedPaths, expectedPaths };
   }
 
   private static findMatchingLibraries(libraryRoot: string): Array<{ id: number; name: string; root_path: string }> {
@@ -2534,6 +2555,7 @@ export class LibraryFilesService {
         providerId: canonicalIdentity.providerId,
         existingPaths,
         resolvedPaths: params.resolvedPaths,
+        expectedPaths: params.expectedPaths,
       });
 
       if (!existingSidecarRow) {
@@ -3056,11 +3078,13 @@ export class LibraryFilesService {
     right: TrackedAssetRow,
     existingPaths?: ReadonlyMap<string, boolean>,
     resolvedPaths?: ReadonlyMap<string, string>,
+    expectedPaths?: ReadonlyMap<number, string | null>,
   ): number {
     const score = (row: TrackedAssetRow) => {
       const resolvedPath = this.resolveTrackedAssetPath(row, resolvedPaths, existingPaths);
-      const computedExpectedPath =
-        row.expected_path || this.computeExpectedPath(row).expectedPath || null;
+      const computedExpectedPath = expectedPaths?.has(row.id)
+        ? expectedPaths.get(row.id)!
+        : (row.expected_path || this.computeExpectedPath(row).expectedPath || null);
       const normalizedExpected = computedExpectedPath ? normalizeResolvedPath(computedExpectedPath) : "";
       const normalizedResolvedPath = normalizeResolvedPath(resolvedPath);
       const normalizedStoredPath = normalizeResolvedPath(row.file_path);
@@ -3107,6 +3131,7 @@ export class LibraryFilesService {
     providerId?: string | null;
     existingPaths?: ReadonlyMap<string, boolean>;
     resolvedPaths?: ReadonlyMap<string, string>;
+    expectedPaths?: ReadonlyMap<number, string | null>;
   }): { removed: number } {
     const tableName = isLyricExtraFileType(params.fileType) ? "LyricFiles" :
                       isMetadataExtraFileType(params.fileType) ? "MetadataFiles" : "ExtraFiles";
@@ -3116,27 +3141,7 @@ export class LibraryFilesService {
       return { removed: 0 };
     }
 
-    const fileTypeSelect = tableName === "LyricFiles" ? "'lyrics' AS file_type" : "file_type AS file_type";
-
-    const rows = db.prepare(`
-      SELECT id AS id,
-        track_file_id,
-        artist_id AS artist_metadata_id,
-        COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
-        COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
-        file_path AS file_path,
-        relative_path AS relative_path,
-        library_root AS library_root,
-        ${fileTypeSelect},
-        extension AS extension,
-        expected_path AS expected_path,
-        last_updated AS verified_at,
-        last_updated AS modified_at,
-        added AS created_at
-      FROM ${tableName}
-      WHERE ${identity.sql}
-      ORDER BY id DESC
-    `).all(...identity.values) as TrackedAssetRow[];
+    const rows = this.selectTrackedAssetIdentityRows(tableName, identity);
 
     if (rows.length <= 1) {
       return { removed: 0 };
@@ -3157,7 +3162,7 @@ export class LibraryFilesService {
       }
       let removed = 0;
       for (const group of copies.values()) {
-        removed += this.removeDuplicateTrackedAssetRows(tableName, group, params.existingPaths, params.resolvedPaths);
+        removed += this.removeDuplicateTrackedAssetRows(tableName, group, params.existingPaths, params.resolvedPaths, params.expectedPaths);
       }
       return { removed };
     }
@@ -3175,7 +3180,7 @@ export class LibraryFilesService {
 
     let removed = 0;
     for (const group of byDirectory.values()) {
-      removed += this.removeDuplicateTrackedAssetRows(tableName, group, params.existingPaths, params.resolvedPaths);
+      removed += this.removeDuplicateTrackedAssetRows(tableName, group, params.existingPaths, params.resolvedPaths, params.expectedPaths);
     }
     if (removed > 0) {
       console.log(`[${tableName}] Removed ${removed} duplicate tracked ${params.fileType} file(s) for artist ${params.artistId}.`);
@@ -3188,13 +3193,14 @@ export class LibraryFilesService {
     rows: TrackedAssetRow[],
     existingPaths?: ReadonlyMap<string, boolean>,
     resolvedPaths?: ReadonlyMap<string, string>,
+    expectedPaths?: ReadonlyMap<number, string | null>,
   ): number {
     if (rows.length <= 1) {
       return 0;
     }
 
     const [keep, ...remove] = [...rows].sort((left, right) =>
-      this.compareTrackedAssets(left, right, existingPaths, resolvedPaths),
+      this.compareTrackedAssets(left, right, existingPaths, resolvedPaths, expectedPaths),
     );
     const keepResolvedPath = normalizeResolvedPath(this.resolveTrackedAssetPath(keep, resolvedPaths, existingPaths));
 
@@ -3331,29 +3337,21 @@ export class LibraryFilesService {
       const chunk = groups.slice(index, index + this.DUPLICATE_PRUNE_CHUNK_SIZE);
       const existingPaths = new Map<string, boolean>();
       const resolvedPaths = new Map<string, string>();
+      const expectedPaths = new Map<number, string | null>();
       const pathsToWarm = new Set<string>();
 
       for (const group of chunk) {
         const identity = this.getSidecarIdentity(group.tableName, group);
         if (!identity) continue;
-        const rows = db.prepare(`
-          SELECT file_path, relative_path, library_root, expected_path
-          FROM ${group.tableName}
-          WHERE ${identity.sql}
-        `).all(...identity.values) as Array<{
-          file_path: string;
-          relative_path: string | null;
-          library_root: string | null;
-          expected_path: string | null;
-        }>;
-        await this.prestatTrackedAssetRows(rows, existingPaths, resolvedPaths, pathsToWarm);
+        const rows = this.selectTrackedAssetIdentityRows(group.tableName, identity);
+        await this.prestatTrackedAssetRows(rows, existingPaths, resolvedPaths, expectedPaths, pathsToWarm);
       }
       await warmCaseSensitivityCache(pathsToWarm);
 
       totalRemoved += await withSqliteWriteGate(() => db.transaction(() => {
         let removed = 0;
         for (const group of chunk) {
-          removed += this.enforceTrackedAssetIdentity({ ...group, existingPaths, resolvedPaths }).removed;
+          removed += this.enforceTrackedAssetIdentity({ ...group, existingPaths, resolvedPaths, expectedPaths }).removed;
         }
         return removed;
       })(), "scan:prune-duplicates");
