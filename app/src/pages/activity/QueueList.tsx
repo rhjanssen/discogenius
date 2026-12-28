@@ -22,12 +22,16 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowClockwise24Regular,
+  ArrowUp24Regular,
+  CheckmarkCircle24Regular,
   Delete24Regular,
   MusicNote224Regular,
   Video24Regular,
   ArrowDownload24Regular,
   MoreHorizontal24Regular,
   ArrowClockwise24Filled,
+  ArrowUp24Filled,
+  CheckmarkCircle24Filled,
   Delete24Filled,
   MusicNote224Filled,
   Video24Filled,
@@ -69,6 +73,8 @@ import {
 } from "./queueReorder";
 
 const ArrowClockwise24 = bundleIcon(ArrowClockwise24Filled, ArrowClockwise24Regular);
+const ArrowUp24 = bundleIcon(ArrowUp24Filled, ArrowUp24Regular);
+const CheckmarkCircle24 = bundleIcon(CheckmarkCircle24Filled, CheckmarkCircle24Regular);
 const Delete24 = bundleIcon(Delete24Filled, Delete24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
 const Video24 = bundleIcon(Video24Filled, Video24Regular);
@@ -1099,25 +1105,55 @@ const QueueList = () => {
             {waitMessage && <MessageBar intent="warning"><MessageBarBody>{waitMessage}</MessageBarBody></MessageBar>}
             {hasQueueRows ? (
                 <section className={styles.queueSection} aria-label="Download queue">
-                    {isSelectionMode && hasPendingReorderUi ? (
+                    {hasPendingReorderUi ? (
                         <div className={styles.queueSectionActions}>
-                            <Text className={styles.queueSectionSelectionCount}>
-                                {selectedPendingCount === 1 ? '1 selected' : `${selectedPendingCount} selected`}
-                            </Text>
-                            <Button
-                                size="small"
-                                appearance="subtle"
-                                onClick={() => {
-                                    setIsSelectionMode(true);
-                                    pendingGroupSelection.selectAllVisible();
-                                }}
-                                disabled={pendingGroupSelection.allVisibleSelected || isQueueMutationPending}
-                            >
-                                Select all
-                            </Button>
-                            <Button size="small" appearance="subtle" onClick={exitSelectionMode} disabled={isQueueMutationPending}>
-                                Clear
-                            </Button>
+                            {isSelectionMode ? (
+                                <>
+                                    <Text className={styles.queueSectionSelectionCount}>
+                                        {selectedPendingCount === 1 ? '1 selected' : `${selectedPendingCount} selected`}
+                                    </Text>
+                                    <Button
+                                        size="small"
+                                        appearance="subtle"
+                                        onClick={() => pendingGroupSelection.selectAllVisible()}
+                                        disabled={pendingGroupSelection.allVisibleSelected || isQueueMutationPending}
+                                    >
+                                        Select all
+                                    </Button>
+                                    <Button size="small" appearance="subtle" onClick={exitSelectionMode} disabled={isQueueMutationPending}>
+                                        Clear
+                                    </Button>
+                                    <Button
+                                        size="small"
+                                        appearance="subtle"
+                                        icon={<ArrowUp24 />}
+                                        onClick={() => { void handleSelectedGroupsMoveToEdge('top'); }}
+                                        disabled={!canMoveSelectedTop || isQueueMutationPending}
+                                    >
+                                        Move to top
+                                    </Button>
+                                    <Button
+                                        size="small"
+                                        appearance="subtle"
+                                        icon={<Delete24 />}
+                                        onClick={() => { void handleRemoveSelectedGroups(); }}
+                                        disabled={selectedPendingCount === 0 || isQueueMutationPending}
+                                    >
+                                        Remove selected
+                                    </Button>
+                                </>
+                            ) : (
+                                <Button
+                                    size="small"
+                                    appearance="subtle"
+                                    icon={<CheckmarkCircle24 />}
+                                    aria-pressed={false}
+                                    onClick={() => setIsSelectionMode(true)}
+                                    disabled={isQueueMutationPending}
+                                >
+                                    Select
+                                </Button>
+                            )}
                         </div>
                     ) : null}
 

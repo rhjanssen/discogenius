@@ -1,24 +1,95 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { QueueItemContract } from "@contracts/status";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ThemeProviderContext, type ThemeProviderState } from "@/providers/themeContext";
+
+const LIGHT_THEME = {
+  theme: "light",
+  setTheme: () => undefined,
+  isDarkMode: false,
+  accentColor: "orange",
+  setAccentColor: () => undefined,
+  artworkColors: "both",
+  setArtworkColors: () => undefined,
+  seekBarShape: "bars",
+  setSeekBarShape: () => undefined,
+  brandKeyColor: null,
+  setBrandKeyColor: () => undefined,
+} satisfies ThemeProviderState;
 
 const queue = vi.hoisted(() => ({
   isPaused: false,
   downloadsDisabled: false,
+  waitMessage: null as string | null,
   pauseQueue: vi.fn(),
   resumeQueue: vi.fn(),
+  getProgress: vi.fn(),
+  progressByJobId: new Map(),
+  retryItem: vi.fn(),
+  deleteItem: vi.fn(async () => undefined),
+  reorderItems: vi.fn(async () => true),
+}));
+
+const queueFeed = vi.hoisted(() => ({
+  queueItems: [] as QueueItemContract[],
+  isQueueInitialLoading: false,
+  hasQueueRefreshError: false,
+  queueRefreshErrorMessage: null as string | null,
+  hasMoreQueueItems: false,
+  isLoadingMoreQueueItems: false,
+  loadMoreQueueItems: vi.fn(async () => undefined),
+  refetch: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/hooks/useQueueStatus", () => ({ useQueueStatus: () => queue }));
+vi.mock("@/hooks/useQueue", () => ({ useQueue: () => queueFeed }));
+vi.mock("@/hooks/useBreakpoint", () => ({ useBreakpoint: () => "expanded" }));
 vi.mock("@/hooks/useNoServiceConnected", () => ({ useNoServiceConnected: () => false }));
 vi.mock("./QueueList", () => ({ default: () => null }));
 
 import QueuePage from "./QueuePage";
 
+let RealQueueList: typeof import("./QueueList").default;
+
+const makeQueueItem = (overrides: Partial<QueueItemContract> & Pick<QueueItemContract, "id" | "title">): QueueItemContract => ({
+  url: null,
+  type: "album",
+  provider: "tidal",
+  providerId: `provider-${overrides.id}`,
+  path: null,
+  status: "queued",
+  progress: 0,
+  error: null,
+  created_at: "2026-12-28T10:00:00Z",
+  updated_at: "2026-12-28T10:00:00Z",
+  artist: "Bastille",
+  ...overrides,
+});
+
 const renderPage = () => render(<MemoryRouter><QueuePage /></MemoryRouter>);
 
+const renderQueueList = (items: QueueItemContract[]) => {
+  queueFeed.queueItems = items;
+  return render(
+    <FluentProvider theme={webLightTheme}>
+      <ThemeProviderContext.Provider value={LIGHT_THEME}>
+        <MemoryRouter>
+          <RealQueueList />
+        </MemoryRouter>
+      </ThemeProviderContext.Provider>
+    </FluentProvider>,
+  );
+};
+
+beforeAll(async () => {
+  ({ default: RealQueueList } = await vi.importActual<typeof import("./QueueList")>("./QueueList"));
+});
+
 beforeEach(() => {
-  Object.assign(queue, { isPaused: false, downloadsDisabled: false });
+  Object.assign(queue, { isPaused: false, downloadsDisabled: false, waitMessage: null, progressByJobId: new Map() });
+  queueFeed.queueItems = [];
   vi.clearAllMocks();
 });
 afterEach(cleanup);
@@ -45,5 +116,76 @@ describe("QueuePage", () => {
     expect(pause.getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByText("Downloads are disabled")).toBeTruthy();
     expect(screen.getByText(/DISCOGENIUS_DISABLE_DOWNLOADS=1/)).toBeTruthy();
+  });
+});
+
+describe("QueueList selection toolbar", () => {
+  it("hides the Select toggle when no pending reorderable items exist", () => {
+    renderQueueList([makeQueueItem({ id: 100, title: "Wild World", status: "downloading" })]);
+    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+  });
+
+  it("lets users enter selection mode via Select and move or remove selected items", async () => {
+    renderQueueList([
+      makeQueueItem({ id: 101, title: "Bad Blood" }),
+      makeQueueItem({ id: 102, title: "Doom Days" }),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    expect(screen.getByText("0 selected")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Move to top" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove selected" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Doom Days" }));
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Move to top" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Remove selected" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Move to top" }));
+    await waitFor(() => {
+      expect(queue.reorderItems).toHaveBeenCalledWith({ jobIds: [102], position: "top" });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove selected" }));
+    await waitFor(() => {
+      expect(queue.deleteItem).toHaveBeenCalledWith(102);
+    });
+  });
+
+  it("keeps Move to top disabled when only the top item is selected and allows removing it", async () => {
+    renderQueueList([
+      makeQueueItem({ id: 101, title: "Bad Blood" }),
+      makeQueueItem({ id: 102, title: "Doom Days" }),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Bad Blood" }));
+
+    expect(screen.getByRole("button", { name: "Move to top" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove selected" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove selected" }));
+    await waitFor(() => {
+      expect(queue.deleteItem).toHaveBeenCalledWith(101);
+    });
+  });
+
+  it("preserves right-click entry into selection mode", async () => {
+    renderQueueList([
+      makeQueueItem({ id: 101, title: "Bad Blood" }),
+      makeQueueItem({ id: 102, title: "Doom Days" }),
+    ]);
+
+    fireEvent.contextMenu(screen.getByRole("group", { name: "Doom Days queue item" }));
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Move to top" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Remove selected" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove selected" }));
+    await waitFor(() => {
+      expect(queue.deleteItem).toHaveBeenCalledWith(101);
+      expect(queue.deleteItem).toHaveBeenCalledWith(102);
+    });
   });
 });

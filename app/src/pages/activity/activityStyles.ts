@@ -407,9 +407,9 @@ export const useActivityStyles = makeStyles({
         marginTop: tokens.spacingVerticalXXS,
         minWidth: 0,
     },
-    queueHistoryErrorText: {
+    queueHistoryWarningText: {
         fontSize: tokens.fontSizeBase100,
-        color: tokens.colorPaletteRedForeground1,
+        color: tokens.colorNeutralForeground2,
         overflow: "hidden",
         textOverflow: "ellipsis",
         display: "-webkit-box",

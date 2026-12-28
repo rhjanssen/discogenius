@@ -285,7 +285,7 @@ function DownloadHistoryList({ filters }: { filters: QueueHistoryFilters }) {
                                         className={styles.queueFailureNotice}
                                     />
                                 ) : item.outcome === "completedWithWarning" && item.warningMessage ? (
-                                    <Text className={styles.queueHistoryErrorText}>{item.warningMessage}</Text>
+                                    <Text className={styles.queueHistoryWarningText}>{item.warningMessage}</Text>
                                 ) : null}
                             </div>
                         );
