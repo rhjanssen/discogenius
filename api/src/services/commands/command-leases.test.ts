@@ -1502,3 +1502,62 @@ test("slow-DB pressure defers a 2nd concurrent RefreshArtist while split-tier (f
         updateConfig("catalog", { source: prevSource });
     }
 });
+
+test("enqueueOrCoalesceRetagFiles merges ids-only queued rows, enforces cap, skips started and scoped rows", () => {
+    const queue = queueModule.CommandQueueManager;
+    assert.equal(queue.enqueueOrCoalesceRetagFiles([]), -1);
+    assert.equal(queue.enqueueOrCoalesceRetagFiles([0, -5, Number.NaN]), -1);
+
+    const first = queue.enqueueOrCoalesceRetagFiles([10, 20, 10], "retag-files:moved:10,20");
+    assert.ok(first > 0);
+    const second = queue.enqueueOrCoalesceRetagFiles([20, 30, 40], "retag-files:moved:20,30,40");
+    assert.equal(second, first);
+    const third = queue.enqueueOrCoalesceRetagFiles([40, 50], "import-tag-repair:99");
+    assert.equal(third, first);
+
+    const queuedRows = dbModule.db.prepare("SELECT id, payload FROM commands WHERE name = 'RetagFiles' AND status = 'queued'").all() as Array<{ id: number; payload: string }>;
+    assert.equal(queuedRows.length, 1);
+    assert.deepEqual(JSON.parse(queuedRows[0].payload).ids, [10, 20, 30, 40, 50]);
+
+    // A non-ids scoped RetagFiles row must never be merged into.
+    dbModule.db.prepare("DELETE FROM commands").run();
+    const scopedArtist = queue.push(queueModule.CommandNames.RetagFiles, { ids: [1], artistId: "artist-1" }, "scope:artist");
+    const scopedAlbum = queue.push(queueModule.CommandNames.RetagFiles, { albumId: "album-1", applyAll: true }, "scope:album");
+    const scopedStrip = queue.push(queueModule.CommandNames.RetagFiles, { ids: [2], stripOnly: true }, "scope:strip");
+    const scopedLibrary = queue.push(queueModule.CommandNames.RetagFiles, { ids: [3], library: true }, "scope:library");
+    const scopedDescribed = queue.push(queueModule.CommandNames.RetagFiles, { ids: [4], description: "Manual retag" }, "scope:manual");
+    const fresh = queue.enqueueOrCoalesceRetagFiles([99], "retag-files:moved:99");
+    assert.ok(![scopedArtist, scopedAlbum, scopedStrip, scopedLibrary, scopedDescribed].includes(fresh));
+    assert.deepEqual(queue.get(scopedArtist)?.payload.ids, [1]);
+    assert.equal(queue.get(scopedAlbum)?.payload.ids, undefined);
+    assert.deepEqual(queue.get(scopedStrip)?.payload.ids, [2]);
+    assert.deepEqual(queue.get(scopedLibrary)?.payload.ids, [3]);
+    assert.deepEqual(queue.get(scopedDescribed)?.payload.ids, [4]);
+    assert.deepEqual(queue.get(fresh)?.payload.ids, [99]);
+
+    // A started RetagFiles row must never be mutated.
+    dbModule.db.prepare("DELETE FROM commands").run();
+    const running = queue.enqueueOrCoalesceRetagFiles([101, 102], "retag-files:moved:101,102");
+    claim(running, "retag-worker", new Date(), 60_000);
+    // Same dedupKey while started does not duplicate into a new queued batch.
+    assert.equal(queue.enqueueOrCoalesceRetagFiles([101, 102], "retag-files:moved:101,102"), running);
+    // New batch creates a separate queued row; started row stays untouched.
+    const nextBatch = queue.enqueueOrCoalesceRetagFiles([103, 104], "retag-files:moved:103,104");
+    assert.notEqual(nextBatch, running);
+    assert.deepEqual(queue.get(running)?.payload.ids, [101, 102]);
+    assert.deepEqual(queue.get(nextBatch)?.payload.ids, [103, 104]);
+
+    // Cap overflow (2000 unique IDs) starts a second queued row cleanly.
+    dbModule.db.prepare("DELETE FROM commands").run();
+    const capIds = Array.from({ length: 1995 }, (_, index) => index + 1);
+    const batchA = queue.enqueueOrCoalesceRetagFiles(capIds, "retag-files:batch-a");
+    const overflowIds = Array.from({ length: 10 }, (_, index) => 2000 + index);
+    const batchB = queue.enqueueOrCoalesceRetagFiles(overflowIds, "retag-files:batch-b");
+    assert.notEqual(batchB, batchA);
+    assert.equal(queue.get(batchA)?.payload.ids?.length, 1995);
+    assert.deepEqual(queue.get(batchB)?.payload.ids, overflowIds);
+    // Subsequent small batch coalesces into batchB (the row with room).
+    const batchC = queue.enqueueOrCoalesceRetagFiles([3001], "retag-files:batch-c");
+    assert.equal(batchC, batchB);
+    assert.equal(queue.get(batchB)?.payload.ids?.length, 11);
+});

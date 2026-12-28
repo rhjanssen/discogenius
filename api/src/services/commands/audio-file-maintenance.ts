@@ -78,6 +78,20 @@ function gib(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
 }
 
+export function formatSavedBytes(bytes: number): string {
+  const value = Number.isFinite(bytes) ? bytes : 0;
+  if (value === 0) return "0 B";
+  const sign = value < 0 ? "-" : "";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let scaled = Math.abs(value);
+  let unit = 0;
+  while (scaled >= 1000 && unit < units.length - 1) {
+    scaled /= 1000;
+    unit += 1;
+  }
+  return `${sign}${unit === 0 ? Math.round(scaled) : scaled.toFixed(1)} ${units[unit]}`;
+}
+
 /**
  * Library pass: every stereo lossless non-FLAC file becomes FLAC, and with
  * "Recompress FLAC to level 8" on, every FLAC not yet checked is trial-encoded
@@ -112,7 +126,7 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
   const failures: string[] = [];
   const report = () => context.updateCommandDescription({
     progress: progress.percent(),
-    description: `Storing lossless as FLAC level 8 with ${activeWorkers}/${maxWorkers} worker(s): ${progress.summary()}`,
+    description: `Storing lossless as FLAC level 8 with ${activeWorkers}/${maxWorkers} worker(s): ${progress.summary()}, saved ${formatSavedBytes(savedBytes)}`,
   });
   report();
 

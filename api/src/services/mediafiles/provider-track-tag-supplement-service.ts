@@ -90,13 +90,18 @@ export class ProviderTrackTagSupplementService {
 
     const update = db.prepare(`
       UPDATE ProviderItems
-      SET replay_gain = COALESCE(?, replay_gain),
-          peak = COALESCE(?, peak),
-          copyright = COALESCE(?, copyright),
+      SET replay_gain = COALESCE(@replayGain, replay_gain),
+          peak = COALESCE(@peak, peak),
+          copyright = COALESCE(@copyright, copyright),
           updated_at = CURRENT_TIMESTAMP
-      WHERE provider = ?
+      WHERE provider = @provider
         AND entity_type = 'track'
-        AND provider_id = ?
+        AND provider_id = @providerId
+        AND (
+          (@replayGain IS NOT NULL AND replay_gain IS NOT @replayGain)
+          OR (@peak IS NOT NULL AND peak IS NOT @peak)
+          OR (@copyright IS NOT NULL AND copyright IS NOT @copyright)
+        )
     `);
 
     let updated = 0;
@@ -104,13 +109,13 @@ export class ProviderTrackTagSupplementService {
       for (const track of tracks) {
         const supplement = providerTrackTagSupplements(track);
         if (supplement.replayGain == null && supplement.peak == null && !supplement.copyright) continue;
-        updated += update.run(
-          supplement.replayGain,
-          supplement.peak,
-          supplement.copyright,
-          provider.id,
-          supplement.providerId,
-        ).changes;
+        updated += update.run({
+          replayGain: supplement.replayGain,
+          peak: supplement.peak,
+          copyright: supplement.copyright,
+          provider: provider.id,
+          providerId: supplement.providerId,
+        }).changes;
       }
     })(), "provider-track-tag-supplements");
     return updated;

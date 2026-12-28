@@ -957,3 +957,124 @@ test("an older automatic provider stays ahead of a current lower-priority provid
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test("preparePlan runs outside withSqliteWriteGate, skips locks when unchanged, and defers only busy editions", async () => {
+  const {
+    captureSqliteWriteLockLabels,
+    takeSqliteWriteLockLabels,
+    writeLockDiagnostics,
+  } = await import("../commands/worker/sqlite-write-lock.js");
+  const { replanMonitoredEditionsAsync } = await import("./acquisition-planning-service.js");
+
+  const folder = mkdtempSync(path.join(tmpdir(), "discogenius-plan-split-gate-"));
+  const db = new Database(path.join(folder, "test.db"));
+  try {
+    db.pragma("foreign_keys = ON");
+    await createActiveSchema(db);
+    seedStandardDeluxeFixture(db);
+    db.prepare(`
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
+      VALUES (2, 'release-b', 1, 'Album A (Second Edition)', 'group-a', 'artist-a')
+    `).run();
+    for (let index = 1; index <= 4; index += 1) {
+      db.prepare(`
+        INSERT INTO Tracks (
+          id, mbid, album_edition_id, recording_id, medium_position, position, title,
+          release_mbid, recording_mbid
+        ) VALUES (?, ?, 2, ?, 1, ?, ?, 'release-b', ?)
+      `).run(20 + index, `track-b-${index}`, index, index, `Track ${index}`, `recording-${index}`);
+    }
+    db.prepare(`
+      INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version)
+      VALUES (1, 1, 'auto', 1)
+    `).run();
+    db.prepare(`
+      INSERT INTO LibraryEditions (id, library_id, edition_id, selection_mode, plan_selection_mode, curation_version)
+      VALUES (2, 1, 2, 'auto', 'auto', 1)
+    `).run();
+
+    // Observe whether the global SQLite write lock is held when candidate SQL runs inside preparePlan().
+    const lockHeldDuringPrepare: boolean[] = [];
+    const originalPrepare = db.prepare.bind(db);
+    db.prepare = ((sql: string) => {
+      if (sql.includes("WITH target_track AS MATERIALIZED")) {
+        lockHeldDuringPrepare.push(writeLockDiagnostics().held);
+      }
+      return originalPrepare(sql);
+    }) as typeof db.prepare;
+
+    const editions = [
+      { libraryId: 1, editionId: 1 },
+      { libraryId: 1, editionId: 2 },
+    ];
+
+    captureSqliteWriteLockLabels(true);
+    takeSqliteWriteLockLabels();
+    const first = await replanMonitoredEditionsAsync(db, editions, {
+      writeGate: activeDbModule.withSqliteWriteGate,
+      label: "provider-release-replan:tidal",
+      plannerVersion: 1,
+    });
+    const firstLabels = takeSqliteWriteLockLabels();
+
+    assert.equal(first.rebuilt, 2);
+    assert.equal(first.unchanged, 0);
+    assert.deepEqual(first.deferred, []);
+    assert.deepEqual(firstLabels, ["provider-release-replan:tidal", "provider-release-replan:tidal"]);
+    assert.ok(lockHeldDuringPrepare.length >= 2, "expected preparePlan candidate SQL to run for both editions");
+    assert.ok(lockHeldDuringPrepare.every((held) => held === false), "preparePlan must run outside withSqliteWriteGate");
+
+    // Re-running with nothing changed must acquire ZERO write gates.
+    lockHeldDuringPrepare.length = 0;
+    takeSqliteWriteLockLabels();
+    const second = await replanMonitoredEditionsAsync(db, editions, {
+      writeGate: activeDbModule.withSqliteWriteGate,
+      label: "provider-release-replan:tidal",
+      plannerVersion: 1,
+    });
+    const secondLabels = takeSqliteWriteLockLabels();
+    assert.equal(second.rebuilt, 0);
+    assert.equal(second.unchanged, 2);
+    assert.deepEqual(second.deferred, []);
+    assert.deepEqual(secondLabels, [], `unchanged replan must acquire 0 write gates, got: ${secondLabels.join(", ")}`);
+    assert.ok(lockHeldDuringPrepare.every((held) => held === false));
+
+    // Mark edition 2's active plan as owned by a started DownloadAlbum command,
+    // and invalidate both plans so both want to rebuild. Edition 2 must be deferred
+    // while edition 1 still commits cleanly.
+    const plan1Before = (db.prepare("SELECT id FROM AcquisitionPlans WHERE library_id = 1 AND edition_id = 1").get() as { id: number }).id;
+    const plan2Before = (db.prepare("SELECT id FROM AcquisitionPlans WHERE library_id = 1 AND edition_id = 2").get() as { id: number }).id;
+    db.prepare(`
+      INSERT INTO commands (name, status, payload)
+      VALUES ('DownloadAlbum', 'started', json_object('acquisitionPlanId', ?))
+    `).run(plan2Before);
+    db.prepare("UPDATE AcquisitionPlans SET state = 'stale' WHERE library_id = 1 AND edition_id IN (1, 2)").run();
+
+    takeSqliteWriteLockLabels();
+    const third = await replanMonitoredEditionsAsync(
+      db,
+      [{ libraryId: 1, editionId: 2 }, { libraryId: 1, editionId: 1 }],
+      {
+        writeGate: activeDbModule.withSqliteWriteGate,
+        label: "provider-release-replan:tidal",
+        plannerVersion: 1,
+      },
+    );
+    const thirdLabels = takeSqliteWriteLockLabels();
+    captureSqliteWriteLockLabels(false);
+
+    assert.equal(third.rebuilt, 1);
+    assert.equal(third.unchanged, 0);
+    assert.deepEqual(third.deferred, [{ libraryId: 1, editionId: 2 }]);
+    assert.deepEqual(thirdLabels, ["provider-release-replan:tidal", "provider-release-replan:tidal"]);
+    const plan1After = db.prepare("SELECT id, state FROM AcquisitionPlans WHERE library_id = 1 AND edition_id = 1").get() as { id: number; state: string };
+    const plan2After = db.prepare("SELECT id, state FROM AcquisitionPlans WHERE library_id = 1 AND edition_id = 2").get() as { id: number; state: string };
+    assert.equal(plan1After.state, "current");
+    assert.notEqual(plan1After.id, plan1Before);
+    assert.equal(plan2After.id, plan2Before, "busy edition's plan must stay untouched");
+  } finally {
+    captureSqliteWriteLockLabels(false);
+    db.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

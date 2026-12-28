@@ -1,7 +1,10 @@
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
-import { replanMonitoredEditions } from "./acquisition-planning-service.js";
+import { replanMonitoredEditionsAsync } from "./acquisition-planning-service.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
-import { AcquisitionPlanInUseError } from "./acquisition-plan-ownership.js";
+import {
+    AcquisitionPlanInUseError,
+    assertAcquisitionPlansQuiescent,
+} from "./acquisition-plan-ownership.js";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 import { AlbumRefreshLevel, type RefreshOptions } from "./scan-types.js";
 import { shouldRefreshAlbum as shouldRefreshAlbumPolicy, shouldRefreshTrackSet } from "../config/refresh-policy.js";
@@ -894,25 +897,38 @@ export class RefreshAlbumService {
         `).get(providerId, albumId) as { id: number } | undefined;
         if (!releaseRow) return false;
 
-        // Score outside the write gate. The gate below only commits the
-        // decisions and replans the editions those decisions touched.
+        // Score outside the write gate. Commit the match decisions first, then
+        // replan affected editions in a per-edition prepare -> commit loop so
+        // optimizer reads never hold the write gate.
         const service = new ProviderReleaseIngestionService(db);
         const plan = service.prepareStoredReplay(releaseRow.id, {
             canonicalEditionId: canonicalRelease.id,
         });
         if (!plan || service.storedReplayIsCurrent(plan)) return false;
 
+        let committed: ReturnType<ProviderReleaseIngestionService["commitStoredReplay"]>;
         try {
-            return await withSqliteWriteGate(() => db.transaction(() => {
-                const committed = service.commitStoredReplay(plan);
-                replanMonitoredEditions(db, committed.replan);
-                if (committed.retired > 0) {
-                    console.log(
-                        `[RefreshAlbumService] Retired ${committed.retired} track match(es) for ${providerId}:${albumId} `
-                        + `that matcher version ${PROVIDER_TRACK_MATCHER_VERSION} did not reproduce`,
-                    );
+            committed = await withSqliteWriteGate(() => db.transaction(() => {
+                // Verify affected editions' plans are quiescent before mutating
+                // stored matches so an active download defers this release cleanly
+                // without pulling acquisition-plan optimization into the write gate.
+                const affectedEditionIds = [...new Set([
+                    ...plan.decisions.map((decision) => decision.editionId),
+                    ...(db.prepare(`
+                        SELECT DISTINCT edition_id FROM ProviderEditionMatches
+                        WHERE provider_edition_item_id = ?
+                    `).pluck().all(releaseRow.id) as number[]),
+                ])];
+                if (affectedEditionIds.length > 0) {
+                    const ownedPlanIds = db.prepare(`
+                        SELECT id FROM AcquisitionPlans
+                        WHERE edition_id IN ${SQL_JSON_LIST}
+                    `).pluck().all(jsonList(affectedEditionIds)) as number[];
+                    if (ownedPlanIds.length > 0) {
+                        assertAcquisitionPlansQuiescent(db, ownedPlanIds);
+                    }
                 }
-                return true;
+                return service.commitStoredReplay(plan);
             })(), `rematch-stored-release:${providerId}`);
         } catch (error) {
             if (error instanceof AcquisitionPlanInUseError) {
@@ -926,6 +942,18 @@ export class RefreshAlbumService {
             }
             throw error;
         }
+        if (committed.retired > 0) {
+            console.log(
+                `[RefreshAlbumService] Retired ${committed.retired} track match(es) for ${providerId}:${albumId} `
+                + `that matcher version ${PROVIDER_TRACK_MATCHER_VERSION} did not reproduce`,
+            );
+        }
+        await replanMonitoredEditionsAsync(db, committed.replan, {
+            writeGate: withSqliteWriteGate,
+            label: `provider-release-replan:${providerId}`,
+            deferInUse: true,
+        });
+        return true;
     }
 
     /**
@@ -1241,16 +1269,11 @@ export class RefreshAlbumService {
                     `provider-release-ingest:${providerId}`,
                 );
                 releaseMatchId = ingested.releaseMatchId;
-                const seenEditions = new Set<string>();
-                for (const edition of ingested.droppedEditions) {
-                    const key = `${edition.libraryId}:${edition.editionId}`;
-                    if (seenEditions.has(key)) continue;
-                    seenEditions.add(key);
-                    await withSqliteWriteGate(
-                        () => replanMonitoredEditions(db, [edition]),
-                        `provider-release-replan:${providerId}`,
-                    );
-                }
+                await replanMonitoredEditionsAsync(db, ingested.droppedEditions, {
+                    writeGate: withSqliteWriteGate,
+                    label: `provider-release-replan:${providerId}`,
+                    deferInUse: true,
+                });
             }
 
             if (releaseMatchId != null) {

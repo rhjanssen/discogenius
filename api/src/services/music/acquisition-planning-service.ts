@@ -14,6 +14,9 @@ import {
   planQualityRank,
 } from "./acquisition-plan-optimizer.js";
 import { AcquisitionPlanRepository } from "./acquisition-plan-repository.js";
+import { AcquisitionPlanInUseError } from "./acquisition-plan-ownership.js";
+import { enterWriteGate } from "../commands/disk-admission.js";
+import { withGlobalSqliteWriteLock } from "../commands/worker/sqlite-write-lock.js";
 import { durationsCompatible } from "./coverage-identity.js";
 import { loadCoverageUnitsForRecordings } from "./coverage-identity-repository.js";
 import { resourceAcquisitionPlanKey, persistedResourceAcquisitionPlanKey } from "./acquisition-plan-identity.js";
@@ -578,6 +581,51 @@ export function previewEditionPolicyHashes(
   };
 }
 
+export interface AcquisitionPlanComputeInput {
+  libraryId: number;
+  editionId: number;
+  providerPriority: readonly string[];
+  plannerVersion: number;
+  preferredProviderEditionMatchId?: number;
+  /** Explicit single-source lock. Never implied by a preference. */
+  exclusiveSource?: boolean;
+  /** The plan somebody picked just now. */
+  chosenPlanKey?: string;
+}
+
+export type PreparedAcquisitionPlan =
+  | {
+      kind: "unchanged";
+      needsWrite: false;
+      libraryId: number;
+      editionId: number;
+      selectedPlanId: number | null;
+    }
+  | {
+      kind: "clear";
+      needsWrite: true;
+      libraryId: number;
+      editionId: number;
+      selectedPlanId: null;
+    }
+  | {
+      kind: "store";
+      needsWrite: true;
+      libraryId: number;
+      editionId: number;
+      plans: OptimizedAcquisitionPlan[];
+      targetTrackCount: number;
+      preferredPlanKey: string | null;
+      lockPreference: boolean;
+      plannerVersion: number;
+      policyHash: string;
+      explicitOverride: boolean;
+      contextPlanSelectionMode: "auto" | "manual" | null;
+      contextPreferredPlanKey: string | null;
+      sourceCount: number;
+      planTimer: ReturnType<typeof createCurationPhaseTimer>;
+    };
+
 export interface EvaluatedAcquisitionPlans {
   targetTrackCount: number;
   plans: OptimizedAcquisitionPlan[];
@@ -989,24 +1037,14 @@ export class AcquisitionPlanningService {
   }
 
   /**
-   * Work out the acquisition plans for one canonical Edition in one Library and
-   * store the one that runs.
+   * Read-only plan computation for one canonical Edition in one Library.
    *
-   * Returns the id of the plan the monitored Edition ended up executing, or
-   * null when there is no viable plan (or nothing monitored to record a choice
-   * on).
+   * Runs candidate SQL, set-cover enumeration, rendition filtering, and
+   * fingerprint diffing without mutating SQLite so callers can execute it
+   * outside `withSqliteWriteGate` and skip the write lock completely when
+   * `needsWrite` is false.
    */
-  compute(input: {
-    libraryId: number;
-    editionId: number;
-    providerPriority: readonly string[];
-    plannerVersion: number;
-    preferredProviderEditionMatchId?: number;
-    /** Explicit single-source lock. Never implied by a preference. */
-    exclusiveSource?: boolean;
-    /** The plan somebody picked just now. */
-    chosenPlanKey?: string;
-  }): number | null {
+  preparePlan(input: AcquisitionPlanComputeInput): PreparedAcquisitionPlan {
     const context = this.loadPlanningContext(input.libraryId, input.editionId);
     const {
       orderedTrackIds,
@@ -1017,9 +1055,21 @@ export class AcquisitionPlanningService {
     } = this.buildCandidateInputs({ ...input, context });
     if (orderedTrackIds.length === 0) {
       if (this.hasPersistedPlansOrPreference(input.libraryId, input.editionId)) {
-        this.repository.clear(input.libraryId, input.editionId);
+        return {
+          kind: "clear",
+          needsWrite: true,
+          libraryId: input.libraryId,
+          editionId: input.editionId,
+          selectedPlanId: null,
+        };
       }
-      return null;
+      return {
+        kind: "unchanged",
+        needsWrite: false,
+        libraryId: input.libraryId,
+        editionId: input.editionId,
+        selectedPlanId: null,
+      };
     }
 
     // Nothing this plan is derived from has changed, so rebuilding it would
@@ -1030,7 +1080,10 @@ export class AcquisitionPlanningService {
     // A caller steering the outcome (a picked plan, an explicit provider
     // preference, an exclusive-source lock) is asking for a decision rather than for the
     // cached one, so those always recompute.
-    if (input.chosenPlanKey == null && input.preferredProviderEditionMatchId == null && input.exclusiveSource !== true) {
+    const explicitOverride = input.chosenPlanKey != null
+      || input.preferredProviderEditionMatchId != null
+      || input.exclusiveSource === true;
+    if (!explicitOverride) {
       const unchanged = this.repository.plansMatchFingerprint({
         libraryId: input.libraryId,
         editionId: input.editionId,
@@ -1039,7 +1092,13 @@ export class AcquisitionPlanningService {
       });
       if (unchanged) {
         planTimer.report(`edition ${input.editionId} (unchanged)`);
-        return unchanged.selectedPlanId;
+        return {
+          kind: "unchanged",
+          needsWrite: false,
+          libraryId: input.libraryId,
+          editionId: input.editionId,
+          selectedPlanId: unchanged.selectedPlanId,
+        };
       }
     }
 
@@ -1056,17 +1115,32 @@ export class AcquisitionPlanningService {
     });
     if (rankedPlans.length === 0) {
       if (this.hasPersistedPlansOrPreference(input.libraryId, input.editionId)) {
-        this.repository.clear(input.libraryId, input.editionId);
+        return {
+          kind: "clear",
+          needsWrite: true,
+          libraryId: input.libraryId,
+          editionId: input.editionId,
+          selectedPlanId: null,
+        };
       }
-      return null;
+      return {
+        kind: "unchanged",
+        needsWrite: false,
+        libraryId: input.libraryId,
+        editionId: input.editionId,
+        selectedPlanId: null,
+      };
     }
-    // The library's standing plan choice outranks the planner's own ordering,
-    // and survives replanning because it is keyed by plan shape, not row id.
-    const result = planTimer.phase("plan:persist", () => this.repository.storeChosenPlan({
+
+    return {
+      kind: "store",
+      needsWrite: true,
       libraryId: input.libraryId,
       editionId: input.editionId,
       plans: rankedPlans,
       targetTrackCount: orderedTrackIds.length,
+      // The library's standing plan choice outranks the planner's own ordering,
+      // and survives replanning because it is keyed by plan shape, not row id.
       preferredPlanKey: input.chosenPlanKey ?? (context.plan_selection_mode === "manual" || context.locked
         ? context.preferred_plan_key
         : null),
@@ -1075,28 +1149,73 @@ export class AcquisitionPlanningService {
       lockPreference: input.chosenPlanKey != null || Boolean(context.locked),
       plannerVersion: input.plannerVersion,
       policyHash,
+      explicitOverride,
+      contextPlanSelectionMode: context.plan_selection_mode,
+      contextPreferredPlanKey: context.preferred_plan_key,
+      sourceCount: sourceById.size,
+      planTimer,
+    };
+  }
+
+  /**
+   * Persist a plan prepared by `preparePlan()`. Performs zero SQLite writes or
+   * transactions when the prepared plan is unchanged.
+   */
+  commitPreparedPlan(prepared: PreparedAcquisitionPlan): number | null {
+    if (!prepared.needsWrite) {
+      return prepared.selectedPlanId;
+    }
+    if (prepared.kind === "clear") {
+      if (this.hasPersistedPlansOrPreference(prepared.libraryId, prepared.editionId)) {
+        this.repository.clear(prepared.libraryId, prepared.editionId);
+      }
+      return null;
+    }
+    if (!prepared.explicitOverride) {
+      const alreadyCurrent = this.repository.plansMatchFingerprint({
+        libraryId: prepared.libraryId,
+        editionId: prepared.editionId,
+        plannerVersion: prepared.plannerVersion,
+        policyHash: prepared.policyHash,
+      });
+      if (alreadyCurrent) {
+        prepared.planTimer.report(`edition ${prepared.editionId} (unchanged)`);
+        return alreadyCurrent.selectedPlanId;
+      }
+    }
+    const result = prepared.planTimer.phase("plan:persist", () => this.repository.storeChosenPlan({
+      libraryId: prepared.libraryId,
+      editionId: prepared.editionId,
+      plans: prepared.plans,
+      targetTrackCount: prepared.targetTrackCount,
+      preferredPlanKey: prepared.preferredPlanKey,
+      lockPreference: prepared.lockPreference,
+      plannerVersion: prepared.plannerVersion,
+      policyHash: prepared.policyHash,
     }));
-    planTimer.report(`edition ${input.editionId} (${sourceById.size} source(s), ${orderedTrackIds.length} track(s))`);
+    prepared.planTimer.report(
+      `edition ${prepared.editionId} (${prepared.sourceCount} source(s), ${prepared.targetTrackCount} track(s))`,
+    );
     if (!result) {
-      if (this.hasPersistedPlansOrPreference(input.libraryId, input.editionId)) {
-        this.repository.clear(input.libraryId, input.editionId);
+      if (this.hasPersistedPlansOrPreference(prepared.libraryId, prepared.editionId)) {
+        this.repository.clear(prepared.libraryId, prepared.editionId);
       }
       return null;
     }
     if (result.preferenceUnavailable) {
       console.warn(
-        `[AcquisitionPlanning] Locked plan ${context.preferred_plan_key} for edition `
-        + `${input.editionId} in library ${input.libraryId} is no longer offered; `
+        `[AcquisitionPlanning] Locked plan ${prepared.contextPreferredPlanKey} for edition `
+        + `${prepared.editionId} in library ${prepared.libraryId} is no longer offered; `
         + "keeping it selected and marked unavailable rather than substituting another",
       );
-    } else if (context.plan_selection_mode === "manual" && !result.preferenceHonored) {
+    } else if (prepared.contextPlanSelectionMode === "manual" && !result.preferenceHonored) {
       // Either the chosen alternative no longer exists, or it still exists but
       // now covers fewer canonical tracks than the best plan. Both are grounds
       // to overrule the user; neither is grounds to do it silently. The row now
       // carries the best-ranked plan; only its provenance needs correcting.
       console.warn(
-        `[AcquisitionPlanning] Preferred plan ${context.preferred_plan_key} for edition `
-        + `${input.editionId} in library ${input.libraryId} `
+        `[AcquisitionPlanning] Preferred plan ${prepared.contextPreferredPlanKey} for edition `
+        + `${prepared.editionId} in library ${prepared.libraryId} `
         + (result.preferenceLostCoverage
           ? "no longer covers as many tracks as the best plan"
           : "is no longer available")
@@ -1104,6 +1223,18 @@ export class AcquisitionPlanningService {
       );
     }
     return result.selectedPlanId;
+  }
+
+  /**
+   * Work out the acquisition plans for one canonical Edition in one Library and
+   * store the one that runs.
+   *
+   * Returns the id of the plan the monitored Edition ended up executing, or
+   * null when there is no viable plan (or nothing monitored to record a choice
+   * on).
+   */
+  compute(input: AcquisitionPlanComputeInput): number | null {
+    return this.commitPreparedPlan(this.preparePlan(input));
   }
 }
 
@@ -1146,6 +1277,93 @@ export function replanMonitoredEditions(
     rebuilt += 1;
   }
   return rebuilt;
+}
+
+export interface ReplanMonitoredEditionsResult {
+  rebuilt: number;
+  unchanged: number;
+  deferred: MonitoredEditionRef[];
+}
+
+/**
+ * Per-edition prepare -> gated commit loop for monitored editions.
+ *
+ * Runs candidate SQL, optimizer enumeration, and fingerprint checks completely
+ * outside the SQLite write gate, skips the gate when a plan is unchanged, and
+ * defers only busy editions (`AcquisitionPlanInUseError`) so one active
+ * download never rolls back sibling editions.
+ */
+export type AcquisitionPlanWriteGate = <T>(
+  work: () => (T extends PromiseLike<unknown> ? never : T),
+  label?: string,
+) => Promise<T>;
+
+export async function replanMonitoredEditionsAsync(
+  db: Database.Database,
+  editions: readonly MonitoredEditionRef[],
+  options: {
+    writeGate?: AcquisitionPlanWriteGate;
+    label?: string;
+    plannerVersion?: number;
+    deferInUse?: boolean;
+  } = {},
+): Promise<ReplanMonitoredEditionsResult> {
+  if (editions.length === 0) return { rebuilt: 0, unchanged: 0, deferred: [] };
+  const providerPriority = getAcquisitionProviderPriority();
+  const planner = new AcquisitionPlanningService(db);
+  const plannerVersion = options.plannerVersion ?? ACQUISITION_PLANNER_VERSION;
+  const label = options.label ?? "provider-release-replan";
+  const deferInUse = options.deferInUse ?? true;
+  const writeGate: AcquisitionPlanWriteGate = options.writeGate ?? (async (work, gateLabel) => {
+    await Promise.resolve();
+    return enterWriteGate(() => withGlobalSqliteWriteLock(work, undefined, gateLabel));
+  });
+  const isMonitored = db.prepare(`
+    SELECT 1 FROM LibraryEditions
+    WHERE library_id = ? AND edition_id = ?
+  `);
+  const seen = new Set<string>();
+  let rebuilt = 0;
+  let unchanged = 0;
+  const deferred: MonitoredEditionRef[] = [];
+
+  for (const edition of editions) {
+    const key = `${edition.libraryId}:${edition.editionId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!isMonitored.get(edition.libraryId, edition.editionId)) continue;
+
+    const prepared = planner.preparePlan({
+      libraryId: edition.libraryId,
+      editionId: edition.editionId,
+      providerPriority,
+      plannerVersion,
+    });
+    if (!prepared.needsWrite) {
+      unchanged += 1;
+      continue;
+    }
+
+    try {
+      const committed = await writeGate(() => {
+        if (!isMonitored.get(edition.libraryId, edition.editionId)) return false;
+        planner.commitPreparedPlan(prepared);
+        return true;
+      }, label);
+      if (committed) rebuilt += 1;
+    } catch (error) {
+      if (deferInUse && error instanceof AcquisitionPlanInUseError) {
+        deferred.push(edition);
+        console.warn(
+          `[AcquisitionPlanning] deferring replan of library ${edition.libraryId} `
+          + `edition ${edition.editionId}: ${error.message}`,
+        );
+        continue;
+      }
+      throw error;
+    }
+  }
+  return { rebuilt, unchanged, deferred };
 }
 
 export function listStrandedMonitoredEditions(

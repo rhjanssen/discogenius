@@ -818,3 +818,23 @@ test("unrepairable decode failures mark TrackFiles damaged, keep the file, and l
   const pendingAfter = Number(db.prepare(`SELECT COUNT(*) FROM TrackFiles WHERE id = ? AND ${LOSSLESS_SOURCE_PENDING_SQL}`).pluck().get(fileId));
   assert.equal(pendingAfter, 0);
 });
+
+test("ConvertLossless running progress line surfaces live savedBytes", async () => {
+  const { formatSavedBytes, runConvertLossless } = await import("../commands/audio-file-maintenance.js");
+  assert.equal(formatSavedBytes(0), "0 B");
+  assert.equal(formatSavedBytes(512), "512 B");
+  assert.equal(formatSavedBytes(1_500), "1.5 KB");
+  assert.equal(formatSavedBytes(12_400_000_000), "12.4 GB");
+  assert.equal(formatSavedBytes(-2_500_000), "-2.5 MB");
+
+  config.updateConfig("quality", { ...config.getConfigSection("quality"), lossless_storage: "flac", recompress_flac_level8: false });
+  config.updateConfig("path", { ...config.getConfigSection("path"), minimum_free_space_gb: 1e9 });
+  const descriptions: string[] = [];
+  await runConvertLossless({ id: 0 } as never, {
+    updateCommandDescription: (update: { description?: string }) => {
+      if (update.description) descriptions.push(update.description);
+    },
+  } as never);
+  assert.ok(descriptions.length >= 2);
+  assert.match(descriptions[0], /^Storing lossless as FLAC level 8 with 1\/\d+ worker\(s\): .*, saved 0 B$/);
+});
