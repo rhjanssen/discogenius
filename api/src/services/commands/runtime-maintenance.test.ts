@@ -592,3 +592,65 @@ test("housekeeping relocates merged video MediaCover folders safely across resta
   }
 });
 
+test("pruneOrphanDownloadFolders preserves aged active job_<id> folder when payload.path is unset", async () => {
+  const { CommandQueueManager } = await import("./command-queue-manager.js");
+  const { LIBRARY_STAGING_DIR_NAME } = await import("../download/download-routing.js");
+  const { Config } = await import("../config/config.js");
+
+  const musicRoot = path.join(root, "music-staging-test");
+  fs.mkdirSync(musicRoot, { recursive: true });
+  const origGetMusicPath = Config.getMusicPath.bind(Config);
+  Config.getMusicPath = () => musicRoot;
+  const origLibraryRoot = (database.db.prepare("SELECT root_path FROM Libraries WHERE name = 'Stereo'").get() as { root_path: string }).root_path;
+  database.db.prepare("UPDATE Libraries SET root_path = ? WHERE name = 'Stereo'").run(musicRoot);
+
+  const jobId = CommandQueueManager.push("DownloadAlbum", {
+    provider: "deezer",
+    providerId: "693606394",
+    slot: "stereo",
+  });
+  const stagingRoot = path.join(musicRoot, LIBRARY_STAGING_DIR_NAME);
+  const albumDir = path.join(stagingRoot, "albums", "deezer", "693606394");
+  const jobDir = path.join(albumDir, `job_${jobId}`);
+  fs.mkdirSync(jobDir, { recursive: true });
+  const trackFile = path.join(jobDir, "01.flac");
+  fs.writeFileSync(trackFile, "audio-bytes");
+
+  const twentyFiveHoursAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  fs.utimesSync(trackFile, twentyFiveHoursAgo, twentyFiveHoursAgo);
+  fs.utimesSync(jobDir, twentyFiveHoursAgo, twentyFiveHoursAgo);
+  fs.utimesSync(albumDir, twentyFiveHoursAgo, twentyFiveHoursAgo);
+
+  try {
+    maintenance.pruneOrphanDownloadFolders();
+    assert.equal(fs.existsSync(trackFile), true, "active job_<id> media older than 24h must not be deleted via its parent dir");
+    assert.equal(fs.existsSync(jobDir), true, "active job_<id> directory older than 24h must survive housekeeping");
+  } finally {
+    database.db.prepare("DELETE FROM commands WHERE id = ?").run(jobId);
+    database.db.prepare("UPDATE Libraries SET root_path = ? WHERE name = 'Stereo'").run(origLibraryRoot);
+    Config.getMusicPath = origGetMusicPath;
+    fs.rmSync(musicRoot, { recursive: true, force: true });
+  }
+});
+
+test("runRuntimeMaintenance prunes stale download.offer_bug.* rows", async () => {
+  database.db.prepare(`
+    INSERT OR REPLACE INTO config (key, value, description)
+    VALUES ('download.offer_bug.deezer.track.stale-999', ?, 'Download failed after the provider preview still played')
+  `).run(JSON.stringify({
+    provider: "deezer",
+    entityType: "track",
+    providerId: "stale-999",
+    detail: "Deezer requested quality unavailable: no media URL",
+    at: "2026-12-24T00:00:00.000Z",
+  }));
+
+  try {
+    await maintenance.runRuntimeMaintenance();
+    const row = database.db.prepare("SELECT key FROM config WHERE key = 'download.offer_bug.deezer.track.stale-999'").get();
+    assert.equal(row, undefined, "stale offer bug with no matching ProviderItems row must be pruned by housekeeping");
+  } finally {
+    database.db.prepare("DELETE FROM config WHERE key = 'download.offer_bug.deezer.track.stale-999'").run();
+  }
+});
+

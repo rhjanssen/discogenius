@@ -14,8 +14,10 @@ const { db } = dbModule;
 const {
   getExistingLibraryFiles,
   getExistingLibraryMediaIds,
+  isMissingImportFilesError,
   shouldQueueRedownloadForFailedImport,
 } = await import("./download-recovery.js");
+const { DownloadProcessor } = await import("./download-processor.js");
 
 function resetRows() {
   db.prepare("DELETE FROM TrackFiles").run();
@@ -324,4 +326,158 @@ test("download recovery scopes equal video IDs to the command provider", () => {
     getExistingLibraryMediaIds("video", "99", "apple-music"),
     [String(recordingByMbid.get("apple-recording"))],
   );
+});
+
+test("isMissingImportFilesError matches typed, serialized, and hint errors only", () => {
+  const err = new Error("Import files for album 693606394 are no longer available. Re-download the item to retry import.");
+  assert.equal(isMissingImportFilesError(err), true);
+  assert.equal(isMissingImportFilesError({ name: "MissingImportFilesError", message: "missing" }), true);
+  assert.equal(isMissingImportFilesError(new Error("SQLITE_BUSY")), false);
+  assert.equal(isMissingImportFilesError(null), false);
+});
+
+test("missing import files before library mutation requeue a fresh download up to max attempts", async () => {
+  const processor = new DownloadProcessor() as any;
+  const missingErr = Object.assign(
+    new Error("Import files for album 693606394 are no longer available. Re-download the item to retry import."),
+    { name: "MissingImportFilesError" },
+  );
+
+  // Case 1: untouched import (libraryMutationStartedAt = null), attempt 1, wait row attached -> requeue
+  db.prepare(`
+    INSERT INTO commands (id, name, ref_id, status, worker_id, attempt, payload)
+    VALUES (88001, 'DownloadAlbum', '693606394', 'started', 'worker-a', 1, ?)
+  `).run(JSON.stringify({
+    provider: "deezer",
+    providerId: "693606394",
+    type: "album",
+    downloadState: { state: "importing" },
+    downloadImportHandoff: {
+      readyAt: "2026-12-28T00:00:00.000Z",
+      executionStartedAt: "2026-12-28T00:00:01.000Z",
+      libraryMutationStartedAt: null,
+      importPayload: { type: "album", provider: "deezer", providerId: "693606394" },
+      resolved: { title: "Album", artist: "Artist", cover: null },
+    },
+  }));
+  db.prepare(`
+    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, provider_id, queue_order, command_id)
+    VALUES ('693606394', 'album', 'DownloadAlbum', 'deezer', '693606394', 1, 88001)
+  `).run();
+
+  const requeued = await processor.tryRequeueMissingImportFiles(88001, "worker-a", missingErr);
+  assert.equal(requeued, true);
+  const row1 = db.prepare("SELECT status, worker_id, progress, payload FROM commands WHERE id = 88001").get() as {
+    status: string;
+    worker_id: string | null;
+    progress: number;
+    payload: string;
+  };
+  assert.equal(row1.status, "queued");
+  assert.equal(row1.worker_id, null);
+  assert.equal(row1.progress, 0);
+  const payload1 = JSON.parse(row1.payload) as Record<string, unknown>;
+  assert.equal(payload1.downloadImportHandoff, undefined);
+  assert.equal(payload1.downloadState, undefined);
+
+  // Case 2: libraryMutationStartedAt already set -> must NOT auto-redownload
+  db.prepare(`
+    INSERT INTO commands (id, name, ref_id, status, worker_id, attempt, payload)
+    VALUES (88002, 'DownloadAlbum', '72081042', 'started', 'worker-b', 1, ?)
+  `).run(JSON.stringify({
+    provider: "deezer",
+    providerId: "72081042",
+    type: "album",
+    downloadImportHandoff: {
+      libraryMutationStartedAt: "2026-12-28T00:00:02.000Z",
+      importPayload: { type: "album", provider: "deezer", providerId: "72081042" },
+      resolved: { title: "Album", artist: "Artist", cover: null },
+    },
+  }));
+  db.prepare(`
+    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, provider_id, queue_order, command_id)
+    VALUES ('72081042', 'album', 'DownloadAlbum', 'deezer', '72081042', 2, 88002)
+  `).run();
+  assert.equal(await processor.tryRequeueMissingImportFiles(88002, "worker-b", missingErr), false);
+
+  // Case 3: attempt already at retry cap -> must fail visibly instead of looping
+  db.prepare(`
+    INSERT INTO commands (id, name, ref_id, status, worker_id, attempt, payload)
+    VALUES (88003, 'DownloadAlbum', '164591122', 'started', 'worker-c', 3, ?)
+  `).run(JSON.stringify({
+    provider: "deezer",
+    providerId: "164591122",
+    type: "album",
+    downloadImportHandoff: {
+      libraryMutationStartedAt: null,
+      importPayload: { type: "album", provider: "deezer", providerId: "164591122" },
+      resolved: { title: "Album", artist: "Artist", cover: null },
+    },
+  }));
+  db.prepare(`
+    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, provider_id, queue_order, command_id)
+    VALUES ('164591122', 'album', 'DownloadAlbum', 'deezer', '164591122', 3, 88003)
+  `).run();
+  assert.equal(await processor.tryRequeueMissingImportFiles(88003, "worker-c", missingErr), false);
+
+  db.prepare("DELETE FROM DownloadQueue WHERE command_id IN (88001, 88002, 88003)").run();
+  db.prepare("DELETE FROM commands WHERE id IN (88001, 88002, 88003)").run();
+});
+
+test("dispatchDownloadPhase clears entry.downloadPath before emitProgress so a late event error cannot delete staged files", async () => {
+  const { downloadEvents } = await import("./download-events.js");
+  const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
+  const { Config } = await import("../config/config.js");
+
+  const stagingDir = path.join(tempDir, "downloads", "albums", "deezer", "handoff-guard", "job_88010");
+  fs.mkdirSync(stagingDir, { recursive: true });
+  const stagedFile = path.join(stagingDir, "01.flac");
+  fs.writeFileSync(stagedFile, "audio-bytes");
+
+  const origGetDownloadPath = Config.getDownloadPath.bind(Config);
+  Config.getDownloadPath = () => path.join(tempDir, "downloads");
+
+  const jobId = CommandQueueManager.push("DownloadAlbum", {
+    provider: "deezer",
+    providerId: "handoff-guard",
+    type: "album",
+    title: "Handoff Album",
+    artist: "Artist",
+  });
+  db.prepare("UPDATE commands SET attempts = 3 WHERE id = ?").run(jobId);
+
+  const processor = new DownloadProcessor() as any;
+  const origEnsure = processor.ensureMetadataReady;
+  const origDownloadItem = processor.downloadItem;
+  const origEmitProgress = downloadEvents.emitProgress.bind(downloadEvents);
+  const origEmitFailed = downloadEvents.emitFailed.bind(downloadEvents);
+  const origEmitStarted = downloadEvents.emitStarted.bind(downloadEvents);
+
+  processor.ensureMetadataReady = async () => {};
+  processor.downloadItem = async (_id: number, _pid: string, _type: string, _payload: unknown, entry: any) => {
+    entry.downloadPath = stagingDir;
+  };
+  downloadEvents.emitStarted = () => {};
+  downloadEvents.emitFailed = () => {};
+  downloadEvents.emitProgress = (_id: number, payload: { state?: string }) => {
+    if (payload.state === "importPending") {
+      throw new Error("SSE listener boom after handoff commit");
+    }
+  };
+
+  try {
+    const job = CommandQueueManager.get(jobId)!;
+    await processor.dispatchDownloadPhase(job);
+    assert.equal(fs.existsSync(stagedFile), true, "staged media must survive an error thrown after downloadImportHandoff commits");
+  } finally {
+    processor.ensureMetadataReady = origEnsure;
+    processor.downloadItem = origDownloadItem;
+    downloadEvents.emitProgress = origEmitProgress;
+    downloadEvents.emitFailed = origEmitFailed;
+    downloadEvents.emitStarted = origEmitStarted;
+    Config.getDownloadPath = origGetDownloadPath;
+    clearInterval(processor.progressFlushTimer);
+    processor.progressBuffer?.clear();
+    db.prepare("DELETE FROM commands WHERE id = ?").run(jobId);
+  }
 });

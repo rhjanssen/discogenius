@@ -16,6 +16,7 @@ import { removeInterruptedRewrites } from "./media-file-rewrite.js";
 import { VideoTagService } from "./video-tag-service.js";
 import { getDownloadWorkspacePath, validateDownloadWorkspacePath } from "../download/download-routing.js";
 import { getExistingLibraryFiles } from "../download/download-recovery.js";
+import { clearOfferBugsForImportedMedia } from "../download/offer-availability.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import {type CommandModelOf} from "../commands/command-model.js";
 import type { DownloadTrackOffer, EnrichImportedFilesCommand } from "../commands/command-bodies.js";
@@ -1467,6 +1468,13 @@ export function reconcileImportedDownload(
     }
 }
 
+export class MissingImportFilesError extends Error {
+    constructor(type: string, providerId: string) {
+        super(`Import files for ${type} ${providerId} are no longer available. Re-download the item to retry import.`);
+        this.name = "MissingImportFilesError";
+    }
+}
+
 export class DownloadedTracksImportService {
     static async process(
         job: ImportDownloadJob,
@@ -1537,7 +1545,7 @@ export class DownloadedTracksImportService {
         if (!workspaceHasMedia) {
             const recovered = recoverExistingLibraryImport(type, providerId, provider, job.payload.libraryId);
             if (!recovered) {
-                throw new Error(`Import files for ${type} ${providerId} are no longer available. Re-download the item to retry import.`);
+                throw new MissingImportFilesError(type, providerId);
             }
 
             organizeResult = recovered;
@@ -1825,13 +1833,38 @@ export class DownloadedTracksImportService {
         try {
             const settledFileIds = importedLibraryFileIds(organizeResult);
             if (settledFileIds.length > 0) {
-                const recordingIds = (db.prepare(`
-                    SELECT DISTINCT recording_id AS id
+                const importedRows = db.prepare(`
+                    SELECT DISTINCT track_id, recording_id, album_edition_id, library_id
                     FROM TrackFiles
                     WHERE id IN ${SQL_JSON_LIST}
-                      AND recording_id IS NOT NULL
-                `).all(jsonList(settledFileIds)) as Array<{ id: number }>).map((row) => row.id);
+                `).all(jsonList(settledFileIds)) as Array<{
+                    track_id: number | null;
+                    recording_id: number | null;
+                    album_edition_id: number | null;
+                    library_id: number | null;
+                }>;
+                const recordingIds = [...new Set(
+                    importedRows.map((row) => row.recording_id).filter((id): id is number => id != null),
+                )];
                 await settleImportedRecordings(recordingIds);
+                const trackIds = [...new Set(
+                    importedRows.map((row) => row.track_id).filter((id): id is number => id != null),
+                )];
+                const editionIds = [...new Set(
+                    importedRows.map((row) => row.album_edition_id).filter((id): id is number => id != null),
+                )];
+                const clearedBugs = await withSqliteWriteGate(
+                    () => clearOfferBugsForImportedMedia(db, {
+                        trackIds,
+                        recordingIds,
+                        editionIds,
+                        libraryId: job.payload.libraryId ?? null,
+                    }),
+                    "import:clear-offer-bugs",
+                );
+                if (clearedBugs > 0) {
+                    console.log(`[ImportDownload] Cleared ${clearedBugs} resolved offer bug warning(s) after importing ${type} ${providerId}`);
+                }
             }
         } catch (settleError) {
             console.warn("[ImportDownload] Unmonitored-file settlement failed:", settleError);

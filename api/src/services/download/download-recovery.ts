@@ -6,7 +6,16 @@ import { getDownloadWorkspacePath, validateDownloadWorkspacePath, type DownloadM
 import {CommandNames} from "../commands/command-names.js";
 import {type CommandModel} from "../commands/command-queue-manager.js";
 
-const REDOWNLOAD_IMPORT_HINT = 're-download the item to retry import';
+export const REDOWNLOAD_IMPORT_HINT = 're-download the item to retry import';
+
+export function isMissingImportFilesError(error: unknown): boolean {
+    if (!error) return false;
+    if (typeof error === 'object' && 'name' in error && (error as { name?: unknown }).name === 'MissingImportFilesError') {
+        return true;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return message.toLowerCase().includes(REDOWNLOAD_IMPORT_HINT);
+}
 
 function isDownloadMediaType(value: unknown): value is DownloadMediaType {
     return value === 'album' || value === 'track' || value === 'video';

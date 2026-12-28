@@ -9,6 +9,7 @@ import {
     hasOfferFailureStreakOrNeedsCookies,
     type OfferFailureTarget,
 } from "./offer-availability.js";
+import { isMissingImportFilesError } from "./download-recovery.js";
 import { providerRequestWorkerData } from "../providers/provider-request-state.js";
 import { superviseDownloadProcesses } from "./download-child-process.js";
 import { validateExecutionManifest } from './execution-manifest.js';
@@ -1131,6 +1132,10 @@ export class DownloadProcessor {
                     if (downloadPath) {
                         await this.cleanupDownloadSourcePath(downloadPath);
                     }
+                } else if (await this.tryRequeueMissingImportFiles(commandId, workerId, error)) {
+                    this.activeImports.delete(commandId);
+                    this.clearAttempt(commandId, workerId);
+                    return;
                 } else {
                     console.error(`[DOWNLOAD-PROCESSOR] Failed to import command #${commandId}:`, error);
                     const failed = await this.failAttempt(commandId, error?.message || 'Unknown import error', {
@@ -1177,6 +1182,62 @@ export class DownloadProcessor {
             workerId: workerId || '',
             promise: importPromise,
         });
+    }
+
+    private async tryRequeueMissingImportFiles(
+        commandId: number,
+        workerId: string | undefined,
+        error: unknown,
+    ): Promise<boolean> {
+        if (!isMissingImportFilesError(error)) return false;
+        const current = CommandQueueManager.get(commandId);
+        if (!current || current.status !== 'started') return false;
+        if (workerId && current.worker_id && current.worker_id !== workerId) return false;
+        const payload = (current.payload ?? {}) as Record<string, any>;
+        const handoff = payload.downloadImportHandoff as DurableImportHandoff | undefined;
+        // Never auto-redownload once library files may have been mutated.
+        if (handoff?.libraryMutationStartedAt) return false;
+        const attempt = Math.max(1, Number(current.attempt) || 1);
+        if (attempt >= MAX_RETRY_ATTEMPTS) return false;
+        if (DownloadWaitQueue.getByCommandId(commandId) == null) return false;
+
+        const nowTimestamp = new Date().toISOString();
+        const requeued = await withSqliteWriteGate(() => {
+            const result = db.prepare(`
+                UPDATE commands
+                SET status = 'queued',
+                    started_at = NULL,
+                    completed_at = NULL,
+                    updated_at = ?,
+                    progress = 0,
+                    progress_phase = 'retry scheduled',
+                    progress_current = 0,
+                    progress_total = 100,
+                    worker_id = NULL,
+                    heartbeat_at = NULL,
+                    last_progress_at = ?,
+                    lease_expires_at = NULL,
+                    blocked_reason = 're-downloading missing import files',
+                    retry_after = NULL,
+                    last_retry_reason = ?,
+                    error = NULL,
+                    payload = json_remove(COALESCE(payload, '{}'), '$.downloadImportHandoff', '$.downloadState', '$.cancelRequested')
+                WHERE id = ?
+                  AND status = 'started'
+                  AND (? IS NULL OR worker_id = ?)
+            `).run(
+                nowTimestamp,
+                nowTimestamp,
+                error instanceof Error ? error.message : String(error),
+                commandId,
+                workerId ?? null,
+                workerId ?? null,
+            );
+            return result.changes === 1;
+        }, 'download:requeue-missing-import');
+        if (!requeued) return false;
+        console.warn(`[DOWNLOAD-PROCESSOR] Staging files missing before library mutation on command #${commandId} (attempt ${attempt}/${MAX_RETRY_ATTEMPTS}); re-queueing fresh download`);
+        return true;
     }
 
     private async completeAttempt(commandId: number, workerId?: string): Promise<{ waitJobId: number | null } | null> {
@@ -2628,27 +2689,33 @@ export class DownloadProcessor {
                 executionStartedAt: null,
             };
             await withSqliteWriteGate(() => {
-                if (!CommandQueueManager.updateState(job.id, {
-                    workerId,
-                    payloadPatch: { downloadImportHandoff: handoff, phaseTimings: entry.timer.finish() } as any,
-                    progressPhase: 'waiting to import',
-                    blockedReason: 'waiting on import slot',
-                })) {
-                    throw new Error('Download attempt lost durable ownership before import handoff');
-                }
+                db.transaction(() => {
+                    if (!CommandQueueManager.updateState(job.id, {
+                        workerId,
+                        payloadPatch: { downloadImportHandoff: handoff, phaseTimings: entry.timer.finish() } as any,
+                        progressPhase: 'waiting to import',
+                        blockedReason: 'waiting on import slot',
+                    })) {
+                        throw new Error('Download attempt lost durable ownership before import handoff');
+                    }
 
-                this.persistDownloadState(job.id, {
-                    state: 'importPending',
-                    statusMessage: downloadOutcome === 'completedWithWarning' && warningMsg
-                        ? warningMsg
-                        : 'Waiting to import',
-                    tracks: importTracks,
-                    totalFiles: completedDownloadState.totalFiles,
-                    outcome: downloadOutcome,
-                    warningMessage: completedDownloadState.warningMessage,
-                    primaryProvider: completedDownloadState.primaryProvider,
-                    fallbackProvider: completedDownloadState.fallbackProvider,
-                }, workerId);
+                    this.persistDownloadState(job.id, {
+                        state: 'importPending',
+                        statusMessage: downloadOutcome === 'completedWithWarning' && warningMsg
+                            ? warningMsg
+                            : 'Waiting to import',
+                        tracks: importTracks,
+                        totalFiles: completedDownloadState.totalFiles,
+                        outcome: downloadOutcome,
+                        warningMessage: completedDownloadState.warningMessage,
+                        primaryProvider: completedDownloadState.primaryProvider,
+                        fallbackProvider: completedDownloadState.fallbackProvider,
+                    }, workerId);
+                })();
+                // Ownership of the workspace passes to the durable import
+                // handoff. Clear the slot pointer immediately so an exception
+                // before pendingImports.push cannot delete its files.
+                entry.downloadPath = undefined;
             }, 'download:import-handoff');
 
             // SSE so the queue UI can leave "Downloading" immediately instead of
@@ -2677,11 +2744,6 @@ export class DownloadProcessor {
                 resolved,
                 workerId,
             });
-
-            // Ownership of the workspace passes to the import phase, which cleans
-            // it up after import. Clear the slot pointer so the finally block
-            // does not delete this command's files.
-            entry.downloadPath = undefined;
 
             console.log(`[DOWNLOAD-PROCESSOR] Downloaded ${type} ${providerId} — queued import phase for command #${job.id}`);
         } catch (error: any) {
