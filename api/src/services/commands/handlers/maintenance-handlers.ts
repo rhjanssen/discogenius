@@ -88,15 +88,36 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
 
 export const handleReconcileMediaServers: CommandHandler<"ReconcileMediaServers"> = async (job, ctx) => {
     const { server, fix } = job.payload;
-    ctx.updateCommandDescription(job, { progress: 10, description: `Comparing the albums in ${MEDIA_SERVER_NAMES[server]}` });
-    const report = await compareWithServer(server, fix);
+    const isCancelled = () => CommandQueueManager.stopRequested(job.id);
+    const yieldToEventLoop = typeof ctx.yieldToEventLoop === "function"
+        ? () => ctx.yieldToEventLoop()
+        : async () => {};
+    ctx.updateCommandDescription(job, { progress: 1, description: `Comparing the albums in ${MEDIA_SERVER_NAMES[server]}` });
+    const report = await compareWithServer(server, fix, {
+        isCancelled,
+        onProgress: (progress, description) => ctx.updateCommandDescription(job, { progress, description }),
+        yieldToEventLoop,
+    });
+    const repairableCount = report.split.length + report.misidentified.length;
+    CommandQueueManager.updateState(job.id, {
+        payloadPatch: { repairableCount } as Partial<CommandModel["payload"]>,
+        workerId: job.worker_id ?? undefined,
+    });
     ctx.updateCommandDescription(job, { progress: 100, description: describeReport(report, fix) });
 };
 
 export const handleSyncMediaServerPlaylists: CommandHandler<"SyncMediaServerPlaylists"> = async (job, ctx) => {
     const { server } = job.payload;
     const label = server ? MEDIA_SERVER_NAMES[server] : "media servers";
-    ctx.updateCommandDescription(job, { progress: 10, description: `Syncing playlists to ${label}` });
-    const reports = await syncMediaServerPlaylists(server);
+    const isCancelled = () => CommandQueueManager.stopRequested(job.id);
+    const yieldToEventLoop = typeof ctx.yieldToEventLoop === "function"
+        ? () => ctx.yieldToEventLoop()
+        : async () => {};
+    ctx.updateCommandDescription(job, { progress: 1, description: `Syncing playlists to ${label}` });
+    const reports = await syncMediaServerPlaylists(server, {
+        isCancelled,
+        onProgress: (progress, description) => ctx.updateCommandDescription(job, { progress, description }),
+        yieldToEventLoop,
+    });
     ctx.updateCommandDescription(job, { progress: 100, description: describePlaylistSyncReport(reports) });
 };

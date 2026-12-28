@@ -59,22 +59,45 @@ function lastMediaServerCommand(
   commandName: string,
   server: MediaServer,
   stoppedMessage: string,
+  options: { includeAllRef?: boolean; includeRepairableCount?: boolean } = {},
 ): MediaServerComparisonContract {
+  const refClause = options.includeAllRef ? "ref_id IN (?, 'all')" : "ref_id = ?";
   const last = db.prepare(`
-    SELECT status, error, json_extract(payload, '$.description') AS description
-    FROM Commands WHERE name = ? AND ref_id = ? ORDER BY id DESC LIMIT 1
-  `).get(commandName, server) as { status: string; error: string | null; description: string | null } | undefined;
+    SELECT status, error,
+      json_extract(payload, '$.description') AS description,
+      json_extract(payload, '$.repairableCount') AS repairableCount
+    FROM Commands WHERE name = ? AND ${refClause} ORDER BY id DESC LIMIT 1
+  `).get(commandName, server) as {
+    status: string;
+    error: string | null;
+    description: string | null;
+    repairableCount: number | null;
+  } | undefined;
   if (!last) return { status: "never", message: "" };
   if (last.status === "queued" || last.status === "started") return { status: "running", message: last.description ?? "Waiting to start" };
-  return last.status === "completed"
-    ? { status: "done", message: last.description ?? "" }
-    : { status: "failed", message: last.error ?? stoppedMessage };
+  if (last.status === "completed") {
+    const repairableCount = options.includeRepairableCount
+      && typeof last.repairableCount === "number"
+      && Number.isFinite(last.repairableCount)
+      ? last.repairableCount
+      : undefined;
+    return {
+      status: "done",
+      message: last.description ?? "",
+      ...(repairableCount !== undefined ? { repairableCount } : {}),
+    };
+  }
+  return { status: "failed", message: last.error ?? stoppedMessage };
 }
 
 export function lastComparison(server: MediaServer): MediaServerComparisonContract {
-  return lastMediaServerCommand(CommandNames.ReconcileMediaServers, server, "The comparison was stopped.");
+  return lastMediaServerCommand(CommandNames.ReconcileMediaServers, server, "The comparison was stopped.", {
+    includeRepairableCount: true,
+  });
 }
 
 export function lastPlaylistSync(server: MediaServer): MediaServerPlaylistSyncContract {
-  return lastMediaServerCommand(CommandNames.SyncMediaServerPlaylists, server, "The playlist sync was stopped.");
+  return lastMediaServerCommand(CommandNames.SyncMediaServerPlaylists, server, "The playlist sync was stopped.", {
+    includeAllRef: true,
+  });
 }

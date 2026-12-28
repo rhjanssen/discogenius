@@ -95,9 +95,13 @@ async function scanAndRefreshInPlex(
   const libraries = mediaServerFolders("plex");
   const sections = await plex.getSections();
   for (const folder of folders) {
-    const remote = toRemoteFolder(folder, libraries)!;
+    const remote = toRemoteFolder(folder, libraries);
+    if (!remote) continue;
     for (const section of sections) {
-      if (section.locations.some((location) => isInside(remote, location))) await plex.scanFolder(section.key, remote);
+      if (!section.locations.some((location) => isInside(remote, location))) continue;
+      await plex.scanFolder(section.key, remote).catch((error) => {
+        console.warn(`[MediaServers] Plex could not scan ${remote}: ${error instanceof Error ? error.message : String(error)}`);
+      });
     }
   }
   if (videoArtists.length === 0) return;
