@@ -1,6 +1,6 @@
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import type { MediaServersConfigContract } from "@contracts/config";
 import { api } from "@/services/api";
@@ -16,6 +16,7 @@ describe("MediaServersSettingsSection", () => {
       jellyfin_enabled: false, jellyfin_url: "", jellyfin_api_key_configured: false, jellyfin_music_path: "", jellyfin_spatial_path: "", jellyfin_video_path: "",
     };
     vi.spyOn(api, "getMediaServerComparison").mockResolvedValue({ status: "never", message: "" });
+    vi.spyOn(api, "getMediaServerPlaylistSync").mockResolvedValue({ status: "never", message: "" });
     vi.spyOn(api, "getMediaServersConfig").mockImplementation(async () => ({ ...config }));
     update = vi.spyOn(api, "updateMediaServersConfig").mockImplementation(async ({ plex_token, ...updates }) => {
       Object.assign(config, updates, plex_token ? { plex_token_configured: true } : {});
@@ -103,7 +104,7 @@ describe("MediaServersSettingsSection", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("compares the albums first, and offers to repair only after that", async () => {
+  it("compares the albums first, confirms before repairing, and sends fix=true only after confirmation", async () => {
     Object.assign(config, { jellyfin_url: "http://jellyfin:8096", jellyfin_api_key_configured: true });
     const compare = vi.spyOn(api, "compareMediaServer")
       .mockResolvedValue({ status: "done", message: "Compared 3 albums. Shown more than once: Making Movies." });
@@ -112,9 +113,51 @@ describe("MediaServersSettingsSection", () => {
     expect(screen.queryByRole("button", { name: "Repair in Jellyfin" })).not.toBeInTheDocument();
     fireEvent.click(button);
     expect(await screen.findByText(/Shown more than once: Making Movies/)).toBeInTheDocument();
+    expect(compare).toHaveBeenCalledTimes(1);
     expect(compare).toHaveBeenLastCalledWith("jellyfin", false);
+
     fireEvent.click(screen.getByRole("button", { name: "Repair in Jellyfin" }));
-    await waitFor(() => expect(compare).toHaveBeenLastCalledWith("jellyfin", true));
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    expect(dialog).toHaveTextContent(/merg/i);
+    expect(dialog).toHaveTextContent(/MusicBrainz/i);
+    expect(compare).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel", hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+    expect(compare).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Repair in Jellyfin" }));
+    const confirmedDialog = await screen.findByRole("dialog", { hidden: true });
+    fireEvent.click(within(confirmedDialog).getByRole("button", { name: "Repair", hidden: true }));
+    await waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
+    expect(compare).toHaveBeenLastCalledWith("jellyfin", true);
+  });
+
+  it("triggers manual playlist sync and displays status caption on the media server card", async () => {
+    Object.assign(config, { plex_url: "http://plex:32400", plex_token_configured: true });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/config/media-servers/plex/playlists-sync") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({ status: "done", message: "Plex: 2 created, 0 updated, 0 deleted, 1 unchanged" }),
+          { status: 202, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ status: "never", message: "" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    fireEvent.click(await screen.findByRole("switch", { name: /Update Plex/ }));
+    const syncButton = await screen.findByRole("button", { name: "Sync playlists" });
+    fireEvent.click(syncButton);
+
+    expect(await screen.findByText("Plex: 2 created, 0 updated, 0 deleted, 1 unchanged")).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/\/api\/v1\/config\/media-servers\/plex\/playlists-sync$/),
+      expect.objectContaining({ method: "POST" }),
+    );
   });
 
   it("mentions playlist sync and moves compare/repair explanation into a help popover", async () => {
