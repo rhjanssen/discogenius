@@ -168,4 +168,52 @@ describe("MediaServersSettingsSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "About Plex compare and repair" }));
     expect(await screen.findByText(/never modifies Plex/)).toBeInTheDocument();
   });
+
+  it("hides Repair when repairableCount is 0 and shows the count in ConfirmDialog when repairableCount > 0", async () => {
+    Object.assign(config, { plex_url: "http://plex:32400", plex_token_configured: true });
+    vi.spyOn(api, "getMediaServerComparison").mockResolvedValue({
+      status: "done",
+      message: "Compared 10 albums. Each has the right MusicBrainz ID and is shown once.",
+      repairableCount: 0,
+    });
+    const compare = vi.spyOn(api, "compareMediaServer").mockResolvedValue({
+      status: "done",
+      message: "Compared 10 albums. Shown more than once: Making Movies.",
+      repairableCount: 3,
+    });
+
+    fireEvent.click(await screen.findByRole("switch", { name: /Update Plex/ }));
+    expect(await screen.findByText(/Compared 10 albums\. Each has the right MusicBrainz ID/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Repair in Plex" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    const repairButton = await screen.findByRole("button", { name: "Repair in Plex" });
+    expect(compare).toHaveBeenCalledWith("plex", false);
+
+    fireEvent.click(repairButton);
+    const dialog = await screen.findByRole("dialog", { hidden: true });
+    expect(dialog).toHaveTextContent(/3 issues/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel", hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+  });
+
+  it("hides Repair for pre-existing comparison rows whose message reports 0 issues", async () => {
+    Object.assign(config, { plex_url: "http://plex:32400", plex_token_configured: true });
+    vi.spyOn(api, "getMediaServerComparison").mockResolvedValue({
+      status: "done",
+      message: "Compared 5 albums. Each has the right MusicBrainz ID and is shown once.",
+    });
+    vi.spyOn(api, "compareMediaServer").mockResolvedValue({
+      status: "done",
+      message: "Compared 0 albums.",
+    });
+
+    fireEvent.click(await screen.findByRole("switch", { name: /Update Plex/ }));
+    expect(await screen.findByText(/Compared 5 albums\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Repair in Plex" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(await screen.findByText("Compared 0 albums.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Repair in Plex" })).not.toBeInTheDocument();
+  });
 });

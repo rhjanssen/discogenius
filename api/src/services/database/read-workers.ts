@@ -25,6 +25,8 @@ const HEAVY_READS: ReadonlySet<ReadName> = new Set([
   "unmatchedArtists",
   "staleReleases",
   "derivativeMatches",
+  "identifiedFiles",
+  "editionReleaseGroups",
 ]);
 /** These look at every file of a library or an artist, which takes minutes on a hard disk. */
 const LONG_READS: ReadonlySet<ReadName> = new Set(["unmonitoredFiles", "renameActions", "derivativeSourceFiles"]);

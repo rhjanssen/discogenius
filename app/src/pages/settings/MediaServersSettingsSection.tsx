@@ -10,7 +10,13 @@ import {
     tokens,
 } from "@fluentui/react-components";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MediaServer, MediaServerCheckContract, MediaServersConfigContract, MediaServersConfigUpdateContract } from "@contracts/config";
+import type {
+    MediaServer,
+    MediaServerCheckContract,
+    MediaServerComparisonContract,
+    MediaServersConfigContract,
+    MediaServersConfigUpdateContract,
+} from "@contracts/config";
 import { SavedField } from "@/components/settings/SavedField";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLabelWithHelp } from "@/components/settings/SettingsHelpPopover";
@@ -104,6 +110,17 @@ function FolderField({ label, value, check, folder, serverName, videoHint, onSav
     );
 }
 
+function hasRepairableIssues(comparison: MediaServerComparisonContract | undefined): boolean {
+    if (comparison?.status !== "done") return false;
+    if (comparison.repairableCount !== undefined) return comparison.repairableCount > 0;
+    const message = comparison.message.trim();
+    if (!message) return false;
+    if (message.startsWith("Compared 0 albums.") || message.includes("Each has the right MusicBrainz ID and is shown once.")) {
+        return false;
+    }
+    return true;
+}
+
 /** Whether the server shows each album once and as the right one, judged by the files it shows. */
 function ComparisonField({ server, name, ready }: { server: MediaServer; name: string; ready: boolean }) {
     const styles = useStyles();
@@ -120,6 +137,8 @@ function ComparisonField({ server, name, ready }: { server: MediaServer; name: s
         onSuccess: (comparison) => queryClient.setQueryData(queryKey, comparison),
     });
     const running = start.isPending || last?.status === "running";
+    const showRepair = hasRepairableIssues(last);
+    const repairableCount = last?.repairableCount;
     return (
         <>
             <Field
@@ -128,7 +147,7 @@ function ComparisonField({ server, name, ready }: { server: MediaServer; name: s
                         <Text size={200} weight="semibold">{`Compare and repair in ${name}`}</Text>
                         <Text size={200}>
                             Compare checks albums by MusicBrainz ID and never modifies {name}.
-                            Repair only appears after a completed comparison so you can review duplicates before fixing them.
+                            Repair only appears after a completed comparison finds issues so you can review duplicates before fixing them.
                         </Text>
                     </SettingsLabelWithHelp>
                 )}
@@ -143,7 +162,7 @@ function ComparisonField({ server, name, ready }: { server: MediaServer; name: s
                     >
                         Compare
                     </Button>
-                    {last?.status === "done" ? (
+                    {showRepair ? (
                         <Button disabledFocusable={!ready || running} onClick={() => setConfirmRepairOpen(true)}>
                             {`Repair in ${name}`}
                         </Button>
@@ -161,7 +180,9 @@ function ComparisonField({ server, name, ready }: { server: MediaServer; name: s
                     start.mutate(true);
                 }}
             >
-                {`This modifies ${name} by merging split artists or albums and updating MusicBrainz matches on the server.`}
+                {repairableCount !== undefined
+                    ? `This modifies ${name} to repair ${repairableCount} ${repairableCount === 1 ? "issue" : "issues"} by merging split artists or albums and updating MusicBrainz matches on the server.`
+                    : `This modifies ${name} by merging split artists or albums and updating MusicBrainz matches on the server.`}
             </ConfirmDialog>
         </>
     );

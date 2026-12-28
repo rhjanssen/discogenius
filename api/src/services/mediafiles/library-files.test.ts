@@ -2196,8 +2196,8 @@ test("computeExpectedPath caps inline video filenames to 255 bytes while preserv
   assert.ok(baseName.endsWith("-video.mp4"), `Expected -video.mp4 suffix, got ${baseName}`);
 });
 
-test("rebindFilesToMonitoredEditionsAsync commits multi-file rebinds and recording follows in one scan:rebind-monitored-editions grant", async () => {
-  const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+test("rebindFilesToMonitoredEditionsAsync isolates recording follows, computes rebinds outside the write gate, and chunks TrackFiles updates", async () => {
+  const { holdsSqliteWriteMutex, resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
   const { db } = dbModule;
 
   const artistMbid = "11111111-1111-4111-8111-111111111111";
@@ -2275,6 +2275,7 @@ test("rebindFilesToMonitoredEditionsAsync commits multi-file rebinds and recordi
 
   const diag1 = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
   assert.equal(diag1["scan:rebind-monitored-editions"], 1, `expected 1 scan:rebind-monitored-editions grant, got ${JSON.stringify(diag1)}`);
+  assert.equal(diag1["scan:follow-recordings"] ?? 0, 0, `expected 0 scan:follow-recordings grants, got ${JSON.stringify(diag1)}`);
   assert.equal(diag1["sql:UPDATE TrackFiles"] ?? 0, 0, `expected 0 sql:UPDATE TrackFiles grants, got ${JSON.stringify(diag1)}`);
 
   const bound = db.prepare("SELECT album_edition_id, track_id, canonical_release_mbid, canonical_track_mbid FROM TrackFiles WHERE file_path IN (?, ?) ORDER BY file_path")
@@ -2290,26 +2291,58 @@ test("rebindFilesToMonitoredEditionsAsync commits multi-file rebinds and recordi
   assert.equal(noopResult.rebound, 0);
   assert.equal(sqliteWriteMutexDiagnostics().grants, 0);
 
-  // Case 3: track recording relink runs inside the same labeled grant (zero sql:UPDATE TrackFiles).
+  // Case 3: track recording relink runs in its own scan:follow-recordings grant,
+  // and collectEditionLinkageRebinds runs read-only outside the write gate.
   db.prepare("UPDATE Tracks SET recording_id = ?, recording_mbid = ? WHERE id = ?")
     .run(recId(rec3NewMbid), rec3NewMbid, trackId(trk3Path));
-  resetSqliteWriteMutexStatsForTests();
-  await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditionsAsync(artistMbid);
+  const originalCollect = (libraryFilesModule.LibraryFilesService as any).collectEditionLinkageRebinds;
+  let collectMutexState: boolean | null = null;
+  (libraryFilesModule.LibraryFilesService as any).collectEditionLinkageRebinds = function (...args: unknown[]) {
+    collectMutexState = holdsSqliteWriteMutex();
+    return originalCollect.apply(this, args);
+  };
+  try {
+    resetSqliteWriteMutexStatsForTests();
+    await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditionsAsync(artistMbid);
+  } finally {
+    (libraryFilesModule.LibraryFilesService as any).collectEditionLinkageRebinds = originalCollect;
+  }
+  assert.equal(collectMutexState, false, "collectEditionLinkageRebinds must run read-only outside the write gate");
   const diag3 = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
-  assert.equal(diag3["scan:rebind-monitored-editions"], 1, `expected 1 scan:rebind-monitored-editions grant for follow, got ${JSON.stringify(diag3)}`);
+  assert.equal(diag3["scan:follow-recordings"], 1, `expected 1 scan:follow-recordings grant, got ${JSON.stringify(diag3)}`);
+  assert.equal(diag3["scan:rebind-monitored-editions"] ?? 0, 0, `expected 0 scan:rebind-monitored-editions grants when follow leaves no rebinds, got ${JSON.stringify(diag3)}`);
   assert.equal(diag3["sql:UPDATE TrackFiles"] ?? 0, 0, `expected 0 sql:UPDATE TrackFiles grants for follow, got ${JSON.stringify(diag3)}`);
   assert.deepEqual(
     db.prepare("SELECT recording_id, canonical_recording_mbid FROM TrackFiles WHERE file_path = ?").get(file3),
     { recording_id: recId(rec3NewMbid), canonical_recording_mbid: rec3NewMbid },
   );
+
+  // Case 4: >50 rebinds chunk into bounded <=50-row scan:rebind-monitored-editions grants.
+  for (let i = 4; i <= 68; i += 1) {
+    const suffix = String(i).padStart(4, "0");
+    const recMbid = `55555555-5555-4555-8555-55555555${suffix}`;
+    const trkWrong = `66666666-6666-4666-8666-66666661${suffix}`;
+    const trkRight = `66666666-6666-4666-8666-66666662${suffix}`;
+    insertRec.run(recMbid, `Track ${i}`, artistMbid);
+    insertTrack.run(trkWrong, relWrongMbid, relWrongId, recMbid, recId(recMbid), `Track ${i}`, i);
+    insertTrack.run(trkRight, relPathMbid, relPathId, recMbid, recId(recMbid), `Track ${i}`, i);
+    const fileName = `${String(i).padStart(2, "0")} - Track ${i}.flac`;
+    const filePath = path.join(folder, fileName);
+    insertFile.run(artistMetadataId, libraryId, rgId, relWrongId, trackId(trkWrong), recId(recMbid), filePath, path.relative(configModule.Config.getMusicPath(), filePath), fileName, rgMbid, relWrongMbid, trkWrong, recMbid);
+  }
+  resetSqliteWriteMutexStatsForTests();
+  const chunkedResult = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditionsAsync(artistMbid);
+  assert.equal(chunkedResult.rebound, 65);
+  const diag4 = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
+  assert.equal(diag4["scan:rebind-monitored-editions"], 2, `expected 2 chunked scan:rebind-monitored-editions grants for 65 rows, got ${JSON.stringify(diag4)}`);
+  assert.equal(diag4["sql:UPDATE TrackFiles"] ?? 0, 0, `expected 0 sql:UPDATE TrackFiles grants, got ${JSON.stringify(diag4)}`);
 });
 
-test("pruneDuplicateTrackedAssetsAsync gates duplicate removal under scan:prune-duplicates and skips the gate when clean", async () => {
-  const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+test("pruneDuplicateTrackedAssetsAsync chunks duplicate removal into bounded scan:prune-duplicates grants with zero fs.*Sync inside the write gate", async () => {
+  const { holdsSqliteWriteMutex, resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
   const { db } = dbModule;
 
   const artistMbid = "77777777-7777-4777-8777-777777777777";
-  const rgMbid = "88888888-8888-4888-8888-888888888888";
   seedCatalogArtist({ mbid: artistMbid, name: "Prune Gate Artist" });
 
   // No duplicates -> 0 grants.
@@ -2318,26 +2351,52 @@ test("pruneDuplicateTrackedAssetsAsync gates duplicate removal under scan:prune-
   assert.equal(cleanResult.removed, 0);
   assert.equal(sqliteWriteMutexDiagnostics().grants, 0);
 
-  const coverDir = path.join(configModule.Config.getMusicPath(), "Prune Gate Artist", "Album");
-  const coverPath = path.join(coverDir, "cover.jpg");
-  // Two distinct file_path strings that resolve to the same physical cover file (duplicate DB alias).
-  const coverAliasPath = `${coverDir}${path.sep}.${path.sep}cover.jpg`;
   const insertMeta = db.prepare(`
     INSERT INTO MetadataFiles (
       artist_id, canonical_release_group_mbid, type, file_type, library_root, library_slot,
       file_path, relative_path, extension
     ) VALUES (?, ?, 'AlbumImage', 'cover', 'music', 'stereo', ?, ?, 'jpg')
   `);
-  insertMeta.run(artistMbid, rgMbid, coverPath, "Prune Gate Artist/Album/cover.jpg");
-  insertMeta.run(artistMbid, rgMbid, coverAliasPath, "Prune Gate Artist/Album/cover.jpg");
+  // Seed 30 duplicate groups (> 25 chunk size) mixing existing and missing physical covers.
+  for (let i = 1; i <= 30; i += 1) {
+    const rgMbid = `88888888-7777-4777-8777-77777777${String(i).padStart(4, "0")}`;
+    const coverDir = path.join(configModule.Config.getMusicPath(), "Prune Gate Artist", `Album ${i}`);
+    const coverPath = path.join(coverDir, "cover.jpg");
+    const coverAliasPath = `${coverDir}${path.sep}.${path.sep}cover.jpg`;
+    if (i % 2 === 0) {
+      fs.mkdirSync(coverDir, { recursive: true });
+      fs.writeFileSync(coverPath, "cover-bytes");
+    }
+    insertMeta.run(artistMbid, rgMbid, coverPath, `Prune Gate Artist/Album ${i}/cover.jpg`);
+    insertMeta.run(artistMbid, rgMbid, coverAliasPath, `Prune Gate Artist/Album ${i}/cover.jpg`);
+  }
 
-  resetSqliteWriteMutexStatsForTests();
-  const pruneResult = await libraryFilesModule.LibraryFilesService.pruneDuplicateTrackedAssetsAsync(artistMbid);
-  assert.equal(pruneResult.removed, 1);
-  const diag = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
-  assert.equal(diag["scan:prune-duplicates"], 1, `expected 1 scan:prune-duplicates grant, got ${JSON.stringify(diag)}`);
-  assert.equal(
-    (db.prepare("SELECT COUNT(*) AS n FROM MetadataFiles WHERE artist_id = ?").get(artistMbid) as { n: number }).n,
-    1,
-  );
+  const syncCallsInWriteGate: string[] = [];
+  const watched = ["existsSync", "statSync", "lstatSync", "readFileSync"] as const;
+  const originals = Object.fromEntries(watched.map((name) => [name, fs[name]])) as Record<(typeof watched)[number], any>;
+  for (const name of watched) {
+    (fs as any)[name] = (...args: any[]) => {
+      if (holdsSqliteWriteMutex() && sqliteWriteMutexDiagnostics().heldByLabel === "scan:prune-duplicates") {
+        syncCallsInWriteGate.push(`${name}(${String(args[0])})`);
+      }
+      return originals[name].apply(fs, args);
+    };
+  }
+
+  try {
+    resetSqliteWriteMutexStatsForTests();
+    const pruneResult = await libraryFilesModule.LibraryFilesService.pruneDuplicateTrackedAssetsAsync(artistMbid);
+    assert.equal(pruneResult.removed, 30);
+    assert.deepEqual(syncCallsInWriteGate, [], `Unexpected fs.*Sync inside scan:prune-duplicates: ${syncCallsInWriteGate.join(", ")}`);
+    const diag = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
+    assert.equal(diag["scan:prune-duplicates"], 2, `expected 2 chunked scan:prune-duplicates grants for 30 groups, got ${JSON.stringify(diag)}`);
+    assert.equal(
+      (db.prepare("SELECT COUNT(*) AS n FROM MetadataFiles WHERE artist_id = ?").get(artistMbid) as { n: number }).n,
+      30,
+    );
+  } finally {
+    for (const name of watched) {
+      (fs as any)[name] = originals[name];
+    }
+  }
 });

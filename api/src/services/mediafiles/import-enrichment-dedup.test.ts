@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,11 +11,13 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-wave16-import
 const musicRoot = path.join(tempDir, "library", "music");
 const spatialRoot = path.join(tempDir, "library", "spatial");
 const videoRoot = path.join(tempDir, "library", "videos");
+const downloadRoot = path.join(tempDir, "downloads");
 process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 process.env.MUSIC_PATH = musicRoot;
 process.env.SPATIAL_PATH = spatialRoot;
 process.env.VIDEO_PATH = videoRoot;
+process.env.DOWNLOAD_PATH = downloadRoot;
 
 let dbModule: typeof import("../../database.js");
 let configModule: typeof import("../config/config.js");
@@ -23,6 +26,11 @@ let importModule: typeof import("./downloaded-tracks-import-service.js");
 let supplementsModule: typeof import("./provider-track-tag-supplement-service.js");
 let lyricsModule: typeof import("./track-lyrics-materializer.js");
 let audioTagModule: typeof import("./audio-tag-service.js");
+let organizerModule: typeof import("./organizer.js");
+let providersModule: typeof import("../providers/index.js");
+let commandQueueModule: typeof import("../commands/command-queue-manager.js");
+let refreshAlbumModule: typeof import("../music/refresh-album-service.js");
+let downloadRoutingModule: typeof import("../download/download-routing.js");
 
 let stereoLibraryId = 0;
 let secondaryStereoLibraryId = 0;
@@ -33,6 +41,9 @@ function writeConfig(overrides: {
   saveLyrics?: boolean;
   embedLyrics?: boolean;
   embedCover?: boolean;
+  saveAlbumCover?: boolean;
+  saveArtistPicture?: boolean;
+  saveNfo?: boolean;
 }) {
   const config = configModule.readConfig();
   config.path.music_path = musicRoot;
@@ -41,6 +52,9 @@ function writeConfig(overrides: {
   config.metadata.write_audio_tags_policy = overrides.writeAudioTagsPolicy ?? "all_files";
   config.metadata.embed_replaygain = overrides.embedReplaygain ?? true;
   config.metadata.save_lyrics = overrides.saveLyrics ?? false;
+  config.metadata.save_album_cover = overrides.saveAlbumCover ?? false;
+  config.metadata.save_artist_picture = overrides.saveArtistPicture ?? false;
+  config.metadata.save_nfo = overrides.saveNfo ?? false;
   config.quality.embed_lyrics = overrides.embedLyrics ?? false;
   config.quality.embed_cover = overrides.embedCover ?? false;
   configModule.writeConfig(config);
@@ -50,6 +64,7 @@ before(async () => {
   fs.mkdirSync(musicRoot, { recursive: true });
   fs.mkdirSync(spatialRoot, { recursive: true });
   fs.mkdirSync(videoRoot, { recursive: true });
+  fs.mkdirSync(downloadRoot, { recursive: true });
   dbModule = await import("../../database.js");
   dbModule.initDatabase();
   configModule = await import("../config/config.js");
@@ -58,6 +73,11 @@ before(async () => {
   supplementsModule = await import("./provider-track-tag-supplement-service.js");
   lyricsModule = await import("./track-lyrics-materializer.js");
   audioTagModule = await import("./audio-tag-service.js");
+  organizerModule = await import("./organizer.js");
+  providersModule = await import("../providers/index.js");
+  commandQueueModule = await import("../commands/command-queue-manager.js");
+  refreshAlbumModule = await import("../music/refresh-album-service.js");
+  downloadRoutingModule = await import("../download/download-routing.js");
 
   writeConfig({});
   stereoLibraryId = seedTestLibrary(dbModule.db, { name: "Stereo Music", rootPath: musicRoot });
@@ -331,4 +351,392 @@ test("prepareLibraryFileUpsert moves catalog, library, and existing-row SELECTs 
   );
   const raceOwner = dbModule.db.prepare("SELECT library_id FROM TrackFiles WHERE file_path = ?").pluck().get(racePath);
   assert.equal(raceOwner, secondaryStereoLibraryId);
+});
+
+function createTinyFlac(filePath: string): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const generated = spawnSync("ffmpeg", [
+    "-v", "error", "-y",
+    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.1",
+    "-c:a", "flac",
+    filePath,
+  ], { encoding: "utf8" });
+  assert.equal(generated.status, 0, generated.stderr || "ffmpeg failed to generate tiny flac fixture");
+}
+
+function seedAlbumForVideoCoverTest(options: {
+  suffix: string;
+  provider: string;
+  providerAlbumId: string;
+  providerTrackId: string;
+  storedVideoCover?: string | null;
+}): { releaseGroupMbid: string; releaseMbid: string } {
+  const artistMbid = `vc-artist-${options.suffix}`;
+  const releaseGroupMbid = `vc-rg-${options.suffix}`;
+  const releaseMbid = `vc-rel-${options.suffix}`;
+  const trackMbid = `vc-trk-${options.suffix}`;
+  const recordingMbid = `vc-rec-${options.suffix}`;
+  seedCanonicalAlbum(dbModule.db, {
+    artistMbid,
+    artistName: `VC Artist ${options.suffix}`,
+    releaseGroupMbid,
+    releaseMbid,
+    title: `VC Album ${options.suffix}`,
+    tracks: [{ trackMbid, recordingMbid, title: `VC Track ${options.suffix}`, position: 1 }],
+  });
+  dbModule.db.prepare("UPDATE AlbumEditions SET release_group_id = (SELECT id FROM Albums WHERE mbid = AlbumEditions.release_group_mbid) WHERE mbid = ?").run(releaseMbid);
+  dbModule.db.prepare("UPDATE Tracks SET album_edition_id = (SELECT id FROM AlbumEditions WHERE mbid = Tracks.release_mbid) WHERE mbid = ?").run(trackMbid);
+  if (options.storedVideoCover !== undefined) {
+    dbModule.db.prepare("UPDATE Albums SET video_cover = ? WHERE mbid = ?").run(options.storedVideoCover, releaseGroupMbid);
+  }
+  seedAcceptedProviderTrackMatch(dbModule.db, {
+    provider: options.provider,
+    providerEditionId: options.providerAlbumId,
+    providerTrackId: options.providerTrackId,
+    releaseMbid,
+    trackMbid,
+    quality: "LOSSLESS",
+  });
+  return { releaseGroupMbid, releaseMbid };
+}
+
+test("provider capabilities declare albumVideoCovers accurately and helper gates unknown providers", () => {
+  const expected: Record<string, boolean> = {
+    tidal: true,
+    "apple-music": true,
+    deezer: false,
+    "youtube-music": false,
+    soundcloud: false,
+  };
+  for (const [providerId, supports] of Object.entries(expected)) {
+    const provider = providersModule.streamingProviderManager.getStreamingProvider(providerId);
+    assert.equal(provider.capabilities.albumVideoCovers, supports, `capabilities.albumVideoCovers mismatch for ${providerId}`);
+    assert.equal(organizerModule.providerSupportsAlbumVideoCovers(providerId), supports, `helper mismatch for ${providerId}`);
+  }
+  assert.equal(organizerModule.providerSupportsAlbumVideoCovers("nonexistent-provider"), false);
+  assert.equal(organizerModule.providerSupportsAlbumVideoCovers(""), false);
+  assert.equal(organizerModule.providerSupportsAlbumVideoCovers(null), false);
+});
+
+test("resolveAlbumVideoCoverForLibrary skips getAlbum on non-video-cover providers when stored cover is absent", async () => {
+  const cases: Array<{ providerId: string; shouldCallGetAlbum: boolean; returnedCover: string }> = [
+    { providerId: "deezer", shouldCallGetAlbum: false, returnedCover: "should-never-be-called" },
+    { providerId: "youtube-music", shouldCallGetAlbum: false, returnedCover: "should-never-be-called" },
+    { providerId: "soundcloud", shouldCallGetAlbum: false, returnedCover: "should-never-be-called" },
+    { providerId: "tidal", shouldCallGetAlbum: true, returnedCover: "tidal-vc-uuid" },
+    { providerId: "apple-music", shouldCallGetAlbum: true, returnedCover: "https://mzstatic.com/editorial/motion.m3u8" },
+  ];
+
+  for (const entry of cases) {
+    const provider = providersModule.streamingProviderManager.getStreamingProvider(entry.providerId);
+    const originalGetAlbum = provider.getAlbum;
+    let getAlbumCalls = 0;
+    const rgMbid = `vc-resolve-rg-${entry.providerId}`;
+    dbModule.db.prepare("INSERT OR IGNORE INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run(`vc-resolve-artist-${entry.providerId}`, "Resolve Artist");
+    dbModule.db.prepare("INSERT OR REPLACE INTO Albums (mbid, artist_mbid, title, video_cover) VALUES (?, ?, ?, NULL)").run(
+      rgMbid,
+      `vc-resolve-artist-${entry.providerId}`,
+      `Resolve Album ${entry.providerId}`,
+    );
+
+    provider.getAlbum = async (id: string | number) => {
+      getAlbumCalls += 1;
+      return {
+        providerId: String(id),
+        title: `Album ${id}`,
+        artist: { providerId: "a1", name: "Resolve Artist" },
+        videoCover: entry.returnedCover,
+        trackCount: 1,
+      };
+    };
+    try {
+      const resolved = await organizerModule.resolveAlbumVideoCoverForLibrary({
+        storedVideoCover: null,
+        provider: entry.providerId,
+        providerAlbumId: `alb-${entry.providerId}`,
+        releaseGroupMbid: rgMbid,
+      });
+      if (entry.shouldCallGetAlbum) {
+        assert.equal(getAlbumCalls, 1, `${entry.providerId} should call getAlbum when storedVideoCover is absent`);
+        assert.equal(resolved, entry.returnedCover);
+        const persisted = dbModule.db.prepare("SELECT video_cover FROM Albums WHERE mbid = ?").pluck().get(rgMbid);
+        assert.equal(persisted, entry.returnedCover);
+      } else {
+        assert.equal(getAlbumCalls, 0, `${entry.providerId} must skip getAlbum when albumVideoCovers is false`);
+        assert.equal(resolved, null);
+      }
+
+      // When storedVideoCover is already populated, return it without calling getAlbum regardless of provider.
+      getAlbumCalls = 0;
+      const stored = `stored-vc-${entry.providerId}`;
+      const fromStored = await organizerModule.resolveAlbumVideoCoverForLibrary({
+        storedVideoCover: stored,
+        provider: entry.providerId,
+        providerAlbumId: `alb-${entry.providerId}`,
+        releaseGroupMbid: rgMbid,
+      });
+      assert.equal(fromStored, stored);
+      assert.equal(getAlbumCalls, 0, `${entry.providerId} should reuse storedVideoCover without calling getAlbum`);
+    } finally {
+      provider.getAlbum = originalGetAlbum;
+    }
+  }
+});
+
+test("organizeDownload gates albumVideoCover by provider capability and storedVideoCover for album and track imports", async () => {
+  writeConfig({
+    writeAudioTagsPolicy: "no",
+    embedReplaygain: false,
+    saveLyrics: false,
+    embedLyrics: false,
+    embedCover: false,
+    saveAlbumCover: true,
+    saveArtistPicture: false,
+    saveNfo: false,
+  });
+  const metadataConfig = configModule.Config.getMetadataConfig();
+  const qualityConfig = configModule.Config.getQualityConfig();
+
+  const originalRefreshMetadata = refreshAlbumModule.RefreshAlbumService.refreshMetadata;
+  const originalRefreshTracks = refreshAlbumModule.RefreshAlbumService.refreshTracks;
+  refreshAlbumModule.RefreshAlbumService.refreshMetadata = async () => {};
+  refreshAlbumModule.RefreshAlbumService.refreshTracks = async () => {};
+
+  const providerRestores: Array<() => void> = [];
+  const getAlbumCounts = new Map<string, number>();
+
+  const stubProvider = (providerId: string) => {
+    const provider = providersModule.streamingProviderManager.getStreamingProvider(providerId);
+    const origGetAlbum = provider.getAlbum;
+    const origGetTrack = provider.getTrack;
+    const origGetAlbumTracks = provider.getAlbumTracks;
+    getAlbumCounts.set(providerId, 0);
+    provider.getAlbum = async (id: string | number) => {
+      getAlbumCounts.set(providerId, (getAlbumCounts.get(providerId) ?? 0) + 1);
+      return {
+        providerId: String(id),
+        title: `Stub Album ${id}`,
+        artist: { providerId: `artist-${providerId}`, name: `Stub Artist ${providerId}` },
+        trackCount: 1,
+      };
+    };
+    provider.getAlbumTracks = async () => [];
+    provider.getTrack = async (id: string | number) => ({
+      providerId: String(id),
+      title: `Stub Track ${id}`,
+      artist: { providerId: `artist-${providerId}`, name: `Stub Artist ${providerId}` },
+      album: {
+        providerId: `alb-${id}`,
+        title: `Stub Album ${id}`,
+        artist: { providerId: `artist-${providerId}`, name: `Stub Artist ${providerId}` },
+      },
+      duration: 180,
+      trackNumber: 1,
+    });
+    providerRestores.push(() => {
+      provider.getAlbum = origGetAlbum;
+      provider.getTrack = origGetTrack;
+      provider.getAlbumTracks = origGetAlbumTracks;
+    });
+  };
+
+  try {
+    for (const id of ["deezer", "youtube-music", "soundcloud", "tidal", "apple-music"]) {
+      stubProvider(id);
+    }
+
+    // (a) Non-supporting providers (album import, no storedVideoCover) -> undefined albumVideoCover, skip queueing, skip getAlbum.
+    for (const providerId of ["deezer", "youtube-music", "soundcloud"]) {
+      const suffix = `alb-no-${providerId}`;
+      const providerAlbumId = `pa-${suffix}`;
+      const providerTrackId = `pt-${suffix}`;
+      const { releaseGroupMbid, releaseMbid } = seedAlbumForVideoCoverTest({
+        suffix,
+        provider: providerId,
+        providerAlbumId,
+        providerTrackId,
+        storedVideoCover: null,
+      });
+      const staging = downloadRoutingModule.getDownloadWorkspacePath("album", providerAlbumId, providerId);
+      createTinyFlac(path.join(staging, `${providerTrackId}.flac`));
+
+      const result = await organizerModule.OrganizerService.organizeDownload({
+        type: "album",
+        provider: providerId,
+        providerId: providerAlbumId,
+        libraryId: stereoLibraryId,
+        slot: "stereo",
+        downloadPath: staging,
+        releaseGroupMbid,
+        releaseMbid,
+      });
+      assert.equal(result.albumVideoCover, undefined, `${providerId} album import must leave albumVideoCover undefined`);
+      assert.equal(
+        importModule.shouldQueueImportEnrichment({
+          metadataConfig,
+          qualityConfig,
+          provider: providerId,
+          type: "album",
+          albumVideoCover: result.albumVideoCover,
+        }),
+        false,
+        `${providerId} album import must skip queueing enrichment when supplements/lyrics are disabled`,
+      );
+      const resolved = await organizerModule.resolveAlbumVideoCoverForLibrary({
+        storedVideoCover: null,
+        provider: providerId,
+        providerAlbumId,
+        releaseGroupMbid,
+      });
+      assert.equal(resolved, null);
+      assert.equal(getAlbumCounts.get(providerId), 0, `${providerId} must not call getAlbum during import/resolve`);
+    }
+
+    // Non-supporting provider track import (no storedVideoCover) -> undefined albumVideoCover.
+    {
+      const suffix = "trk-no-deezer";
+      const providerAlbumId = `pa-${suffix}`;
+      const providerTrackId = `pt-${suffix}`;
+      const { releaseGroupMbid, releaseMbid } = seedAlbumForVideoCoverTest({
+        suffix,
+        provider: "deezer",
+        providerAlbumId,
+        providerTrackId,
+        storedVideoCover: null,
+      });
+      const staging = downloadRoutingModule.getDownloadWorkspacePath("track", providerTrackId, "deezer");
+      createTinyFlac(path.join(staging, `${providerTrackId}.flac`));
+      const result = await organizerModule.OrganizerService.organizeDownload({
+        type: "track",
+        provider: "deezer",
+        providerId: providerTrackId,
+        libraryId: stereoLibraryId,
+        slot: "stereo",
+        downloadPath: staging,
+        releaseGroupMbid,
+        releaseMbid,
+      });
+      assert.equal(result.albumVideoCover, undefined, "deezer track import must leave albumVideoCover undefined");
+    }
+
+    // Coalescing check: two deezer imports with undefined albumVideoCover coalesce into one queued row.
+    dbModule.db.prepare("DELETE FROM commands WHERE name = ?").run(commandQueueModule.CommandNames.EnrichImportedFiles);
+    const firstCmdId = commandQueueModule.CommandQueueManager.enqueueOrCoalesceEnrichImportedFiles({
+      title: "Deezer Import 1",
+      fileIds: [9001],
+      provider: "deezer",
+      albumProviderIds: ["pa-alb-no-deezer"],
+      trackProviderIds: [],
+      albumVideoCover: undefined,
+    }, "import-enrichment:dz-1");
+    const secondCmdId = commandQueueModule.CommandQueueManager.enqueueOrCoalesceEnrichImportedFiles({
+      title: "Deezer Import 2",
+      fileIds: [9002],
+      provider: "deezer",
+      albumProviderIds: ["pa-alb-no-deezer-2"],
+      trackProviderIds: [],
+      albumVideoCover: undefined,
+    }, "import-enrichment:dz-2");
+    assert.equal(secondCmdId, firstCmdId, "Deezer enrichment payloads without albumVideoCover must coalesce");
+    const queuedDeezer = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(firstCmdId) as { payload: string };
+    assert.deepEqual(JSON.parse(queuedDeezer.payload).fileIds, [9001, 9002]);
+
+    // (b) Supporting providers (album import, no storedVideoCover) -> still build albumVideoCover.
+    for (const providerId of ["tidal", "apple-music"]) {
+      const suffix = `alb-yes-${providerId}`;
+      const providerAlbumId = `pa-${suffix}`;
+      const providerTrackId = `pt-${suffix}`;
+      const { releaseGroupMbid, releaseMbid } = seedAlbumForVideoCoverTest({
+        suffix,
+        provider: providerId,
+        providerAlbumId,
+        providerTrackId,
+        storedVideoCover: null,
+      });
+      const staging = downloadRoutingModule.getDownloadWorkspacePath("album", providerAlbumId, providerId);
+      createTinyFlac(path.join(staging, `${providerTrackId}.flac`));
+      const result = await organizerModule.OrganizerService.organizeDownload({
+        type: "album",
+        provider: providerId,
+        providerId: providerAlbumId,
+        libraryId: stereoLibraryId,
+        slot: "stereo",
+        downloadPath: staging,
+        releaseGroupMbid,
+        releaseMbid,
+      });
+      assert.ok(result.albumVideoCover, `${providerId} album import must construct albumVideoCover`);
+      assert.equal(result.albumVideoCover?.provider, providerId);
+      assert.equal(
+        importModule.shouldQueueImportEnrichment({
+          metadataConfig,
+          qualityConfig,
+          provider: providerId,
+          type: "album",
+          albumVideoCover: result.albumVideoCover,
+        }),
+        true,
+      );
+    }
+
+    // (c) Album with storedVideoCover already populated still builds albumVideoCover on Deezer (album & track imports).
+    {
+      const suffix = "alb-stored-deezer";
+      const providerAlbumId = `pa-${suffix}`;
+      const providerTrackId = `pt-${suffix}`;
+      const storedCover = "tidal-preexisting-video-cover-uuid";
+      const { releaseGroupMbid, releaseMbid } = seedAlbumForVideoCoverTest({
+        suffix,
+        provider: "deezer",
+        providerAlbumId,
+        providerTrackId,
+        storedVideoCover: storedCover,
+      });
+      const staging = downloadRoutingModule.getDownloadWorkspacePath("album", providerAlbumId, "deezer");
+      createTinyFlac(path.join(staging, `${providerTrackId}.flac`));
+      const albumResult = await organizerModule.OrganizerService.organizeDownload({
+        type: "album",
+        provider: "deezer",
+        providerId: providerAlbumId,
+        libraryId: stereoLibraryId,
+        slot: "stereo",
+        downloadPath: staging,
+        releaseGroupMbid,
+        releaseMbid,
+      });
+      assert.ok(albumResult.albumVideoCover, "deezer album import must preserve albumVideoCover when storedVideoCover is populated");
+      assert.equal(albumResult.albumVideoCover?.storedVideoCover, storedCover);
+    }
+    {
+      const suffix = "trk-stored-deezer";
+      const providerAlbumId = `pa-${suffix}`;
+      const providerTrackId = `pt-${suffix}`;
+      const storedCover = "apple-preexisting-motion-url.m3u8";
+      const { releaseGroupMbid, releaseMbid } = seedAlbumForVideoCoverTest({
+        suffix,
+        provider: "deezer",
+        providerAlbumId,
+        providerTrackId,
+        storedVideoCover: storedCover,
+      });
+      const staging = downloadRoutingModule.getDownloadWorkspacePath("track", providerTrackId, "deezer");
+      createTinyFlac(path.join(staging, `${providerTrackId}.flac`));
+      const trackResult = await organizerModule.OrganizerService.organizeDownload({
+        type: "track",
+        provider: "deezer",
+        providerId: providerTrackId,
+        libraryId: stereoLibraryId,
+        slot: "stereo",
+        downloadPath: staging,
+        releaseGroupMbid,
+        releaseMbid,
+      });
+      assert.ok(trackResult.albumVideoCover, "deezer track import must preserve albumVideoCover when storedVideoCover is populated");
+      assert.equal(trackResult.albumVideoCover?.storedVideoCover, storedCover);
+    }
+  } finally {
+    for (const restore of providerRestores) restore();
+    refreshAlbumModule.RefreshAlbumService.refreshMetadata = originalRefreshMetadata;
+    refreshAlbumModule.RefreshAlbumService.refreshTracks = originalRefreshTracks;
+  }
 });

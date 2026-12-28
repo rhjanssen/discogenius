@@ -201,14 +201,21 @@ before(async () => {
     if (listed) {
       const params = new URL(req.url!, "http://plex").searchParams;
       const start = Number(params.get("X-Plex-Container-Start") ?? 0);
+      const sizeParam = params.get("X-Plex-Container-Size");
+      const size = sizeParam != null ? Number(sizeParam) : undefined;
       const titleFilter = params.get("title")?.toLowerCase();
-      const Metadata = listed[1] === "8"
+      const source = listed[1] === "8"
         ? (titleFilter
           ? plexArtists.filter((item) => String((item as { title?: string }).title ?? "").toLowerCase().includes(titleFilter))
           : plexArtists)
-        : listed[1] === "9" ? plexAlbums : plexTracks.slice(start, start + 2_000);
+        : listed[1] === "9" ? plexAlbums : plexTracks;
+      const Metadata = listed[1] === "10"
+        ? source.slice(start, start + (size ?? 2_000))
+        : size !== undefined
+          ? source.slice(start, start + size)
+          : source.slice(0, 2_000);
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ MediaContainer: { Metadata } }));
+      res.end(JSON.stringify({ MediaContainer: { totalSize: source.length, Metadata } }));
       return;
     }
     if (failingPlexRequest && req.url?.startsWith(failingPlexRequest)) {
@@ -351,8 +358,14 @@ before(async () => {
     }
 
     if (req.url?.startsWith("/Items?")) {
+      const params = new URL(req.url, "http://jf").searchParams;
+      const startIndex = Number(params.get("StartIndex") ?? 0);
+      const limitParam = params.get("Limit");
+      const page = limitParam != null
+        ? jellyfinAlbums.slice(startIndex, startIndex + Number(limitParam))
+        : jellyfinAlbums.slice(0, 2_000);
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ Items: jellyfinAlbums }));
+      res.end(JSON.stringify({ Items: page, TotalRecordCount: jellyfinAlbums.length }));
       return;
     }
 
@@ -462,7 +475,7 @@ test("each changed folder is scanned once, only in the Plex library that has it"
   await changes.tellMediaServers();
 
   assert.deepEqual(scannedByPlex(), [["1", "/music/AFROJACK/Album"], ["5", "/atmos/AFROJACK/Album"], ["7", "/clips/AFROJACK/Album"]]);
-  assert.deepEqual(toldToJellyfin(), ["D:/Media/albums/AFROJACK/Album", "D:/Media/atmos/AFROJACK/Album", album(roots.video)]);
+  assert.deepEqual(toldToJellyfin(), ["D:/Media/albums/AFROJACK/Album", "D:/Media/atmos/AFROJACK/Album", album(roots.video).replace(/\\/g, "/")]);
 
   plexRequests = [];
   await changes.tellMediaServers();
@@ -737,6 +750,7 @@ test("the comparison is a command, and the settings show how it went", async () 
   assert.deepEqual(lastComparison("plex"), {
     status: "done",
     message: "Compared 0 albums.",
+    repairableCount: 0,
   });
 });
 
@@ -1131,4 +1145,349 @@ test("media server playlists-sync routes report status and queue SyncMediaServer
     database.db.prepare("DELETE FROM Commands WHERE name = 'SyncMediaServerPlaylists'").run();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test("Plex listArtists/listAlbums and Jellyfin listAlbums paginate in 2000-item chunks", async () => {
+  const { PlexClient } = await import("./plex-client.js");
+  const { JellyfinClient } = await import("./jellyfin-client.js");
+
+  const total = 4_001;
+  plexArtists = Array.from({ length: total }, (_, idx) => plexItem(`ar-${idx}`, `Artist ${idx}`, "plex://artist/a"));
+  plexAlbums = Array.from({ length: total }, (_, idx) => plexItem(`al-${idx}`, `Album ${idx}`, "plex://album/a"));
+
+  const plex = new PlexClient(plexUrl, PLEX_TOKEN);
+  const artists = await plex.listArtists("1");
+  assert.equal(artists.length, total);
+  assert.equal(artists[0].ratingKey, "ar-0");
+  assert.equal(artists[total - 1].ratingKey, `ar-${total - 1}`);
+
+  const artistPages = plexRequests
+    .filter((r) => r.url.startsWith("/library/sections/1/all?type=8"))
+    .map((r) => {
+      const p = new URL(r.url, plexUrl).searchParams;
+      return { start: p.get("X-Plex-Container-Start"), size: p.get("X-Plex-Container-Size") };
+    });
+  assert.deepEqual(artistPages, [
+    { start: "0", size: "2000" },
+    { start: "2000", size: "2000" },
+    { start: "4000", size: "2000" },
+  ]);
+
+  plexRequests = [];
+  const albums = await plex.listAlbums("1");
+  assert.equal(albums.length, total);
+  assert.equal(albums[total - 1].ratingKey, `al-${total - 1}`);
+  assert.equal(plexRequests.filter((r) => r.url.startsWith("/library/sections/1/all?type=9")).length, 3);
+
+  // Exact page multiple stops via totalSize without an extra request.
+  plexRequests = [];
+  plexAlbums = plexAlbums.slice(0, 2_000);
+  const exactPlex = await plex.listAlbums("1");
+  assert.equal(exactPlex.length, 2_000);
+  assert.equal(plexRequests.filter((r) => r.url.startsWith("/library/sections/1/all?type=9")).length, 1);
+
+  jellyfinAlbums = Array.from({ length: total }, (_, idx) => ({
+    Id: `jf-al-${idx}`,
+    Name: `Album ${idx}`,
+    Path: `D:\\Media\\albums\\A\\${idx}`,
+    ProviderIds: {},
+  }));
+  const jellyfin = new JellyfinClient(jellyfinUrl, JELLYFIN_KEY);
+  const jfAlbums = await jellyfin.listAlbums();
+  assert.equal(jfAlbums.length, total);
+  assert.equal(jfAlbums[0].id, "jf-al-0");
+  assert.equal(jfAlbums[total - 1].id, `jf-al-${total - 1}`);
+
+  const jfAlbumPages = jellyfinRequests
+    .filter((r) => r.url.includes("IncludeItemTypes=MusicAlbum"))
+    .map((r) => {
+      const p = new URL(r.url, "http://jf").searchParams;
+      return { start: p.get("StartIndex"), limit: p.get("Limit") };
+    });
+  assert.deepEqual(jfAlbumPages, [
+    { start: "0", limit: "2000" },
+    { start: "2000", limit: "2000" },
+    { start: "4000", limit: "2000" },
+  ]);
+
+  jellyfinRequests = [];
+  jellyfinAlbums = jellyfinAlbums.slice(0, 2_000);
+  const exactJf = await jellyfin.listAlbums();
+  assert.equal(exactJf.length, 2_000);
+  assert.equal(jellyfinRequests.filter((r) => r.url.includes("IncludeItemTypes=MusicAlbum")).length, 1);
+});
+
+test("editionReleaseGroups loads edition->release-group map in one read and dead isEditionOf is removed", async () => {
+  await seedLibrary();
+  const { READ_QUERIES } = await import("../database/read-queries.js");
+  const identifiedModule = await import("./identified-files.js");
+  assert.equal("isEditionOf" in READ_QUERIES, false, "dead isEditionOf must be removed from READ_QUERIES");
+  assert.equal("isEditionOf" in identifiedModule, false, "dead isEditionOf must be removed from identified-files");
+  assert.equal("editionReleaseGroups" in READ_QUERIES, true, "editionReleaseGroups must be registered in READ_QUERIES");
+
+  // Uppercase stored MBIDs still map to lowercase keys and values.
+  const upperEdition = id("8").toUpperCase();
+  database.db.prepare(
+    "INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (29, ?, 10, ?, ?, 'Upper')",
+  ).run(upperEdition, ALBUM.toUpperCase(), DIRE);
+
+  const map = READ_QUERIES.editionReleaseGroups();
+  assert.equal(map.get(STANDARD), ALBUM);
+  assert.equal(map.get(DELUXE), ALBUM);
+  assert.equal(map.get(upperEdition.toLowerCase()), ALBUM);
+});
+
+test("reconcile and playlist sync thread cancellation, monotonic progress, yields, and ReconcileMediaServers is not retry-safe", async () => {
+  await seedLibrary();
+  const { CommandNames } = await import("../commands/command-names.js");
+  const { isInfrastructureRetrySafe, resolveInfrastructureMaxAttempts } = await import("../commands/command-liveness-policy.js");
+  assert.equal(isInfrastructureRetrySafe(CommandNames.ReconcileMediaServers), false);
+  assert.equal(resolveInfrastructureMaxAttempts(CommandNames.ReconcileMediaServers, 3), 1);
+
+  plexArtists = [plexItem("101", "Dire Straits", "plex://artist/a", DIRE)];
+  plexAlbums = [plexItem("201", "Making Movies", "local://1"), plexItem("202", "Making Movies (Deluxe)", "local://2")];
+  plexTracks = [
+    plexTrack("101", "201", "Dire/Standard/1.flac"),
+    plexTrack("101", "202", "Dire/Deluxe/1.flac"),
+  ];
+
+  // Monotonic progress + yieldToEventLoop during compare.
+  const plexProgress: number[] = [];
+  let plexYields = 0;
+  await reconcile.compareWithServer("plex", false, {
+    onProgress: (pct) => plexProgress.push(pct),
+    yieldToEventLoop: async () => { plexYields += 1; },
+  });
+  assert.ok(plexProgress.length >= 3, `expected >= 3 progress updates, got ${plexProgress.length}`);
+  assert.ok(plexYields >= 1, "expected at least one event-loop yield");
+  for (let i = 1; i < plexProgress.length; i++) {
+    assert.ok(plexProgress[i] >= plexProgress[i - 1], `progress went backwards: ${plexProgress[i - 1]} -> ${plexProgress[i]}`);
+  }
+
+  // Cancel stops mutating Plex repair immediately before touching the second album.
+  plexRequests = [];
+  let cancelPlex = false;
+  await assert.rejects(
+    () => reconcile.compareWithServer("plex", true, {
+      isCancelled: () => cancelPlex,
+      onProgress: (_pct, description) => {
+        if (description.includes("album") && changesInPlex().length > 0) cancelPlex = true;
+      },
+      yieldToEventLoop: async () => {
+        if (changesInPlex().length > 0) cancelPlex = true;
+      },
+    }),
+    /cancel/i,
+  );
+  assert.equal(
+    changesInPlex().some((url) => url.includes("/library/metadata/202/match")),
+    false,
+    "cancelled repair must not mutate remaining albums",
+  );
+
+  // Cancel stops Jellyfin repair immediately before touching the second album.
+  jellyfinAlbums = [
+    { Id: "jf-1", Name: "Making Movies", Path: "D:\\Media\\albums\\Dire\\Standard", ProviderIds: { MusicBrainzAlbum: COMPILATION } },
+    { Id: "jf-2", Name: "Making Movies (Deluxe)", Path: "D:\\Media\\albums\\Dire\\Deluxe", ProviderIds: { MusicBrainzAlbum: COMPILATION } },
+  ];
+  jellyfinRequests = [];
+  let jfCancelled = false;
+  await assert.rejects(
+    () => reconcile.compareWithServer("jellyfin", true, {
+      isCancelled: () => jfCancelled,
+      onProgress: () => {
+        if (jellyfinRequests.some((r) => r.method === "POST")) jfCancelled = true;
+      },
+    }),
+    /cancel/i,
+  );
+  assert.equal(jellyfinRequests.filter((r) => r.method === "POST").length, 1);
+
+  // Playlist sync reports monotonic progress and stops immediately on cancel.
+  const roots = await libraryRoots();
+  const { syncMediaServerPlaylists } = await import("./playlist-sync.js");
+  const { db } = database;
+  const stereo = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  db.prepare("UPDATE Libraries SET enabled = 1").run();
+  const rec1 = db.prepare("INSERT INTO Recordings (mbid, title) VALUES ('ps-rec-1', 'S1') RETURNING id").get() as { id: number };
+  db.prepare(`INSERT INTO TrackFiles (recording_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+    VALUES (?, ?, 'stereo', ?, 'x', 'music', 'x', 'flac', 'track', 'audio')`).run(rec1.id, stereo.id, path.join(roots.music, "Dire/PlaylistSync/1.flac"));
+  plexTracks.push(plexTrack("101", "201", "Dire/PlaylistSync/1.flac"));
+  const pl1 = db.prepare("INSERT INTO Playlists (provider, category, list_id, title) VALUES ('tidal', 'playlist', 'p-1', 'List 1') RETURNING id").get() as { id: number };
+  const pl2 = db.prepare("INSERT INTO Playlists (provider, category, list_id, title) VALUES ('tidal', 'playlist', 'p-2', 'List 2') RETURNING id").get() as { id: number };
+  const insertPt = db.prepare("INSERT INTO PlaylistTracks (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, duration, recording_id) VALUES (?, 1, ?, 'T', 'A', 'ap', 'Alb', 180, ?)");
+  insertPt.run(pl1.id, "pt-1", rec1.id);
+  insertPt.run(pl2.id, "pt-2", rec1.id);
+
+  const syncProgress: number[] = [];
+  let syncYields = 0;
+  await syncMediaServerPlaylists("plex", {
+    onProgress: (pct) => syncProgress.push(pct),
+    yieldToEventLoop: async () => { syncYields += 1; },
+  });
+  assert.ok(syncProgress.length >= 3, `expected >= 3 playlist sync progress updates, got ${syncProgress.length}`);
+  assert.ok(syncYields >= 1);
+  for (let i = 1; i < syncProgress.length; i++) {
+    assert.ok(syncProgress[i] >= syncProgress[i - 1], `playlist sync progress went backwards: ${syncProgress[i - 1]} -> ${syncProgress[i]}`);
+  }
+
+  mockPlexPlaylists = [];
+  let cancelSync = false;
+  await assert.rejects(
+    () => syncMediaServerPlaylists("plex", {
+      isCancelled: () => cancelSync,
+      onProgress: () => {
+        if (mockPlexPlaylists.length >= 1) cancelSync = true;
+      },
+      yieldToEventLoop: async () => {
+        if (mockPlexPlaylists.length >= 1) cancelSync = true;
+      },
+    }),
+    /cancel/i,
+  );
+  assert.equal(mockPlexPlaylists.length, 1, "cancelled playlist sync must not create remaining playlists");
+
+  // Handlers thread stopRequested into compareWithServer and syncMediaServerPlaylists.
+  const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
+  const { handleReconcileMediaServers, handleSyncMediaServerPlaylists } = await import("../commands/handlers/maintenance-handlers.js");
+  const cancelReconcileId = CommandQueueManager.push("ReconcileMediaServers", { server: "plex", fix: true, cancelRequested: true }, "plex");
+  await assert.rejects(
+    () => handleReconcileMediaServers(CommandQueueManager.get(cancelReconcileId) as any, {
+      updateCommandDescription: () => {},
+      yieldToEventLoop: async () => {},
+    } as any),
+    /cancel/i,
+  );
+  const cancelSyncId = CommandQueueManager.push("SyncMediaServerPlaylists", { server: "plex", cancelRequested: true }, "plex");
+  await assert.rejects(
+    () => handleSyncMediaServerPlaylists(CommandQueueManager.get(cancelSyncId) as any, {
+      updateCommandDescription: () => {},
+      yieldToEventLoop: async () => {},
+    } as any),
+    /cancel/i,
+  );
+});
+
+test("playlist sync preserves existing managed playlists when files exist on disk but 0 tracks are indexed yet, and deletes genuinely empty playlists", async () => {
+  const roots = await libraryRoots();
+  const { syncPlaylistsToMediaServer, playlistSyncMarker } = await import("./playlist-sync.js");
+  const { db } = database;
+  const stereo = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  db.prepare("UPDATE Libraries SET enabled = 1").run();
+
+  const rec = db.prepare("INSERT INTO Recordings (mbid, title) VALUES ('unindexed-rec', 'Unindexed Song') RETURNING id").get() as { id: number };
+  const filePath = path.join(roots.music, "Artist", "NewAlbum", "01.flac");
+  const fileRow = db.prepare(`INSERT INTO TrackFiles (recording_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+    VALUES (?, ?, 'stereo', ?, 'x', 'music', 'x', 'flac', 'track', 'audio') RETURNING id`).get(rec.id, stereo.id, filePath) as { id: number };
+
+  const pl = db.prepare("INSERT INTO Playlists (provider, category, list_id, title) VALUES ('tidal', 'playlist', 'safe-1', 'My Mix') RETURNING id").get() as { id: number };
+  db.prepare("INSERT INTO PlaylistTracks (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, duration, recording_id) VALUES (?, 1, 's-1', 'Unindexed Song', 'A', 'ap', 'Alb', 180, ?)").run(pl.id, rec.id);
+
+  const marker = playlistSyncMarker({ provider: "tidal", category: "playlist", listId: "safe-1" });
+  mockPlexPlaylists.push({ ratingKey: "plex-keep", title: "My Mix (TIDAL)", summary: marker, smart: false, items: ["old-track-key"] });
+  mockJellyfinPlaylists.push({ Id: "jf-keep", Name: "My Mix (TIDAL)", Overview: marker, items: [{ Id: "old-jf-item", PlaylistItemId: "e-old" }] });
+
+  // Neither Plex nor Jellyfin has indexed the track yet -> 0 matched tracks, skippedTracks === 1.
+  plexTracks = [];
+  jellyfinAudioItems = [];
+
+  const plexReport = await syncPlaylistsToMediaServer("plex");
+  assert.equal(plexReport.deleted, 0, "must NOT delete existing Plex playlist when local files are unindexed");
+  assert.equal(plexReport.skippedTracks, 1);
+  assert.equal(mockPlexPlaylists.length, 1);
+  assert.equal(mockPlexPlaylists[0].ratingKey, "plex-keep");
+  assert.ok(scannedByPlex().some(([section, scanned]) => section === "1" && scanned === "/music/Artist/NewAlbum"));
+
+  const jfReport = await syncPlaylistsToMediaServer("jellyfin");
+  assert.equal(jfReport.deleted, 0, "must NOT delete existing Jellyfin playlist when local files are unindexed");
+  assert.equal(jfReport.skippedTracks, 1);
+  assert.equal(mockJellyfinPlaylists.length, 1);
+  assert.equal(mockJellyfinPlaylists[0].Id, "jf-keep");
+  assert.ok(toldToJellyfin().includes("D:/Media/albums/Artist/NewAlbum"));
+
+  // Once the playlist genuinely has 0 local files on disk, it IS deleted from both servers.
+  db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(fileRow.id);
+  const plexEmpty = await syncPlaylistsToMediaServer("plex");
+  assert.equal(plexEmpty.deleted, 1);
+  assert.equal(mockPlexPlaylists.length, 0);
+
+  const jfEmpty = await syncPlaylistsToMediaServer("jellyfin");
+  assert.equal(jfEmpty.deleted, 1);
+  assert.equal(mockJellyfinPlaylists.length, 0);
+});
+
+test("lastPlaylistSync matches ref_id='all' automatic syncs and lastComparison persists repairableCount", async () => {
+  await seedLibrary();
+  const { lastComparison, lastPlaylistSync } = await import("./media-server-check.js");
+  const { queueMediaServerPlaylistSync } = await import("./playlist-sync.js");
+  const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
+  const { handleReconcileMediaServers, handleSyncMediaServerPlaylists } = await import("../commands/handlers/maintenance-handlers.js");
+  const { parseMediaServerComparisonContract } = await import("../../contracts/config.js");
+
+  database.db.prepare("DELETE FROM Commands WHERE name IN ('SyncMediaServerPlaylists', 'ReconcileMediaServers')").run();
+  await queueMediaServerPlaylistSync();
+  assert.equal(lastPlaylistSync("plex").status, "running");
+  assert.equal(lastPlaylistSync("jellyfin").status, "running");
+
+  const allCmd = database.db.prepare(
+    "SELECT id FROM Commands WHERE name = 'SyncMediaServerPlaylists' AND ref_id = 'all' ORDER BY id DESC LIMIT 1",
+  ).get() as { id: number };
+  await handleSyncMediaServerPlaylists(CommandQueueManager.get(allCmd.id) as any, {
+    updateCommandDescription: (job: { id: number }, { description }: { description?: string }) =>
+      CommandQueueManager.updateState(job.id, { payloadPatch: { description } }),
+    yieldToEventLoop: async () => {},
+  } as any);
+  CommandQueueManager.complete(allCmd.id);
+  assert.equal(lastPlaylistSync("plex").status, "done");
+  assert.equal(lastPlaylistSync("jellyfin").status, "done");
+
+  // Reconcile with 1 split artist + 1 split album + 1 misidentified album => repairableCount = 3.
+  plexArtists = [plexItem("101", "Dire Straits", "local://1"), plexItem("102", "Dire Straits", "plex://artist/a", DIRE)];
+  plexAlbums = [plexItem("201", "Making Movies", "local://2"), plexItem("202", "Making Movies", "local://3")];
+  plexTracks = [
+    plexTrack("101", "201", "Dire/Standard/1.flac"),
+    plexTrack("102", "202", "Dire/Standard/2.flac"),
+    plexTrack("102", "202", "Dire/Standard/3.flac"),
+  ];
+  const cmdId = CommandQueueManager.push("ReconcileMediaServers", { server: "plex", fix: false }, "plex");
+  await handleReconcileMediaServers(CommandQueueManager.get(cmdId) as any, {
+    updateCommandDescription: (job: { id: number }, { description }: { description?: string }) =>
+      CommandQueueManager.updateState(job.id, { payloadPatch: { description } }),
+    yieldToEventLoop: async () => {},
+  } as any);
+  CommandQueueManager.complete(cmdId);
+
+  const comparison = parseMediaServerComparisonContract(lastComparison("plex"));
+  assert.equal(comparison.status, "done");
+  assert.equal(comparison.repairableCount, 3);
+
+  // Legacy row without repairableCount keeps repairableCount undefined.
+  const legacyId = CommandQueueManager.push("ReconcileMediaServers", { server: "jellyfin", fix: false, description: "Compared 2 albums." }, "jellyfin");
+  CommandQueueManager.complete(legacyId);
+  const legacy = parseMediaServerComparisonContract(lastComparison("jellyfin"));
+  assert.equal(legacy.status, "done");
+  assert.equal(legacy.repairableCount, undefined);
+});
+
+test("one failing Plex scanFolder does not abort remaining changed folders or video artist refreshes", async () => {
+  const roots = await libraryRoots();
+  const folderA = path.join(roots.music, "ArtistA", "AlbumA");
+  const folderB = path.join(roots.music, "ArtistB", "AlbumB");
+  fs.mkdirSync(folderA, { recursive: true });
+  fs.mkdirSync(folderB, { recursive: true });
+
+  plexArtists = [
+    { ratingKey: "301", title: "Bakermat", guid: "mbid://11111111-1111-1111-1111-111111111111", Guid: [] },
+  ];
+  failingPlexRequest = `/library/sections/1/refresh?path=${encodeURIComponent("/music/ArtistA/AlbumA")}`;
+
+  changes.libraryFoldersChanged(folderA, folderB);
+  changes.libraryVideoArtistChanged({ name: "Bakermat", mbid: "11111111-1111-1111-1111-111111111111" });
+  await changes.tellMediaServers();
+
+  assert.deepEqual(scannedByPlex(), [
+    ["1", "/music/ArtistA/AlbumA"],
+    ["1", "/music/ArtistB/AlbumB"],
+  ]);
+  assert.deepEqual(changesInPlex(), ["/library/metadata/301/refresh"]);
 });

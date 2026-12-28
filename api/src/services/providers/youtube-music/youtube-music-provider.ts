@@ -244,6 +244,7 @@ export class YouTubeMusicProvider implements StreamingProvider {
     videoPreviews: false,
     videoDownloads: true,
     artwork: true,
+    albumVideoCovers: false,
     editorialMetadata: false,
     providerIds: true,
     stereoQuality: "Opus or AAC, 256 kbps with Premium and 128 kbps without",

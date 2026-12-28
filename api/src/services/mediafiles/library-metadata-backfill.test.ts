@@ -1074,3 +1074,84 @@ test("import:file-record executes zero fs.*Sync calls inside the write gate and 
         }
     }
 });
+
+test("metadata-backfill:file executes zero fs.*Sync calls inside the write gate even when duplicate sibling sidecars exist", async () => {
+    seedCanonicalLibraryFiles();
+    const { holdsSqliteWriteMutex, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+
+    const musicRoot = configModule.Config.getMusicPath();
+    const seededTrack = dbModule.db.prepare("SELECT file_path FROM TrackFiles WHERE file_type = 'track' LIMIT 1").get() as { file_path: string };
+    const albumDir = path.dirname(seededTrack.file_path);
+    const artistDir = path.join(musicRoot, "The Example Artist");
+    const albumCover = path.join(albumDir, "cover.jpg");
+    const albumCoverAlias = `${albumDir}${path.sep}.${path.sep}cover.jpg`;
+    const missingSiblingCover = path.join(albumDir, "stale-cover.jpg");
+    const artistNfo = path.join(artistDir, "artist.nfo");
+    const artistNfoAlias = `${artistDir}${path.sep}.${path.sep}artist.nfo`;
+    const coverBytes = Buffer.from(jpeg.encode({ width: 32, height: 32, data: Buffer.alloc(32 * 32 * 4, 120) }, 90).data);
+    fs.writeFileSync(albumCover, coverBytes);
+
+    // Pre-seed duplicate alias + missing sibling rows so enforceTrackedAssetIdentity
+    // runs compareTrackedAssets and removeDuplicateTrackedAssetRows during backfill.
+    dbModule.db.prepare(`
+        INSERT INTO MetadataFiles (
+            artist_id, canonical_release_group_mbid, canonical_release_mbid,
+            provider, provider_entity_type, provider_id,
+            type, file_type, library_root, library_slot,
+            file_path, relative_path, extension
+        ) VALUES
+            ('artist-mbid-100', 'release-group-mbid-200', 'release-mbid-200', 'tidal', 'album', '200', 'AlbumImage', 'cover', ?, 'stereo', ?, ?, 'jpg'),
+            ('artist-mbid-100', 'release-group-mbid-200', 'release-mbid-200', 'tidal', 'album', '200', 'AlbumImage', 'cover', ?, 'stereo', ?, ?, 'jpg'),
+            ('artist-mbid-100', NULL, NULL, NULL, NULL, NULL, 'ArtistMetadata', 'nfo', ?, 'stereo', ?, ?, 'nfo')
+    `).run(
+        musicRoot, albumCoverAlias, path.relative(musicRoot, albumCover),
+        musicRoot, missingSiblingCover, path.relative(musicRoot, missingSiblingCover),
+        musicRoot, artistNfoAlias, path.relative(musicRoot, artistNfo),
+    );
+
+    const syncCallsInWriteGate: string[] = [];
+    const watched = ["readFileSync", "existsSync", "statSync", "lstatSync"] as const;
+    const originals = Object.fromEntries(watched.map((name) => [name, fs[name]])) as Record<(typeof watched)[number], any>;
+    for (const name of watched) {
+        (fs as any)[name] = (...args: any[]) => {
+            if (holdsSqliteWriteMutex() && sqliteWriteMutexDiagnostics().heldByLabel === "metadata-backfill:file") {
+                syncCallsInWriteGate.push(`${name}(${String(args[0])})`);
+            }
+            return originals[name].apply(fs, args);
+        };
+    }
+
+    try {
+        configModule.updateConfig("metadata", {
+            artwork_preference: "canonical",
+            save_album_cover: true,
+            save_artist_picture: false,
+            save_video_thumbnail: false,
+            embed_video_thumbnail: false,
+            save_nfo: true,
+            save_lyrics: false,
+        });
+
+        await backfillModule.libraryMetadataBackfillService.fillMissingMetadataFiles("artist-mbid-100", {
+            repairMissingOnly: true,
+            writeEmbeddedMediaMetadata: false,
+        });
+
+        assert.deepEqual(syncCallsInWriteGate, [], `Unexpected fs.*Sync inside metadata-backfill:file: ${syncCallsInWriteGate.join(", ")}`);
+        const coverRows = dbModule.db.prepare("SELECT file_path FROM MetadataFiles WHERE file_type = 'cover' ORDER BY file_path").pluck().all() as string[];
+        assert.equal(coverRows.includes(albumCover), true);
+        assert.equal(coverRows.includes(albumCoverAlias), false, "duplicate album cover alias should be merged during upsert");
+        const artistNfoRows = dbModule.db.prepare(`
+            SELECT file_path FROM MetadataFiles
+            WHERE artist_id = 'artist-mbid-100'
+              AND canonical_release_group_mbid IS NULL
+              AND file_type = 'nfo'
+              AND library_root = ?
+        `).pluck().all(musicRoot) as string[];
+        assert.deepEqual(artistNfoRows, [artistNfo], "duplicate artist.nfo alias should be merged during upsert");
+    } finally {
+        for (const name of watched) {
+            (fs as any)[name] = originals[name];
+        }
+    }
+});
