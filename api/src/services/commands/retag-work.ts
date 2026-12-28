@@ -36,6 +36,7 @@ type AlbumFile = { ordinal: number; id: number; fileType: string | null; filePat
 type RetagSession = {
     apply: (ids: number[], options?: { deferPersistence?: boolean }) => Promise<RetagApplyResult>;
     warmAlbumCovers?: (ids: number[]) => Promise<void>;
+    flushAlbum?: () => void;
     warnings?: () => string[];
     close: () => void;
 };
@@ -178,10 +179,18 @@ export async function runRetagWorkUnit(
         console.warn(`[Retag] File #${fileId} changed catalogue identity during command ${job.id}; re-planned that file only`);
     };
     const meta: DiskAdmissionMeta = { role: "retag", commandId: job.id, reason: "retag album files" };
-    const selectAlbum = (generation: number): { folder: string; ids: number[] } | null => {
+    let scopeCursorGeneration: number | null = plan ? null : 1;
+    let scopeAfterPath: string | undefined = plan ? undefined : "";
+    const commitScopeCursor = (generation: number, lastFilePath?: string): void => {
+        if (normalized.kind !== "scope" || lastFilePath === undefined) return;
+        scopeCursorGeneration = generation;
+        scopeAfterPath = lastFilePath;
+    };
+    const selectAlbum = (generation: number): { folder: string; ids: number[]; lastFilePath?: string } | null => {
         if (plan && planIsComplete(plan) && plan.generation === generation && plan.cursor >= plan.total) return null;
         if (normalized.kind === "scope") {
-            return AudioTagService.nextScopeAlbum(job.id, generation, normalized.options, normalized.includeVideo === true);
+            const afterPath = scopeCursorGeneration === generation ? scopeAfterPath : undefined;
+            return AudioTagService.nextScopeAlbum(job.id, generation, normalized.options, normalized.includeVideo === true, afterPath);
         }
         return nextExplicitAlbum(job.id, generation, explicitIds());
     };
@@ -194,6 +203,7 @@ export async function runRetagWorkUnit(
                 if (prepared?.length) Work.appendAlbum(job.id, owner, prepared);
                 else Work.markPlanComplete(job.id, owner);
             }, "retag:plan");
+            commitScopeCursor(1, first?.lastFilePath);
             plan = Work.get(job.id);
             if (!plan) throw new Error("Retag plan was not stored");
         }
@@ -244,6 +254,7 @@ export async function runRetagWorkUnit(
                 }
                 const prepared = Work.prepare(upcoming.ids);
                 await withSqliteWriteGate(() => Work.appendAlbum(job.id, owner, prepared), "retag:append");
+                commitScopeCursor(plan.generation, upcoming.lastFilePath);
                 plan = Work.get(job.id)!;
                 continue;
             }
@@ -251,14 +262,28 @@ export async function runRetagWorkUnit(
             if (!Work.executionOwned(job.id, owner)) throw new Error("Retag execution ownership changed");
             const album = Work.albumFromCursor(job.id);
             if (!album || album.files.length === 0) throw new Error("Retag work cursor does not identify a pending file");
+            const pendingScope: { cursor: { generation: number; lastFilePath: string } | null } = { cursor: null };
             plan = await runAlbum(job, ctx, owner, stripOnly, session, meta, album, noteIdentityChange, () => {
+                pendingScope.cursor = null;
                 const current = Work.get(job.id);
                 if (!current || planIsComplete(current)) return null;
-                const upcoming = normalized.kind === "scope"
-                    ? AudioTagService.nextScopeAlbum(job.id, current.generation, normalized.options, normalized.includeVideo === true)
+                const upcoming: { folder: string; ids: number[]; lastFilePath?: string } | null = normalized.kind === "scope"
+                    ? AudioTagService.nextScopeAlbum(
+                        job.id,
+                        current.generation,
+                        normalized.options,
+                        normalized.includeVideo === true,
+                        scopeCursorGeneration === current.generation ? scopeAfterPath : undefined,
+                    )
                     : nextExplicitAlbum(job.id, current.generation, explicitIds());
+                if (upcoming?.lastFilePath !== undefined) {
+                    pendingScope.cursor = { generation: current.generation, lastFilePath: upcoming.lastFilePath };
+                }
                 return upcoming ? Work.prepare(upcoming.ids) : null;
             });
+            if (pendingScope.cursor) {
+                commitScopeCursor(pendingScope.cursor.generation, pendingScope.cursor.lastFilePath);
+            }
             emitProgress(plan, album.folder);
             await ctx.yieldToEventLoop();
         }
@@ -286,76 +311,80 @@ async function runAlbum(
     nextFiles: () => ReturnType<typeof Work.prepare> | null,
 ): Promise<FileWorkPlan> {
     const forceOpen = new Set<number>();
-    // Published MusicBrainz track credits decide ARTIST/ARTISTS; refresh them
-    // for this album before the unchanged check compares fingerprints. No
-    // folder lock or HDD permit is held here.
-    if (!stripOnly) await syncTrackArtistCredits(album.files.filter(file => file.fileType === "track").map(file => file.id));
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-        const unchanged = stripOnly
-            ? new Map<number, string>()
-            : AudioTagService.unchangedManagedFiles(album.files.map(file => file.id));
-        for (const id of forceOpen) unchanged.delete(id);
-        const needsIo = (file: AlbumFile) => file.fileType === "video" || file.fileType === null || !unchanged.has(file.id);
-        const ioFiles = album.files.filter(needsIo);
-        const upcoming = nextFiles();
-        if (ioFiles.length === 0) {
-            const outcomes: AlbumOutcome[] = album.files.map(file => ({
-                ordinal: file.ordinal,
-                id: file.id,
-                expectFingerprint: unchanged.get(file.id),
-                result: { ...emptyResult(), skipped: 1 },
-            }));
-            try {
-                return await withAlbumFolder(album.folder, meta, () => withSqliteWriteGate(
-                    () => Work.finishAlbum(job.id, owner, outcomes, upcoming),
-                    "retag:album-skip",
-                ));
-            } catch (error) {
-                if (!recoverableAlbum(error) || attempt === 1) throw error;
-                for (const file of album.files) forceOpen.add(file.id);
-                continue;
-            }
-        }
-        const drifted = await withSqliteWriteGate(
-            () => Work.claimAlbum(job.id, owner, ioFiles.map(file => file.ordinal)),
-            "retag:album-claim",
-        );
-        for (const fileId of drifted) noteIdentityChange(fileId);
-        if (!Work.executionOwned(job.id, owner)) throw new Error("Retag execution ownership changed");
-        const trackIds = ioFiles.filter(file => file.fileType === "track").map(file => file.id);
-        if (session?.warmAlbumCovers && trackIds.length > 0) await session.warmAlbumCovers(trackIds);
-        const outcomes: AlbumOutcome[] = [];
-        for (const file of album.files) {
-            if (!needsIo(file)) {
-                outcomes.push({
+    try {
+        // Published MusicBrainz track credits decide ARTIST/ARTISTS; refresh them
+        // for this album before the unchanged check compares fingerprints. No
+        // folder lock or HDD permit is held here.
+        if (!stripOnly) await syncTrackArtistCredits(album.files.filter(file => file.fileType === "track").map(file => file.id));
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            const unchanged = stripOnly
+                ? new Map<number, string>()
+                : AudioTagService.unchangedManagedFiles(album.files.map(file => file.id));
+            for (const id of forceOpen) unchanged.delete(id);
+            const needsIo = (file: AlbumFile) => file.fileType === "video" || file.fileType === null || !unchanged.has(file.id);
+            const ioFiles = album.files.filter(needsIo);
+            const upcoming = nextFiles();
+            if (ioFiles.length === 0) {
+                const outcomes: AlbumOutcome[] = album.files.map(file => ({
                     ordinal: file.ordinal,
                     id: file.id,
                     expectFingerprint: unchanged.get(file.id),
                     result: { ...emptyResult(), skipped: 1 },
-                });
-                continue;
+                }));
+                try {
+                    return await withAlbumFolder(album.folder, meta, () => withSqliteWriteGate(
+                        () => Work.finishAlbum(job.id, owner, outcomes, upcoming),
+                        "retag:album-skip",
+                    ));
+                } catch (error) {
+                    if (!recoverableAlbum(error) || attempt === 1) throw error;
+                    for (const file of album.files) forceOpen.add(file.id);
+                    continue;
+                }
             }
-            await ctx.yieldToEventLoop();
+            const drifted = await withSqliteWriteGate(
+                () => Work.claimAlbum(job.id, owner, ioFiles.map(file => file.ordinal)),
+                "retag:album-claim",
+            );
+            for (const fileId of drifted) noteIdentityChange(fileId);
             if (!Work.executionOwned(job.id, owner)) throw new Error("Retag execution ownership changed");
-            const applied = await withAlbumFolder(album.folder, meta, () => withHddIoPermit(meta, () => applyOne(file, stripOnly, session)));
-            outcomes.push({
-                ordinal: file.ordinal,
-                id: file.id,
-                result: countsFor(file.id, applied),
-                fact: applied.fileFacts?.[0],
-            });
+            const trackIds = ioFiles.filter(file => file.fileType === "track").map(file => file.id);
+            if (session?.warmAlbumCovers && trackIds.length > 0) await session.warmAlbumCovers(trackIds);
+            const outcomes: AlbumOutcome[] = [];
+            for (const file of album.files) {
+                if (!needsIo(file)) {
+                    outcomes.push({
+                        ordinal: file.ordinal,
+                        id: file.id,
+                        expectFingerprint: unchanged.get(file.id),
+                        result: { ...emptyResult(), skipped: 1 },
+                    });
+                    continue;
+                }
+                await ctx.yieldToEventLoop();
+                if (!Work.executionOwned(job.id, owner)) throw new Error("Retag execution ownership changed");
+                const applied = await withAlbumFolder(album.folder, meta, () => withHddIoPermit(meta, () => applyOne(file, stripOnly, session)));
+                outcomes.push({
+                    ordinal: file.ordinal,
+                    id: file.id,
+                    result: countsFor(file.id, applied),
+                    fact: applied.fileFacts?.[0],
+                });
+            }
+            try {
+                return await withAlbumFolder(album.folder, meta, () => withSqliteWriteGate(
+                    () => Work.finishAlbum(job.id, owner, outcomes, upcoming),
+                    "retag:album-settled",
+                ));
+            } catch (error) {
+                if (!recoverableAlbum(error) || attempt === 1) throw error;
+                for (const file of album.files) forceOpen.add(file.id);
+            }
         }
-        try {
-            return await withAlbumFolder(album.folder, meta, () => withSqliteWriteGate(
-                () => Work.finishAlbum(job.id, owner, outcomes, upcoming),
-                "retag:album-settled",
-            ));
-        } catch (error) {
-            if (!recoverableAlbum(error) || attempt === 1) throw error;
-            for (const file of album.files) forceOpen.add(file.id);
-        }
+        throw new Error("Retag album did not settle");
+    } finally {
+        session?.flushAlbum?.();
     }
-    throw new Error("Retag album did not settle");
 }
 
 function recoverableAlbum(error: unknown): boolean {
