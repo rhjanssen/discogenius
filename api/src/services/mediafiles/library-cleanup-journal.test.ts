@@ -403,3 +403,26 @@ test("a full scan queues the stray cleanup only when the setting is on",async()=
     try {const id=await scan();assert.deepEqual(queued(),[id]);assert.equal(fs.existsSync(file),true);}
     finally {cfg.monitoring.remove_stray_files=false;config.writeConfig(cfg);}
 });
+test("a completed full scan retires superseded cleanup candidates while leaving active ones and per-artist scans alone",async()=>{
+    const {handleRescanFolders}=await import("../commands/handlers/library-handlers.js"),outcome=await import("../commands/command-context.js");
+    const {recordCleanupCandidate}=await import("./library-cleanup-plan.js");
+    await recordCleanupCandidate(inventoryId,file,root,[file],()=>{});
+    database.db.prepare("INSERT INTO LibraryCleanupResults(inventory_command_id,file_path,status,reason) VALUES(?,?,'refused','test')").run(inventoryId,file);
+
+    // Per-artist scan must not retire root inventory candidates.
+    const perArtistId=queue.CommandQueueManager.push(queue.CommandNames.RescanFolders,{artistIds:["nonexistent-artist"]},"per-artist-retire");
+    const perArtistJob=queue.CommandQueueManager.claimForExecution(perArtistId,"retire-test",60_000)! as CommandModelOf<"RescanFolders">;
+    await handleRescanFolders(perArtistJob as never,ctx);
+    assert.equal(database.db.prepare("SELECT COUNT(*) FROM LibraryCleanupCandidates WHERE inventory_command_id=?").pluck().get(inventoryId),1);
+
+    // Full scan completes and retires the older scan's candidates and cascaded results.
+    const fullId=queue.CommandQueueManager.push(queue.CommandNames.RescanFolders,{addNewArtists:false},"full-retire");
+    for(let unit=0;unit<20;unit++){
+        const job=queue.CommandQueueManager.claimForExecution(fullId,"retire-test",60_000)! as CommandModelOf<"RescanFolders">;
+        try {await handleRescanFolders(job as never,ctx);assert.equal(queue.CommandQueueManager.complete(job.id,job.worker_id!),true);break;}
+        catch(error){assert.equal(await outcome.persistCommandOutcome(job,error),"requeued");}
+    }
+    assert.equal(database.db.prepare("SELECT COUNT(*) FROM LibraryCleanupCandidates WHERE inventory_command_id=?").pluck().get(inventoryId),0);
+    assert.equal(database.db.prepare("SELECT COUNT(*) FROM LibraryCleanupResults WHERE inventory_command_id=?").pluck().get(inventoryId),0);
+    assert.equal(database.db.prepare("SELECT COUNT(*) FROM LibraryCleanupCandidates WHERE inventory_command_id=?").pluck().get(fullId),1);
+});

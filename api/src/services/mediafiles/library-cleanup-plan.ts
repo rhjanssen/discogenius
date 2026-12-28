@@ -77,3 +77,20 @@ export function previewLibraryCleanup(inventoryId:number,options:{limit?:number;
     });
     return {inventoryCommandId:inventoryId,entries,nextCursor:rows.length>limit ? entries.at(-1)!.path : null};
 }
+
+/** Retire candidates from earlier inventories that no queued/started CleanupLibrary still references.
+ * LibraryCleanupResults cascades automatically on candidate deletion. */
+export function retireSupersededCleanupCandidates(currentInventoryId: number): number {
+    if (!Number.isSafeInteger(currentInventoryId) || currentInventoryId < 1) {
+        throw new Error("Invalid inventory command id");
+    }
+    return db.prepare(`DELETE FROM LibraryCleanupCandidates
+        WHERE inventory_command_id < ?
+          AND inventory_command_id NOT IN (
+              SELECT CAST(json_extract(payload, '$.inventoryCommandId') AS INTEGER)
+              FROM commands
+              WHERE name = 'CleanupLibrary'
+                AND status IN ('queued', 'started')
+                AND json_extract(payload, '$.inventoryCommandId') IS NOT NULL
+          )`).run(currentInventoryId).changes;
+}

@@ -1,6 +1,7 @@
 import { db, withSqliteWriteGate } from "../../../database.js";
 import { getConfigSection } from "../../config/config.js";
 import { DiskScanService } from "../../mediafiles/library-scan.js";
+import { retireSupersededCleanupCandidates } from "../../mediafiles/library-cleanup-plan.js";
 import { parseScanFileFilter } from "../../mediafiles/scan-file-filter.js";
 import { MoveArtistService } from "../../mediafiles/move-artist-service.js";
 import { RenameTrackFileService } from "../../mediafiles/rename-track-file-service.js";
@@ -146,7 +147,15 @@ export const handleRescanFolders: CommandHandler<"RescanFolders"> = async (job, 
         return;
     }
 
-    if (!perArtist) await queueStrayFileCleanup(job.id);
+    if (!perArtist) {
+        if (CommandQueueManager.get(job.id)?.payload.rootInventory?.complete === true) {
+            await withSqliteWriteGate(
+                () => retireSupersededCleanupCandidates(job.id),
+                "scan:retire-superseded-cleanup-candidates",
+            );
+        }
+        await queueStrayFileCleanup(job.id);
+    }
 
     for (const artistId of perArtist ? artistIds : []) {
         appEvents.emit(AppEvent.ARTIST_SCANNED, {
