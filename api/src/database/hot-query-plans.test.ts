@@ -612,3 +612,88 @@ test("pending lyrics paging uses idx_track_files_lyrics_state covering index wit
     assert.deepEqual(tableHeapReads("TrackFiles", sql), []);
   }
 });
+
+test("AudioTagService.getAffectedArtistIds drives from json_each via TrackFiles integer PK seeks and avoids AlbumEditions scans", async () => {
+  const idStatements = await captureStatements(() => {
+    AudioTagService.getAffectedArtistIds({ ids: [1, 2, 3] });
+  });
+  const idSql = [...idStatements].find((sql) => /FROM json_each\(\?\) je/i.test(sql));
+  assert.ok(idSql, "expected json_each-driven query in getAffectedArtistIds");
+  const idPlan = explain(idSql).join("\n");
+  assert.match(idPlan, /SCAN je VIRTUAL TABLE/);
+  assert.match(idPlan, /SEARCH lf USING INTEGER PRIMARY KEY \(rowid=\?\)/);
+  assert.match(idPlan, /SEARCH artist USING INTEGER PRIMARY KEY \(rowid=\?\)/);
+  assert.doesNotMatch(idPlan, /\bSCAN lf\b/);
+  assert.doesNotMatch(idPlan, /LIST SUBQUERY/);
+
+  const albumStatements = await captureStatements(() => {
+    AudioTagService.getAffectedArtistIds({ albumId: "plan-rg" });
+  });
+  const albumSql = [...albumStatements].find((sql) => /FROM TrackFiles lf/i.test(sql));
+  assert.ok(albumSql, "expected album-scoped query in getAffectedArtistIds");
+  const albumPlan = explain(albumSql).join("\n");
+  assert.doesNotMatch(albumPlan, /\bSCAN ed\b/);
+  assert.doesNotMatch(albumPlan, /\bSCAN lf\b/);
+});
+
+test("sidecar identity queries use targeted covering indexes instead of file_type or IS NULL scans", async () => {
+  const { LibraryFilesService } = await import("../services/mediafiles/library-files.js");
+  const statements = await captureStatements(() => {
+    LibraryFilesService.findTrackedAssetRecordId({
+      artistId: "plan-artist",
+      albumId: "plan-rg",
+      fileType: "cover",
+      libraryRoot: musicRoot,
+      librarySlot: "stereo",
+      provider: "tidal",
+      providerEntityType: "album",
+      providerId: "plan-provider-album",
+    });
+    LibraryFilesService.findTrackedAssetRecordId({
+      artistId: "plan-artist",
+      mediaId: "plan-track",
+      fileType: "video_thumbnail",
+      libraryRoot: musicRoot,
+      librarySlot: "video",
+      provider: "tidal",
+      providerEntityType: "video",
+      providerId: "plan-provider-video",
+    });
+    LibraryFilesService.findTrackedAssetRecordId({
+      artistId: "plan-artist",
+      fileType: "nfo",
+      libraryRoot: musicRoot,
+      librarySlot: "stereo",
+    });
+    LibraryFilesService.findTrackedAssetRecordId({
+      artistId: "plan-artist",
+      mediaId: "plan-track",
+      fileType: "lyrics",
+      libraryRoot: musicRoot,
+      librarySlot: "stereo",
+      provider: "tidal",
+      providerEntityType: "track",
+      providerId: "plan-provider-track",
+    });
+    LibraryFilesService.findTrackedAssetRecordId({
+      artistId: "plan-artist",
+      albumId: "plan-rg",
+      fileType: "duplicate",
+      libraryRoot: musicRoot,
+      librarySlot: "stereo",
+      provider: "tidal",
+      providerEntityType: "album",
+      providerId: "plan-provider-album",
+    });
+  });
+  const sidecarQueries = [...statements].filter((sql) => /FROM (MetadataFiles|LyricFiles|ExtraFiles)/i.test(sql));
+  assert.equal(sidecarQueries.length, 5, `expected 5 sidecar identity queries, got ${sidecarQueries.length}`);
+  for (const sql of sidecarQueries) {
+    const plan = explain(sql).join("\n");
+    assert.deepEqual(fullScans(sql, explain(sql)), [], `full scan in sidecar identity query:\n${plan}\n${sql}`);
+    assert.doesNotMatch(plan, /idx_metadata_files_file_type/, `must not scan idx_metadata_files_file_type:\n${plan}\n${sql}`);
+    if (/canonical_release_group_mbid/.test(sql)) {
+      assert.doesNotMatch(plan, /idx_(?:metadata|extra)_files_canonical_recording/, `album sidecar lookup must not scan canonical_recording IS NULL:\n${plan}\n${sql}`);
+    }
+  }
+});

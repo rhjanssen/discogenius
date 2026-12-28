@@ -1695,9 +1695,13 @@ export class AudioTagService {
         OR lf.canonical_release_group_mbid = ?
         OR lf.canonical_release_mbid = ?
         OR lf.album_edition_id IN (
+          SELECT ed.id FROM AlbumEditions ed WHERE ed.release_group_id = ?
+          UNION
           SELECT ed.id FROM AlbumEditions ed
           JOIN Albums alb ON alb.id = ed.release_group_id
-          WHERE alb.id = ? OR alb.mbid = ? OR ed.mbid = ?
+          WHERE alb.mbid = ?
+          UNION
+          SELECT ed.id FROM AlbumEditions ed WHERE ed.mbid = ?
         )
       )`);
       params.push(albumTarget, albumTarget, albumTarget, albumTarget, albumTarget, albumTarget);
@@ -1854,9 +1858,22 @@ export class AudioTagService {
   }
 
   static getAffectedArtistIds(options: RetagScopeOptions & { ids?: number[] }): string[] {
-    const scope = options.ids?.length
-      ? { where: ["lf.id IN (SELECT value FROM json_each(?))"], params: [JSON.stringify(options.ids)] }
-      : this.buildScope(options);
+    if (options.ids?.length) {
+      const uniqueIds = Array.from(
+        new Set(options.ids.map(Number).filter((id) => Number.isInteger(id))),
+      ).sort((a, b) => a - b);
+      if (uniqueIds.length === 0) return [];
+      return (db.prepare(`
+        SELECT COALESCE(artist.mbid, CAST(artist.id AS TEXT)) AS artist_id
+        FROM (
+          SELECT DISTINCT lf.artist_metadata_id
+          FROM json_each(?) je
+          JOIN TrackFiles lf ON lf.id = CAST(je.value AS INTEGER)
+        ) affected
+        JOIN ArtistMetadata artist ON artist.id = affected.artist_metadata_id
+      `).all(JSON.stringify(uniqueIds)) as Array<{ artist_id: string }>).map(row => row.artist_id);
+    }
+    const scope = this.buildScope(options);
     return (db.prepare(`
       SELECT DISTINCT COALESCE(artist.mbid, CAST(artist.id AS TEXT)) AS artist_id
       FROM TrackFiles lf JOIN ArtistMetadata artist ON artist.id = lf.artist_metadata_id
