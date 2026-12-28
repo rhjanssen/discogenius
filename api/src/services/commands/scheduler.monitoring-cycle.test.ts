@@ -560,3 +560,50 @@ test("cancelling a scheduled task cools down the schedule until the next window 
     assert.ok(manualId > 0);
     assert.equal(queueModule.CommandQueueManager.get(manualId)?.status, "queued");
 });
+
+test("scheduled root-scan defers while RefreshArtist is queued or started and fires once drained while manual Run now proceeds", async () => {
+    taskSchedulerModule.getScheduledTaskSnapshots();
+    dbModule.db.prepare("UPDATE scheduled_tasks SET last_queued_at = CURRENT_TIMESTAMP").run();
+    dbModule.db.prepare("UPDATE scheduled_tasks SET last_queued_at = '2000-01-01 00:00:00' WHERE task_key = 'root-scan'").run();
+
+    const refreshId = queueModule.CommandQueueManager.push(
+        queueModule.CommandNames.RefreshArtist,
+        workflowModule.buildRefreshArtistCommand({
+            artistId: "artist-burst-1",
+            artistName: "Burst Artist",
+            workflow: "metadata-refresh",
+        }),
+        "artist-burst-1",
+        0,
+    );
+    assert.ok(refreshId > 0);
+
+    await taskSchedulerModule.pollScheduledTasks();
+    assert.equal(
+        queueModule.CommandQueueManager.getTopPendingJobsByTypes([queueModule.CommandNames.RescanFolders], 10).length,
+        0,
+        "scheduled root-scan must defer while RefreshArtist is queued",
+    );
+
+    dbModule.db.prepare("UPDATE commands SET status = 'started' WHERE id = ?").run(refreshId);
+    await taskSchedulerModule.pollScheduledTasks();
+    assert.equal(
+        queueModule.CommandQueueManager.getTopPendingJobsByTypes([queueModule.CommandNames.RescanFolders], 10).length,
+        0,
+        "scheduled root-scan must defer while RefreshArtist is started",
+    );
+
+    // Manual "Run now" still queues immediately even while RefreshArtist is active.
+    const manualScanId = taskSchedulerModule.queueRescanFoldersPass({ trigger: 1, filter: "known" });
+    assert.ok(manualScanId > 0);
+    assert.equal(queueModule.CommandQueueManager.get(manualScanId)?.trigger, 1);
+    // Remove the synthetic manual row without completing it so root_scan_last_completed_at stays unset.
+    dbModule.db.prepare("DELETE FROM commands WHERE id = ?").run(manualScanId);
+
+    // Once RefreshArtist drains, the next scheduler tick queues root-scan.
+    assert.equal(queueModule.CommandQueueManager.complete(refreshId), true);
+    await taskSchedulerModule.pollScheduledTasks();
+    const scans = queueModule.CommandQueueManager.getTopPendingJobsByTypes([queueModule.CommandNames.RescanFolders], 10);
+    assert.equal(scans.length, 1, "scheduled root-scan must queue once RefreshArtist has drained");
+    assert.equal(scans[0].trigger, 2);
+});

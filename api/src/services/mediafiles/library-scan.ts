@@ -620,8 +620,8 @@ export class DiskScanService {
             result.filesUpdated += phaseE.healed;
         }
 
-        timer.timeSync("pruneDuplicatesMs", () => LibraryFilesService.pruneDuplicateTrackedAssets(scanArtistId));
-        timer.timeSync("rebindMonitoredEditionsMs", () => LibraryFilesService.rebindFilesToMonitoredEditions(scanArtistId));
+        await timer.time("pruneDuplicatesMs", () => LibraryFilesService.pruneDuplicateTrackedAssetsAsync(scanArtistId));
+        await timer.time("rebindMonitoredEditionsMs", () => LibraryFilesService.rebindFilesToMonitoredEditionsAsync(scanArtistId));
         timer.finish();
 
         if (result.orphansRemoved > 0 || result.filesIndexed > 0 || result.filesUpdated > 0) {

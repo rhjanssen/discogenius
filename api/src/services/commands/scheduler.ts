@@ -850,7 +850,9 @@ function isScheduledTaskBlocked(definition: ScheduledTaskDefinition): boolean {
         case "monitoring-cycle":
             return getScheduledTaskActiveState(definition) || hasActiveLibraryWideRescan();
         case "root-scan":
-            return hasActiveTask(definition.taskName) || hasActiveMonitoringCycleWorkflow();
+            return hasActiveTask(definition.taskName)
+                || hasActiveMonitoringCycleWorkflow()
+                || hasActiveArtistWorkflowJobs();
         default:
             return getScheduledTaskActiveState(definition);
     }

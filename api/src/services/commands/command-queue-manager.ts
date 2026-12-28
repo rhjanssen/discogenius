@@ -10,6 +10,7 @@ import { recordRootScanCompletion } from "./root-scan-schedule.js";
 import { isBackgroundWorkPaused } from "./runtime-control.js";
 import type {
     CommandBodyCommon,
+    EnrichImportedFilesCommand,
     ImportDownloadCommand,
     ImportProviderArtistsCommand,
     RefreshArtistCommand,
@@ -75,12 +76,32 @@ import {
 const QUEUE_RANK_STEP = 1024;
 const QUEUE_REBALANCE_WINDOW = 64;
 export const RETAG_FILES_COALESCE_MAX_IDS = 2000;
+export const ENRICH_COALESCE_MAX_FILES = 250;
+
+const ALLOWED_ENRICH_COALESCE_KEYS = new Set([
+    "title",
+    "fileIds",
+    "provider",
+    "albumProviderIds",
+    "trackProviderIds",
+    "albumVideoCover",
+]);
 
 function normalizePositiveIntegerIds(ids: readonly unknown[]): number[] {
     return Array.from(new Set(
         ids
             .map((id) => Number(id))
             .filter((id) => Number.isSafeInteger(id) && id > 0),
+    ));
+}
+
+function normalizeStringIds(ids: readonly unknown[] | undefined): string[] {
+    if (!Array.isArray(ids)) return [];
+    return Array.from(new Set(
+        ids
+            .filter((id): id is string => typeof id === "string")
+            .map((id) => id.trim())
+            .filter((id) => id.length > 0),
     ));
 }
 
@@ -92,6 +113,44 @@ function isIdsOnlyRetagFilesPayload(payload: Record<string, unknown>): boolean {
         return false;
     }
     return true;
+}
+
+function isCoalesceableEnrichImportedFilesPayload(payload: Record<string, unknown>): boolean {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+    if (typeof payload.provider !== "string") return false;
+    if (payload.albumVideoCover != null) return false;
+    if (!Array.isArray(payload.fileIds) || payload.fileIds.length === 0) return false;
+    if (payload.fileIds.some((id) => typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)) {
+        return false;
+    }
+    if (
+        payload.albumProviderIds !== undefined
+        && (!Array.isArray(payload.albumProviderIds) || payload.albumProviderIds.some((id) => typeof id !== "string"))
+    ) {
+        return false;
+    }
+    if (
+        payload.trackProviderIds !== undefined
+        && (!Array.isArray(payload.trackProviderIds) || payload.trackProviderIds.some((id) => typeof id !== "string"))
+    ) {
+        return false;
+    }
+    for (const [key, value] of Object.entries(payload)) {
+        if (ALLOWED_ENRICH_COALESCE_KEYS.has(key)) continue;
+        if (value === undefined || value === null || value === false || value === "") continue;
+        return false;
+    }
+    return true;
+}
+
+function stringArraysEqual(left: readonly unknown[] | undefined, right: readonly string[]): boolean {
+    if (!Array.isArray(left) || left.length !== right.length) return false;
+    return left.every((value, index) => value === right[index]);
+}
+
+function numberArraysEqual(left: readonly unknown[] | undefined, right: readonly number[]): boolean {
+    if (!Array.isArray(left) || left.length !== right.length) return false;
+    return left.every((value, index) => value === right[index]);
 }
 
 type QueueRankRow = {
@@ -859,6 +918,306 @@ export class CommandQueueManager {
             appEvents.emit(AppEvent.COMMAND_UPDATED, {
                 id: survivor.id,
                 type: CommandNames.RetagFiles,
+                status: "queued",
+                progress: survivor.progress,
+                payload: survivor.payload,
+            } as CommandEventPayload);
+        }
+        if (result.collapsed > 0) {
+            appEvents.emit(AppEvent.QUEUE_CLEARED);
+        }
+        return { collapsed: result.collapsed, survivors: result.survivors };
+    }
+
+    /**
+     * Enqueue an EnrichImportedFiles command, coalescing into an existing
+     * queued row for the same provider when neither row carries an
+     * albumVideoCover and the merged batch stays within ENRICH_COALESCE_MAX_FILES.
+     * Never mutates a started command or a row carrying albumVideoCover.
+     */
+    static enqueueOrCoalesceEnrichImportedFiles(
+        payload: EnrichImportedFilesCommand,
+        dedupKey?: string,
+    ): number {
+        const fileIds = normalizePositiveIntegerIds(payload.fileIds ?? []);
+        const albumProviderIds = normalizeStringIds(payload.albumProviderIds);
+        const trackProviderIds = normalizeStringIds(payload.trackProviderIds);
+        const provider = typeof payload.provider === "string" ? payload.provider.trim() : "";
+        const title = typeof payload.title === "string" ? payload.title : "";
+        const albumVideoCover = payload.albumVideoCover ?? undefined;
+
+        if (fileIds.length === 0 && !albumVideoCover) return -1;
+
+        const normalizedPayload: EnrichImportedFilesCommand = {
+            ...payload,
+            title,
+            fileIds,
+            provider,
+            albumProviderIds,
+            trackProviderIds,
+            ...(albumVideoCover ? { albumVideoCover } : {}),
+        };
+        if (!albumVideoCover) {
+            delete normalizedPayload.albumVideoCover;
+        }
+
+        if (!isCoalesceableEnrichImportedFilesPayload(normalizedPayload as unknown as Record<string, unknown>)) {
+            return this.push(CommandNames.EnrichImportedFiles, normalizedPayload, dedupKey);
+        }
+
+        const mergeIntoQueued = db.transaction((): { id: number; progress: number; payload: EnrichImportedFilesCommand | null } | { activeId: number } | null => {
+            if (dedupKey) {
+                const activeSameRef = db.prepare(`
+                    SELECT id FROM commands
+                    WHERE name = ? AND ref_id = ? AND status = 'started'
+                `).get(CommandNames.EnrichImportedFiles, dedupKey) as { id: number } | undefined;
+                if (activeSameRef) return { activeId: activeSameRef.id };
+            }
+
+            const queuedRows = db.prepare(`
+                SELECT id, payload, progress
+                FROM commands
+                WHERE name = ? AND status = 'queued'
+                ORDER BY created_at DESC, id DESC
+            `).all(CommandNames.EnrichImportedFiles) as Array<{ id: number; payload: unknown; progress: number | null }>;
+
+            for (const row of queuedRows) {
+                const existingPayload = safeParsePayload(row.payload, row.id) as Record<string, unknown>;
+                if (!isCoalesceableEnrichImportedFilesPayload(existingPayload)) continue;
+                if ((existingPayload.provider as string).trim() !== provider) continue;
+
+                const existingFileIds = normalizePositiveIntegerIds(existingPayload.fileIds as unknown[]);
+                const mergedFileSet = new Set(existingFileIds);
+                for (const id of fileIds) mergedFileSet.add(id);
+                if (mergedFileSet.size > ENRICH_COALESCE_MAX_FILES) continue;
+
+                const existingAlbumIds = normalizeStringIds(existingPayload.albumProviderIds as unknown[] | undefined);
+                const mergedAlbumSet = new Set(existingAlbumIds);
+                for (const id of albumProviderIds) mergedAlbumSet.add(id);
+
+                const existingTrackIds = normalizeStringIds(existingPayload.trackProviderIds as unknown[] | undefined);
+                const mergedTrackSet = new Set(existingTrackIds);
+                for (const id of trackProviderIds) mergedTrackSet.add(id);
+
+                const mergedFileIds = Array.from(mergedFileSet);
+                const mergedAlbumIds = Array.from(mergedAlbumSet);
+                const mergedTrackIds = Array.from(mergedTrackSet);
+
+                if (
+                    numberArraysEqual(existingPayload.fileIds as unknown[], mergedFileIds)
+                    && stringArraysEqual(existingPayload.albumProviderIds as unknown[] | undefined, mergedAlbumIds)
+                    && stringArraysEqual(existingPayload.trackProviderIds as unknown[] | undefined, mergedTrackIds)
+                ) {
+                    return { id: row.id, progress: Number(row.progress) || 0, payload: null };
+                }
+
+                const existingTitle = typeof existingPayload.title === "string" ? existingPayload.title : "";
+                const nextPayload: EnrichImportedFilesCommand = {
+                    ...(existingPayload as unknown as EnrichImportedFilesCommand),
+                    title: existingTitle.trim() ? existingTitle : title,
+                    provider,
+                    fileIds: mergedFileIds,
+                    albumProviderIds: mergedAlbumIds,
+                    trackProviderIds: mergedTrackIds,
+                };
+                delete nextPayload.albumVideoCover;
+
+                const updated = db.prepare(`
+                    UPDATE commands
+                    SET payload = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND status = 'queued'
+                `).run(JSON.stringify(nextPayload), row.id);
+                if (updated.changes === 1) {
+                    return { id: row.id, progress: Number(row.progress) || 0, payload: nextPayload };
+                }
+            }
+
+            return null;
+        });
+
+        const outcome = mergeIntoQueued();
+        if (outcome && "activeId" in outcome) return outcome.activeId;
+        if (outcome) {
+            if (outcome.payload) {
+                appEvents.emit(AppEvent.COMMAND_UPDATED, {
+                    id: outcome.id,
+                    type: CommandNames.EnrichImportedFiles,
+                    status: "queued",
+                    progress: outcome.progress,
+                    payload: outcome.payload,
+                } as CommandEventPayload);
+            }
+            return outcome.id;
+        }
+
+        return this.push(CommandNames.EnrichImportedFiles, normalizedPayload, dedupKey);
+    }
+
+    /**
+     * Collapse fragmented queued EnrichImportedFiles rows per provider into
+     * bounded <= ENRICH_COALESCE_MAX_FILES survivor rows in one transaction.
+     * Preserves started, albumVideoCover, different-provider, and malformed rows.
+     */
+    static coalesceQueuedEnrichImportedFiles(): { collapsed: number; survivors: number } {
+        const coalesce = db.transaction(() => {
+            const queuedRows = db.prepare(`
+                SELECT id, payload, progress
+                FROM commands
+                WHERE name = ? AND status = 'queued'
+                ORDER BY id ASC
+            `).all(CommandNames.EnrichImportedFiles) as Array<{ id: number; payload: unknown; progress: number | null }>;
+
+            type EligibleEnrichRow = {
+                id: number;
+                progress: number;
+                provider: string;
+                payload: Record<string, unknown>;
+                rawFileIds: number[];
+                rawAlbumProviderIds: unknown[] | undefined;
+                rawTrackProviderIds: unknown[] | undefined;
+                fileIds: number[];
+                albumProviderIds: string[];
+                trackProviderIds: string[];
+            };
+
+            const byProvider = new Map<string, EligibleEnrichRow[]>();
+            for (const row of queuedRows) {
+                const existingPayload = safeParsePayload(row.payload, row.id) as Record<string, unknown>;
+                if (!isCoalesceableEnrichImportedFilesPayload(existingPayload)) continue;
+                const provider = (existingPayload.provider as string).trim();
+                const rawFileIds = existingPayload.fileIds as number[];
+                const fileIds = normalizePositiveIntegerIds(rawFileIds);
+                if (fileIds.length === 0) continue;
+                const list = byProvider.get(provider) ?? [];
+                list.push({
+                    id: row.id,
+                    progress: Number(row.progress) || 0,
+                    provider,
+                    payload: existingPayload,
+                    rawFileIds,
+                    rawAlbumProviderIds: existingPayload.albumProviderIds as unknown[] | undefined,
+                    rawTrackProviderIds: existingPayload.trackProviderIds as unknown[] | undefined,
+                    fileIds,
+                    albumProviderIds: normalizeStringIds(existingPayload.albumProviderIds as unknown[] | undefined),
+                    trackProviderIds: normalizeStringIds(existingPayload.trackProviderIds as unknown[] | undefined),
+                });
+                byProvider.set(provider, list);
+            }
+
+            const updateSurvivor = db.prepare(`
+                UPDATE commands
+                SET payload = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND status = 'queued'
+            `);
+            const deleteAbsorbed = db.prepare(`
+                DELETE FROM commands
+                WHERE id = ? AND status = 'queued'
+            `);
+
+            const updated: Array<{ id: number; progress: number; payload: EnrichImportedFilesCommand }> = [];
+            let collapsed = 0;
+            let survivors = 0;
+
+            for (const [provider, rows] of byProvider.entries()) {
+                if (rows.length <= 1) {
+                    survivors += rows.length;
+                    continue;
+                }
+
+                // First-fit packing keeps each row's album/track provider IDs
+                // in the same survivor batch as its fileIds and guarantees
+                // strict idempotency on subsequent runs.
+                type EnrichBucket = {
+                    survivor: EligibleEnrichRow;
+                    fileIds: number[];
+                    albumProviderIds: string[];
+                    albumProviderIdSet: Set<string>;
+                    trackProviderIds: string[];
+                    trackProviderIdSet: Set<string>;
+                    absorbedIds: number[];
+                };
+
+                const seenFileIds = new Set<number>();
+                const buckets: EnrichBucket[] = [];
+
+                for (const row of rows) {
+                    const freshFileIds = row.fileIds.filter((id) => !seenFileIds.has(id));
+                    let target: EnrichBucket | undefined;
+                    if (freshFileIds.length === 0 && buckets.length > 0) {
+                        target = buckets[0];
+                    } else {
+                        target = buckets.find((bucket) => bucket.fileIds.length + freshFileIds.length <= ENRICH_COALESCE_MAX_FILES);
+                    }
+
+                    if (target) {
+                        for (const id of freshFileIds) {
+                            target.fileIds.push(id);
+                            seenFileIds.add(id);
+                        }
+                        for (const id of row.albumProviderIds) {
+                            if (!target.albumProviderIdSet.has(id)) {
+                                target.albumProviderIdSet.add(id);
+                                target.albumProviderIds.push(id);
+                            }
+                        }
+                        for (const id of row.trackProviderIds) {
+                            if (!target.trackProviderIdSet.has(id)) {
+                                target.trackProviderIdSet.add(id);
+                                target.trackProviderIds.push(id);
+                            }
+                        }
+                        target.absorbedIds.push(row.id);
+                    } else {
+                        for (const id of freshFileIds) seenFileIds.add(id);
+                        buckets.push({
+                            survivor: row,
+                            fileIds: [...freshFileIds],
+                            albumProviderIds: [...row.albumProviderIds],
+                            albumProviderIdSet: new Set(row.albumProviderIds),
+                            trackProviderIds: [...row.trackProviderIds],
+                            trackProviderIdSet: new Set(row.trackProviderIds),
+                            absorbedIds: [],
+                        });
+                    }
+                }
+
+                for (const bucket of buckets) {
+                    const { survivor } = bucket;
+                    const unchanged = numberArraysEqual(survivor.rawFileIds, bucket.fileIds)
+                        && stringArraysEqual(survivor.rawAlbumProviderIds, bucket.albumProviderIds)
+                        && stringArraysEqual(survivor.rawTrackProviderIds, bucket.trackProviderIds)
+                        && survivor.payload.provider === provider;
+                    if (!unchanged) {
+                        const nextPayload: EnrichImportedFilesCommand = {
+                            ...(survivor.payload as unknown as EnrichImportedFilesCommand),
+                            title: typeof survivor.payload.title === "string" ? survivor.payload.title : "",
+                            provider,
+                            fileIds: bucket.fileIds,
+                            albumProviderIds: bucket.albumProviderIds,
+                            trackProviderIds: bucket.trackProviderIds,
+                        };
+                        delete nextPayload.albumVideoCover;
+                        const result = updateSurvivor.run(JSON.stringify(nextPayload), survivor.id);
+                        if (result.changes === 1) {
+                            updated.push({ id: survivor.id, progress: survivor.progress, payload: nextPayload });
+                        }
+                    }
+                    for (const absorbedId of bucket.absorbedIds) {
+                        const result = deleteAbsorbed.run(absorbedId);
+                        if (result.changes === 1) collapsed += 1;
+                    }
+                    survivors += 1;
+                }
+            }
+
+            return { collapsed, survivors, updated };
+        });
+
+        const result = coalesce();
+        for (const survivor of result.updated) {
+            appEvents.emit(AppEvent.COMMAND_UPDATED, {
+                id: survivor.id,
+                type: CommandNames.EnrichImportedFiles,
                 status: "queued",
                 progress: survivor.progress,
                 payload: survivor.payload,

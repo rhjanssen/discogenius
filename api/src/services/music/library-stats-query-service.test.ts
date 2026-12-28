@@ -12,6 +12,7 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 let dbModule: typeof import("../../database.js");
 let libraryStatsModule: typeof import("./library-stats-query-service.js");
 let appEventsModule: typeof import("../commands/app-events.js");
+let writeMutexModule: typeof import("../../database/sqlite-write-mutex.js");
 
 type ArtistFixture = {
   id: string;
@@ -38,6 +39,7 @@ before(async () => {
   dbModule.initDatabase();
   libraryStatsModule = await import("./library-stats-query-service.js");
   appEventsModule = await import("../commands/app-events.js");
+  writeMutexModule = await import("../../database/sqlite-write-mutex.js");
 });
 
 beforeEach(async () => {
@@ -45,6 +47,7 @@ beforeEach(async () => {
   resetActiveSchemaRows(dbModule.db);
   dbModule.db.prepare("DELETE FROM ArtistStatistics").run();
   dbModule.db.prepare("UPDATE Libraries SET enabled = 1").run();
+  writeMutexModule.resetSqliteWriteGateContentionForTests();
   libraryStatsModule.LibraryStatsQueryService.clearCache();
 });
 
@@ -491,4 +494,131 @@ test("a cold stats snapshot does not acquire the SQLite write mutex", async () =
   } finally {
     Atomics.store(view, 0, prevState);
   }
+});
+
+test("warm stats snapshot skips background recount under sqliteWritePressure() while clearCache still computes immediately", async () => {
+  const service = libraryStatsModule.LibraryStatsQueryService;
+  const internals = service as unknown as { pending: Promise<unknown> | null };
+  const actualNow = Date.now;
+  let now = actualNow();
+  Date.now = () => now;
+
+  try {
+    const warm = await service.getSnapshot();
+    assert.equal(warm.artists.monitored, 0);
+
+    monitorArtist(seedArtist("pressure-artist"), getLibrary("Stereo"));
+    appEventsModule.appEvents.emit(appEventsModule.AppEvent.FILE_ADDED, {});
+
+    // Simulate a >= 250ms SQLite write hold ending right now -> sqliteWritePressure(now) === true.
+    writeMutexModule.withSqliteWriteMutexSync(() => {
+      now += 300;
+    }, "test:library-stats-pressure");
+    assert.equal(writeMutexModule.sqliteWritePressure(now), true);
+
+    const underPressure = await service.getSnapshot();
+    assert.equal(underPressure, warm, "warm snapshot must be served under write pressure");
+    assert.equal(internals.pending, null, "must not start a background libraryStats read while sqliteWritePressure() is true");
+
+    // Once write pressure eases, the next poll triggers the background refresh and picks up the new count.
+    now += writeMutexModule.SQLITE_WRITE_PRESSURE_GRACE_MS + 1_000;
+    assert.equal(writeMutexModule.sqliteWritePressure(now), false);
+    const staleWhileRefreshing = await service.getSnapshot();
+    assert.equal(staleWhileRefreshing, warm);
+    assert.ok(internals.pending, "background refresh should resume once write pressure eases");
+    await internals.pending;
+
+    const refreshed = await service.getSnapshot();
+    assert.notEqual(refreshed, warm);
+    assert.equal(refreshed.artists.monitored, 1);
+
+    // Cold-start / clearCache() must still compute immediately even when sqliteWritePressure() is true.
+    monitorArtist(seedArtist("pressure-cold"), getLibrary("Stereo"));
+    writeMutexModule.withSqliteWriteMutexSync(() => {
+      now += 300;
+    }, "test:library-stats-pressure-cold");
+    assert.equal(writeMutexModule.sqliteWritePressure(now), true);
+    service.clearCache();
+
+    const coldUnderPressure = await service.getSnapshot();
+    assert.equal(coldUnderPressure.artists.monitored, 2);
+  } finally {
+    Date.now = actualNow;
+    writeMutexModule.resetSqliteWriteGateContentionForTests();
+  }
+});
+
+test("readLibraryStats keeps exact album and track completion parity across multi-edition, multi-library, and trackless albums", async () => {
+  const { readLibraryStats } = await import("./library-stats-reader.js");
+  const stereo = getLibrary("Stereo");
+  const spatial = getLibrary("Spatial");
+  const artist = seedArtist("parity");
+  monitorArtist(artist, stereo);
+  monitorArtist(artist, spatial);
+
+  // Album 1: two monitored editions in Stereo (2 tracks + 1 track = 3 tracks),
+  // plus Edition A also monitored in Spatial.
+  const album1 = seedAlbum("parity-a", artist, 2);
+  const editionB = dbModule.db.prepare(`
+    INSERT INTO AlbumEditions (
+      foreign_release_id, mbid, release_group_id, release_group_mbid,
+      artist_metadata_id, artist_mbid, title, track_count
+    ) VALUES ('ed-parity-b', 'ed-parity-b', ?, ?, ?, ?, 'Edition B', 1)
+    RETURNING id
+  `).get(album1.releaseGroupId, album1.releaseGroupMbid, artist.metadataId, artist.mbid) as { id: number };
+  const recB = dbModule.db.prepare(`
+    INSERT INTO Recordings (foreign_recording_id, mbid, artist_metadata_id, artist_mbid, title, is_video, metadata_status)
+    VALUES ('rec-parity-b', 'rec-parity-b', ?, ?, 'Bonus', 0, 'musicbrainz')
+    RETURNING id
+  `).get(artist.metadataId, artist.mbid) as { id: number };
+  const trackB = dbModule.db.prepare(`
+    INSERT INTO Tracks (foreign_track_id, mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title)
+    VALUES ('trk-parity-b', 'trk-parity-b', ?, 'ed-parity-b', ?, 'rec-parity-b', 1, 1, 'Bonus')
+    RETURNING id
+  `).get(editionB.id, recB.id) as { id: number };
+
+  monitorAlbum(album1, stereo);
+  dbModule.db.prepare(`
+    INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, curation_version)
+    VALUES (?, ?, 'auto', 0, 1)
+  `).run(stereo.id, editionB.id);
+  monitorAlbum(album1, spatial);
+
+  // Album 2: monitored in Stereo with 1 track, fully downloaded.
+  const album2 = seedAlbum("parity-c", artist, 1);
+  monitorAlbum(album2, stereo);
+  addAudioFile(artist, album2, 0, stereo, "c-0");
+
+  // Album 3: monitored in Stereo with 0 tracks (not downloaded).
+  const album3 = seedAlbum("parity-empty", artist, 0);
+  monitorAlbum(album3, stereo);
+
+  // Fill Stereo for Album 1 (all 3 tracks), Spatial only track 0 -> Album 1 stays incomplete,
+  // 2 of Album 1's 3 tracks are complete (track 0 in both libs + bonus track only in Stereo).
+  addAudioFile(artist, album1, 0, stereo, "a-0");
+  addAudioFile(artist, album1, 1, stereo, "a-1");
+  addAudioFile(artist, album1, 0, spatial, "a-0-sp");
+  dbModule.db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, canonical_artist_mbid, canonical_release_group_mbid,
+      canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid,
+      release_group_id, album_edition_id, track_id, recording_id,
+      library_slot, library_id, file_path, relative_path, library_root,
+      filename, extension, file_type, file_class, quality, file_size
+    ) VALUES (?, ?, ?, 'ed-parity-b', 'trk-parity-b', 'rec-parity-b', ?, ?, ?, ?, 'stereo', ?, ?, 'bonus.flac', ?, 'bonus.flac', 'flac', 'track', 'audio', 'LOSSLESS', 100)
+  `).run(
+    artist.metadataId, artist.mbid, album1.releaseGroupMbid,
+    album1.releaseGroupId, editionB.id, trackB.id, recB.id,
+    stereo.id, path.join(stereo.rootPath, "bonus.flac"), stereo.rootPath,
+  );
+
+  let stats = readLibraryStats(dbModule.db);
+  assert.deepEqual(stats.albums, { monitored: 3, downloaded: 1 });
+  assert.deepEqual(stats.tracks, { monitored: 4, downloaded: 3 });
+
+  // Completing track 1 in Spatial completes Album 1 as well.
+  addAudioFile(artist, album1, 1, spatial, "a-1-sp");
+  stats = readLibraryStats(dbModule.db);
+  assert.deepEqual(stats.albums, { monitored: 3, downloaded: 2 });
+  assert.deepEqual(stats.tracks, { monitored: 4, downloaded: 4 });
 });
