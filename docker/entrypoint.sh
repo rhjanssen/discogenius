@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-TARGET_USER="node"
-TARGET_GROUP="node"
+TARGET_USER="${TARGET_USER:-node}"
+TARGET_GROUP="${TARGET_GROUP:-node}"
+PASSWD_FILE="${PASSWD_FILE:-/etc/passwd}"
+GROUP_FILE="${GROUP_FILE:-/etc/group}"
+HOME_DIR="${HOME_DIR:-/home/node}"
 
 # The database does not have to live under /config. Keeping SQLite on a named
 # volume rather than a Docker Desktop bind mount is what stops the host
@@ -62,44 +65,165 @@ for dir in /downloads /library; do
 done
 '
 
-umask 0002
-
 ensure_dir() {
   local dir="$1"
   mkdir -p "$dir"
+}
+
+is_numeric_id() {
+  [[ "$1" =~ ^[0-9]+$ ]]
+}
+
+lookup_uid() {
+  local user="$1"
+  awk -F: -v usr="$user" '
+    $1 == usr { print $3; found = 1; exit }
+    END { if (!found) exit 1 }
+  ' "$PASSWD_FILE"
+}
+
+lookup_gid() {
+  local group="$1"
+  awk -F: -v grp="$group" '
+    $1 == grp { print $3; found = 1; exit }
+    END { if (!found) exit 1 }
+  ' "$GROUP_FILE"
+}
+
+lookup_passwd_ids() {
+  local user="$1"
+  awk -F: -v usr="$user" '
+    $1 == usr { print $3 ":" $4; found = 1; exit }
+    END { if (!found) exit 1 }
+  ' "$PASSWD_FILE"
+}
+
+rewrite_file_atomic() {
+  local target="$1"
+  local program="$2"
+  shift 2
+
+  local dir base tmp
+  if [[ "$target" == */* ]]; then
+    dir="${target%/*}"
+    dir="${dir:-/}"
+    base="${target##*/}"
+  else
+    dir="."
+    base="$target"
+  fi
+  tmp="$(mktemp "$dir/.${base}.XXXXXX")"
+
+  if ! awk -F: -v OFS=: "$@" "$program" "$target" > "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+
+  if ! chmod 0644 "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+
+  if ! mv -f "$tmp" "$target"; then
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 configure_ids() {
   local desired_uid="${PUID:-}"
   local desired_gid="${PGID:-}"
 
-  if [[ -n "$desired_gid" ]] && [[ "$desired_gid" != "$(getent group "$TARGET_GROUP" | cut -d: -f3)" ]]; then
-    groupmod -o -g "$desired_gid" "$TARGET_GROUP"
+  if [[ -n "$desired_uid" ]] && ! is_numeric_id "$desired_uid"; then
+    echo "[ENTRYPOINT] Invalid PUID '$desired_uid'; expected a non-negative integer." >&2
+    return 1
   fi
 
-  if [[ -n "$desired_uid" ]] && [[ "$desired_uid" != "$(id -u "$TARGET_USER")" ]]; then
-    usermod -o -u "$desired_uid" -g "$TARGET_GROUP" "$TARGET_USER"
+  if [[ -n "$desired_gid" ]] && ! is_numeric_id "$desired_gid"; then
+    echo "[ENTRYPOINT] Invalid PGID '$desired_gid'; expected a non-negative integer." >&2
+    return 1
+  fi
+
+  if [[ -z "$desired_uid" && -z "$desired_gid" ]]; then
+    return 0
+  fi
+
+  local current_gid passwd_ids current_uid current_passwd_gid
+  current_gid="$(lookup_gid "$TARGET_GROUP")"
+  passwd_ids="$(lookup_passwd_ids "$TARGET_USER")"
+  current_uid="${passwd_ids%%:*}"
+  current_passwd_gid="${passwd_ids#*:}"
+
+  local target_uid="${desired_uid:-$current_uid}"
+  local target_gid="${desired_gid:-$current_gid}"
+  local changed=0
+
+  # Rewrite /etc/group and /etc/passwd atomically instead of calling
+  # groupmod/usermod, which also copy up sparse /var/log/lastlog & faillog and
+  # recursively walk /home/node on overlayfs/ZFS.
+  if [[ -n "$desired_gid" && "$target_gid" != "$current_gid" ]]; then
+    rewrite_file_atomic "$GROUP_FILE" \
+      '$1 == grp { $3 = gid; found = 1 } { print } END { if (!found) exit 1 }' \
+      -v grp="$TARGET_GROUP" -v gid="$target_gid"
+    changed=1
+  fi
+
+  if [[ ( -n "$desired_uid" && "$target_uid" != "$current_uid" ) || ( -n "$desired_gid" && "$target_gid" != "$current_passwd_gid" ) ]]; then
+    local passwd_gid_update=""
+    if [[ -n "$desired_gid" && "$target_gid" != "$current_passwd_gid" ]]; then
+      passwd_gid_update="$target_gid"
+    fi
+    rewrite_file_atomic "$PASSWD_FILE" \
+      '$1 == usr { if (uid != "") $3 = uid; if (gid != "") $4 = gid; found = 1 } { print } END { if (!found) exit 1 }' \
+      -v usr="$TARGET_USER" -v uid="$desired_uid" -v gid="$passwd_gid_update"
+    changed=1
+  fi
+
+  if [[ "$changed" -eq 1 && -d "$HOME_DIR" ]]; then
+    chown "$target_uid:$target_gid" "$HOME_DIR" 2>/dev/null || true
+  fi
+}
+
+normalize_tree() {
+  local dir="$1"
+  local want_uid="$2"
+  local want_gid="$3"
+  local pre_owner want_owner
+
+  pre_owner="$(stat -c '%u:%g' "$dir" 2>/dev/null || echo '-1:-1')"
+  want_owner="${want_uid}:${want_gid}"
+
+  if [[ "$pre_owner" == "$want_owner" ]]; then
+    chown "$want_owner" "$dir" 2>/dev/null || true
+    chmod u+rwX,g+rwX "$dir" 2>/dev/null || true
+    return 0
+  fi
+
+  # Skip recursive chown/chmod when the root itself rejects ownership changes
+  # (e.g. root-squash/ACL mounts) instead of failing over every file inside.
+  if ! chown "$want_owner" "$dir" 2>/dev/null; then
+    echo "[ENTRYPOINT] Warning: cannot change ownership of $dir; skipping recursive normalization." >&2
+    return 0
+  fi
+
+  if ! chmod u+rwX,g+rwX "$dir" 2>/dev/null; then
+    echo "[ENTRYPOINT] Warning: failed to normalize mode bits for $dir." >&2
+  fi
+  if ! chown -R "$want_owner" "$dir"; then
+    echo "[ENTRYPOINT] Warning: failed to normalize ownership for $dir." >&2
+  fi
+  if ! chmod -R u+rwX,g+rwX "$dir"; then
+    echo "[ENTRYPOINT] Warning: failed to normalize mode bits for $dir." >&2
   fi
 }
 
 prepare_writable_dirs() {
   local want_uid want_gid
-  want_uid="$(id -u "$TARGET_USER")"
-  want_gid="$(getent group "$TARGET_GROUP" | cut -d: -f3)"
-
-  # Known managed dirs are (re)created here as root. mkdir leaves them root-owned,
-  # so each must be shallow-chowned to the runtime user — otherwise the app (running
-  # as TARGET_USER) cannot mkdir the per-artist subdirs inside them (EACCES). This
-  # is O(1) and independent of the deep-recursion decision below.
-  local managed_dir
-  for managed_dir in /config "$DB_DIR" /downloads /library \
-      /library/stereo-music /library/spatial-music /library/music-videos; do
-    ensure_dir "$managed_dir"
-    chown "$TARGET_USER:$TARGET_GROUP" "$managed_dir" 2>/dev/null || true
-    chmod u+rwX,g+rwX "$managed_dir" 2>/dev/null || true
-  done
+  want_uid="$(lookup_uid "$TARGET_USER")"
+  want_gid="$(lookup_gid "$TARGET_GROUP")"
 
   # Clean up stale runtime dirs from pre-2.0 installations (Orpheus/tidal-dl-ng era)
+  local stale
   for stale in /config/runtime /config/orpheusdl /config/tidal_dl_ng-dev; do
     if [[ -d "$stale" ]]; then
       rm -rf "$stale"
@@ -107,37 +231,29 @@ prepare_writable_dirs() {
   done
 
   # Recursive chown/chmod over /downloads and /library is O(files) and becomes
-  # pathologically slow on large libraries (minutes-to-tens-of-minutes on Docker
-  # Desktop bind mounts), blocking startup every boot. The app writes its own
-  # files as TARGET_USER, so a full recursive pass is only needed on first run or
-  # after a PUID/PGID change. Detect that by the top-level dir's owner and only
-  # recurse when it differs; otherwise the shallow chown above already keeps the
-  # mount root + managed subdirs writable.
+  # pathologically slow on large libraries, blocking startup every boot. Create
+  # the managed roots first without shallow-chowning them so normalize_tree
+  # sees each root's real pre-chown owner.
+  local root
+  for root in /config "$DB_DIR" /downloads /library; do
+    ensure_dir "$root"
+  done
 
-  normalize_tree() {
-    local dir="$1"
-    local cur_uid cur_gid
-    cur_uid="$(stat -c %u "$dir" 2>/dev/null || echo -1)"
-    cur_gid="$(stat -c %g "$dir" 2>/dev/null || echo -1)"
+  normalize_tree /config "$want_uid" "$want_gid"
+  if [[ "$DB_DIR" != "/config" ]]; then
+    normalize_tree "$DB_DIR" "$want_uid" "$want_gid"
+  fi
+  normalize_tree /downloads "$want_uid" "$want_gid"
+  normalize_tree /library "$want_uid" "$want_gid"
 
-    if [[ "$cur_uid" != "$want_uid" || "$cur_gid" != "$want_gid" ]]; then
-      if ! chown -R "$TARGET_USER:$TARGET_GROUP" "$dir"; then
-        echo "[ENTRYPOINT] Warning: failed to normalize ownership for $dir." >&2
-      fi
-      if ! chmod -R u+rwX,g+rwX "$dir"; then
-        echo "[ENTRYPOINT] Warning: failed to normalize mode bits for $dir." >&2
-      fi
-    else
-      # Already owned by the runtime user — just keep the mount root writable.
-      chown "$TARGET_USER:$TARGET_GROUP" "$dir" 2>/dev/null || true
-      chmod u+rwX,g+rwX "$dir" 2>/dev/null || true
-    fi
-  }
-
-  normalize_tree /config
-  normalize_tree "$DB_DIR"
-  normalize_tree /downloads
-  normalize_tree /library
+  # Known category subdirs must exist and stay shallow-owned even when /library
+  # already matched want_uid:want_gid and skipped recursion above.
+  local subdir
+  for subdir in /library/stereo-music /library/spatial-music /library/music-videos; do
+    ensure_dir "$subdir"
+    chown "$want_uid:$want_gid" "$subdir" 2>/dev/null || true
+    chmod u+rwX,g+rwX "$subdir" 2>/dev/null || true
+  done
 }
 
 print_config_diagnostics() {
@@ -170,22 +286,30 @@ fail_with_config_help() {
   print_config_diagnostics
 }
 
-if [[ "$(id -u)" == "0" ]]; then
-  configure_ids
-  prepare_writable_dirs
+main() {
+  umask 0002
 
-  if ! verify_target_config_writable; then
-    fail_with_config_help "root-managed"
-    gosu "$TARGET_USER:$TARGET_GROUP" sh -lc 'id; ls -ld /config "$DB_DIR"; ls -l "$DB_PATH"* 2>/dev/null || true' >&2 || true
+  if [[ "$(id -u)" == "0" ]]; then
+    configure_ids
+    prepare_writable_dirs
+
+    if ! verify_target_config_writable; then
+      fail_with_config_help "root-managed"
+      gosu "$TARGET_USER:$TARGET_GROUP" sh -lc 'id; ls -ld /config "$DB_DIR"; ls -l "$DB_PATH"* 2>/dev/null || true' >&2 || true
+      exit 70
+    fi
+
+    exec gosu "$TARGET_USER:$TARGET_GROUP" "$@"
+  fi
+
+  if ! verify_current_config_writable; then
+    fail_with_config_help "current-user"
     exit 70
   fi
 
-  exec gosu "$TARGET_USER:$TARGET_GROUP" "$@"
-fi
+  exec "$@"
+}
 
-if ! verify_current_config_writable; then
-  fail_with_config_help "current-user"
-  exit 70
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
 fi
-
-exec "$@"

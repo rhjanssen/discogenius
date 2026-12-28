@@ -137,7 +137,9 @@ WORKDIR /app
 
 # Create non-root user (Python image doesn't have 'node' user like Node.js image)
 RUN groupadd --gid 1000 node \
-    && useradd --uid 1000 --gid node --shell /bin/bash --create-home node
+    && useradd --no-log-init --uid 1000 --gid node --shell /bin/bash --no-create-home --home-dir /home/node node \
+    && mkdir -p /home/node \
+    && chown node:node /home/node
 
 # Create directories and set permissions
 RUN mkdir -p /config /downloads /library/stereo-music /library/spatial-music /library/music-videos /app \
