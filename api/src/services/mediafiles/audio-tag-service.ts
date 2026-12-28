@@ -1796,27 +1796,31 @@ export class AudioTagService {
     generation: number,
     options: RetagScopeOptions,
     includeVideo: boolean,
-  ): { folder: string; ids: number[] } | null {
+    afterPath?: string,
+  ): { folder: string; ids: number[]; lastFilePath?: string } | null {
     const scope = this.buildScope(options);
     if (includeVideo) scope.where[0] = "lf.file_type IN ('track', 'video')";
     const where = scope.where.join(" AND ");
+    const cursorPath = afterPath ?? (db.prepare(`
+      SELECT done.file_path AS file_path
+      FROM CommandFileWork work
+      CROSS JOIN TrackFiles done ON done.id = work.track_file_id
+      WHERE work.command_id = ? AND work.generation = ?
+      ORDER BY work.ordinal DESC
+      LIMIT 1
+    `).get(commandId, generation) as { file_path: string } | undefined)?.file_path ?? "";
     const first = db.prepare(`
       SELECT lf.file_path AS file_path
       FROM TrackFiles lf
       WHERE ${where}
-        AND lf.file_path > COALESCE((
-          SELECT MAX(done.file_path)
-          FROM CommandFileWork work
-          JOIN TrackFiles done ON done.id = work.track_file_id
-          WHERE work.command_id = ? AND work.generation = ?
-        ), '')
+        AND lf.file_path > ?
         AND NOT EXISTS (
           SELECT 1 FROM CommandFileWork work
           WHERE work.command_id = ? AND work.generation = ? AND work.track_file_id = lf.id
         )
       ORDER BY lf.file_path
       LIMIT 1
-    `).get(...scope.params, commandId, generation, commandId, generation) as { file_path: string } | undefined;
+    `).get(...scope.params, cursorPath, commandId, generation) as { file_path: string } | undefined;
     if (!first?.file_path) return null;
     const folder = albumFolderKey(first.file_path);
     const column = comparablePathColumnSql("lf.file_path");
@@ -1832,8 +1836,13 @@ export class AudioTagService {
         )
       ORDER BY lf.file_path
     `).all(...scope.params, ...(below ? [below.lower, below.upper] : []), commandId, generation) as Array<{ id: number; file_path: string }>;
-    const ids = rows.filter(row => albumFolderKey(row.file_path) === folder).map(row => row.id);
-    return ids.length > 0 ? { folder, ids } : null;
+    const albumRows = rows.filter(row => albumFolderKey(row.file_path) === folder);
+    if (albumRows.length === 0) return null;
+    return {
+      folder,
+      ids: albumRows.map(row => row.id),
+      lastFilePath: albumRows[albumRows.length - 1].file_path,
+    };
   }
 
   private static managedStampEquals(row: RetagTrackRow, fingerprint: string): boolean {
@@ -3947,10 +3956,18 @@ export class AudioTagService {
   static createRetagSession(): {
     apply: (ids: number[], options?: { deferPersistence?: boolean }) => Promise<RetagApplyResult>;
     warmAlbumCovers: (ids: number[]) => Promise<void>;
+    flushAlbum: () => void;
     warnings: () => string[];
     close: () => void;
   } {
     const embeddedCoverContext: EmbeddedCoverContext = { byAlbum: new Map(), temporaryDirectories: [], warnings: [], repair: true };
+    const flushAlbum = () => {
+      for (const directory of embeddedCoverContext.temporaryDirectories) {
+        try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* best-effort session cleanup */ }
+      }
+      embeddedCoverContext.byAlbum.clear();
+      embeddedCoverContext.temporaryDirectories.length = 0;
+    };
     return {
       apply: (ids, options) => this.apply(ids, {
         trackCreditsSynced: true,
@@ -3968,14 +3985,9 @@ export class AudioTagService {
           await resolvePreferredEmbeddedCover(row, metadata, resolvedPath, embeddedCoverContext);
         }
       },
+      flushAlbum,
       warnings: () => [...embeddedCoverContext.warnings],
-      close: () => {
-        for (const directory of embeddedCoverContext.temporaryDirectories) {
-          try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* best-effort session cleanup */ }
-        }
-        embeddedCoverContext.byAlbum.clear();
-        embeddedCoverContext.temporaryDirectories.length = 0;
-      },
+      close: flushAlbum,
     };
   }
 
