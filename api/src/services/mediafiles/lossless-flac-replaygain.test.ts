@@ -814,6 +814,7 @@ test("retagUnderDiskAdmission applies through a caller retagSession with deferre
       };
     },
     warmAlbumCovers: async () => {},
+    flushAlbum: () => {},
     warnings: () => [],
     close: () => {},
   };
@@ -936,6 +937,7 @@ test("ConvertLossless reuses one album retag session, warms covers and syncs cre
         record.warmCalls.push([...ids]);
         return inner.warmAlbumCovers(ids);
       },
+      flushAlbum: () => inner.flushAlbum(),
       warnings: () => inner.warnings(),
       close: () => {
         record.closeCalls += 1;
