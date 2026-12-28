@@ -4,8 +4,10 @@ import type { DiskAdmissionMeta } from "./disk-admission.js";
 import type { SchedulerMaintenanceHandlerContext } from "./scheduler-maintenance-handlers.js";
 import { getConfigSection } from "../config/config.js";
 import { losslessStorageEnabled } from "../mediafiles/lossless-flac-encoder.js";
+import { AudioTagService, syncTrackArtistCredits } from "../mediafiles/audio-tag-service.js";
 import {
   convertLibraryLosslessFile,
+  type AlbumRetag,
   countLosslessSourceFiles,
   countUncheckedFlacFiles,
   pendingLosslessSourceAlbums,
@@ -139,14 +141,14 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
     },
   };
 
-  const convertFile = async (id: number) => {
+  const convertFile = async (id: number, albumRetag: AlbumRetag) => {
     await yieldToPendingImports(job);
     if (cancelled(job)) throw new Error("Lossless storage pass cancelled");
     // A snapshot keeps the old file, so a conversion can cost as much room as a download.
     shortage ??= await freeSpaceShortage();
     if (shortage) return;
     try {
-      const outcome = await convertLibraryLosslessFile(id, meta, { isCancelled: () => cancelled(job) });
+      const outcome = await convertLibraryLosslessFile(id, meta, { isCancelled: () => cancelled(job), albumRetag });
       if (outcome.status === "skipped") {
         skipped += 1;
       } else if (outcome.status === "damaged") {
@@ -166,8 +168,28 @@ export async function runConvertLossless(job: CommandModel, context: SchedulerMa
     progress.done += 1;
     report();
   };
+  // One session per album: the cover is encoded once and the credits are synced
+  // once, on the first file that actually converts, so a skipped album pays nothing.
   const convertAlbum = async (fileIds: number[]) => {
-    for (const id of fileIds) await convertFile(id);
+    const session = AudioTagService.createRetagSession();
+    let prepared: Promise<void> | null = null;
+    const prepare = async () => {
+      prepared ??= (async () => {
+        await syncTrackArtistCredits(fileIds);
+        await session.warmAlbumCovers(fileIds);
+      })();
+      try {
+        await prepared;
+      } catch (error) {
+        prepared = null;
+        throw error;
+      }
+    };
+    try {
+      for (const id of fileIds) await convertFile(id, { session, prepare });
+    } finally {
+      session.close();
+    }
   };
   if (convert) await runAdaptivePool(pendingLosslessSourceAlbums(), poolOptions, convertAlbum);
   if (recompress) await runAdaptivePool(pendingUncheckedFlacAlbums(), poolOptions, convertAlbum);

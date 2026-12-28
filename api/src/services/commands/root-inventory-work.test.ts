@@ -262,3 +262,51 @@ test("an empty media file is a leftover to clean up, not a file to review", asyn
     assert.deepEqual(database.db.prepare("SELECT file_path, reason FROM LibraryCleanupCandidates").all(),
         [{ file_path: empty, reason: "unowned" }]);
 });
+
+test("retireSupersededCleanupCandidates removes older scans and cascades results while preserving current and active CleanupLibrary scans", async () => {
+    const { retireSupersededCleanupCandidates } = await import("../mediafiles/library-cleanup-plan.js");
+    const insertScan = (key: string) => queue.CommandQueueManager.push(queue.CommandNames.RescanFolders, {}, key);
+    const oldExpired = insertScan("scan-old-expired");
+    const oldCompletedCleanup = insertScan("scan-old-completed");
+    const oldQueued = insertScan("scan-old-queued");
+    const oldStarted = insertScan("scan-old-started");
+    const current = insertScan("scan-current");
+
+    const insertCandidate = (scanId: number, name: string) => {
+        const filePath = path.join(root, name);
+        database.db.prepare(`INSERT INTO LibraryCleanupCandidates (inventory_command_id, file_path, root_path, source_identity, reason)
+            VALUES (?, ?, ?, 'id', 'unowned')`).run(scanId, filePath, root);
+        database.db.prepare(`INSERT INTO LibraryCleanupResults (inventory_command_id, file_path, status, reason)
+            VALUES (?, ?, 'protected', 'review_sidecar')`).run(scanId, filePath);
+    };
+    insertCandidate(oldExpired, "expired.json");
+    insertCandidate(oldCompletedCleanup, "completed.json");
+    insertCandidate(oldQueued, "queued.json");
+    insertCandidate(oldStarted, "started.json");
+    insertCandidate(current, "current.json");
+
+    // Older completed CleanupLibrary must not pin its inventory.
+    const completedCleanupId = queue.CommandQueueManager.push(queue.CommandNames.CleanupLibrary, { inventoryCommandId: oldCompletedCleanup });
+    database.db.prepare("UPDATE commands SET status = 'completed' WHERE id = ?").run(completedCleanupId);
+
+    // Queued and started CleanupLibrary must pin their inventories.
+    queue.CommandQueueManager.push(queue.CommandNames.CleanupLibrary, { inventoryCommandId: oldQueued });
+    const startedCleanupId = queue.CommandQueueManager.push(queue.CommandNames.CleanupLibrary, { inventoryCommandId: oldStarted });
+    queue.CommandQueueManager.claimForExecution(startedCleanupId, "cleanup-worker", 60_000);
+
+    // A queued CleanupLibrary missing inventoryCommandId must not poison NOT IN.
+    database.db.prepare("INSERT INTO commands (name, status, payload, trigger) VALUES ('CleanupLibrary', 'queued', '{}', 'manual')").run();
+
+    const deleted = retireSupersededCleanupCandidates(current);
+    assert.equal(deleted, 2);
+
+    const remainingCandidates = database.db.prepare(
+        "SELECT inventory_command_id FROM LibraryCleanupCandidates ORDER BY inventory_command_id",
+    ).pluck().all();
+    assert.deepEqual(remainingCandidates, [oldQueued, oldStarted, current]);
+
+    const remainingResults = database.db.prepare(
+        "SELECT inventory_command_id FROM LibraryCleanupResults ORDER BY inventory_command_id",
+    ).pluck().all();
+    assert.deepEqual(remainingResults, [oldQueued, oldStarted, current]);
+});
