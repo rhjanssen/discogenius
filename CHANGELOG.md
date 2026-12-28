@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.57.0] - 2026-12-28
+
+### Added
+
+- Added native Fluent subtle `Dismiss20` cancel buttons on `running` (guarded by `ConfirmDialog`) and `queued` (immediate) rows in `CommandList.tsx`, backed by `api.cancelCommand(id)` (`DELETE /api/v1/command/:id`).
+- Added `GET/POST /api/v1/config/media-servers/:server/playlists-sync` (`lastPlaylistSync` + `queueMediaServerPlaylistSync`) and `PlaylistSyncField` (`Sync playlists` button with live status polling) in Settings > Media Servers.
+- Added `CommandQueueManager.coalesceQueuedRetagFiles()` and `CommandQueueManager.coalesceQueuedEnrichImportedFiles()` (invoked once in `CommandExecutor.start()` under `commands:coalesce-retag` and `commands:coalesce-enrich`) plus `CommandQueueManager.enqueueOrCoalesceEnrichImportedFiles()` (`ENRICH_COALESCE_MAX_FILES = 250`, per-provider merging skipping `albumVideoCover`/`started`/malformed rows).
+- Added `rebindFilesToMonitoredEditionsAsync()`, `restoreEditionLinkageFromPathAsync()`, and `pruneDuplicateTrackedAssetsAsync()` committing multi-file updates in single labeled transactions (`scan:rebind-monitored-editions`, `scan:prune-duplicates`).
+
+### Changed
+
+- Replaced `groupmod`/`usermod` in `docker/entrypoint.sh` with O(1) numeric-validated atomic `awk` (`mawk`-compatible) `/etc/passwd` + `/etc/group` rewrite, added `--no-log-init --no-create-home --home-dir /home/node` to `Dockerfile`, and fixed `normalize_tree` ordering so recursive `chown` runs only when the pre-`chown` owner differed and shallow `chown` succeeded.
+- Guarded `Repair in Plex/Jellyfin` in Settings > Media Servers with `ConfirmDialog` before sending `fix: true`.
+- Included `EnrichImportedFiles`, `ReconcileLyrics`, `ReconcileMediaServers`, and `SyncMediaServerPlaylists` in the Activity `metadata` filter.
+- Hoisted `Recordings` + redirect-old-MBID lookups once per release group (sorted binary code-unit order) and pre-diffed `AlbumEditions` outside `"servarr:release-group-header"` while keeping `collectCatalogRedirects` cross-edition conflict validation.
+- Blocked scheduled `root-scan` in `scheduler.ts` while `hasActiveArtistWorkflowJobs()` is true (manual **Run now** still runs immediately).
+- Replaced `monitored_tracks AS MATERIALIZED` + 4 `COUNT(DISTINCT ...)` temp B-tree sorts in `library-stats-reader.ts` with a streaming co-routine (`GROUP BY`/`ORDER BY album_id, track_id` + `MAX(NOT EXISTS ...)`), and skipped warm background recounts in `LibraryStatsQueryService.getSnapshot()` while `sqliteWritePressure()` is true.
+
 ## [2.56.0] - 2026-12-28
 
 ### Added
