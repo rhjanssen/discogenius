@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.62.0] - 2026-12-29
+
+### Added
+
+- Added reusable pure Fluent UI v9 `VolumeControl` (`SpeakerMute`/`Speaker1`/`Speaker2` toggle button with WAI-ARIA `aria-label="Mute"` + `aria-pressed` + dynamic tooltip and `<Slider>`, hidden on `@media (hover: none)`), shared between `FullPlayer.tsx` and desktop `PlayerBar.tsx`, plus mount-scoped playback keyboard shortcuts (`Space`, `M`, `ArrowLeft`/`ArrowRight`, `Shift+N`, `Shift+P`) ignoring editable/interactive targets.
+- Added 1-click **"Clear filters"** (`MenuDivider` + `MenuItem`) in `FilterMenu.tsx` (across all 5 consumer pages, with `flushSync` for shared-state callers), a `FilterMenu` library-status filter and `ConfirmDialog` on `Unfollow` in `PlaylistPage.tsx`, a `ConfirmDialog` on `"Download all"` in `MissingPage.tsx`, and `SettingsLabelWithHelp` on `PlaylistSyncField` in `MediaServersSettingsSection.tsx`.
+
+### Changed
+
+- Eliminated full scans and N+1 SQL queries across hot paths: scoped `ArtistStatisticsService` `library_state` (removing `LibraryAlbums` from `KNOWN_FULL_SCANS`), upgraded `TrackQueryService`, `VideoQueryService`, and `queryMonitoredVideoDownloadStats` to covering partial indexes (`idx_track_files_audio_completion`, `idx_track_files_video_completion`, `idx_track_files_videos`), batched `listMissingEditions` `commands` error lookups (`<= 1` query per page via `idx_commands_name_status_ref_id`) and collapsed its 3 correlated `TrackLibraryIndex` subqueries into 1 grouped pass, replaced `AlbumPage` `attachCanonicalFilesToTracks` `OR`-scan with an indexed `UNION`, batched `playlist-service.ts` per-artist `findRecordings` lookups via `idx_artist_metadata_name`, and enforced `Libraries.enabled = 1` across playlist and `ArtistPage` top-track probes.
+- Migrated `routes/system-status.ts` `router.param("backup")` to async `backupFileAsync()` (`fsp.stat`), eliminating synchronous `fs.existsSync` from the Express request handler.
+
+### Removed
+
+- Subtracted dead no-op cache invalidation, worker IPC, zero-caller exports, and sync/legacy wrappers: deleted all 5 `invalidate*DownloadStatus`/`invalidate*DownloadState` functions, `CacheInvalidateTarget`/`forwardCacheInvalidate`/`cacheInvalidate` IPC, `getReleaseGroupDownloadStatsWithArtistAudioSummary`, `ARTIST_WANTED_RELEASE_GROUPS_SQL`, `mergeExtraDeletionResults`, `mediaCoverFileSha256Async`, `hasSpatialAudioQuality`, `listBackups()`, `resolveWaitingAcquisitionPlan()`, `curateArtistVideos()`, and `releaseExtrasOfReplacedTrackFiles()`.
+
 ## [2.61.0] - 2026-12-29
 
 ### Added
