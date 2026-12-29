@@ -18,7 +18,33 @@ export interface SettlementResult {
   errors: number;
 }
 
-const SETTLEMENT_MOVE_CHUNK_SIZE = 25;
+const SETTLEMENT_MOVE_CHUNK_SIZE = 10;
+
+interface TrackAssignmentTuple {
+  track_id: number;
+  track_mbid: string | null;
+  edition_id: number;
+  edition_mbid: string | null;
+  album_id: number;
+  album_mbid: string | null;
+  recording_id: number | null;
+  recording_mbid: string | null;
+}
+
+interface FileRecordingIdentity {
+  recording_id: number | null;
+  canonical_recording_mbid: string | null;
+}
+
+const SIDECAR_TABLES = ["LyricFiles", "MetadataFiles", "ExtraFiles"] as const;
+type SidecarTable = (typeof SIDECAR_TABLES)[number];
+
+interface PreloadedMoveState {
+  tracksById: Map<number, TrackAssignmentTuple>;
+  trackIdByFile: Map<number, number | null>;
+  recordingByFile: Map<number, FileRecordingIdentity>;
+  sidecarsByTable: Record<SidecarTable, Set<number>>;
+}
 
 const isEnabled = () => getConfigSection("monitoring")?.remove_unmonitored_files === true;
 
@@ -37,13 +63,11 @@ export async function settleArtistFiles(artistId: string, options: {
   const decisions = decide(artistId, options.recordingIds);
   const moves = movesIn(decisions);
   if (moves.length > 0) {
-    for (const { file_path, library_root } of db.prepare(`SELECT file_path, library_root FROM TrackFiles WHERE id IN ${SQL_JSON_LIST}`)
-      .all(jsonList(moves.map((move) => move.id))) as Array<{ file_path: string; library_root: string }>) {
-      oldFolders.set(path.dirname(file_path), { directory: path.dirname(file_path), libraryRoot: library_root });
-    }
+    const moveState = preloadMoveState(moves, oldFolders);
     for (let start = 0; start < moves.length; start += SETTLEMENT_MOVE_CHUNK_SIZE) {
       const chunk = moves.slice(start, start + SETTLEMENT_MOVE_CHUNK_SIZE);
-      await withSqliteWriteGate(() => assignMoves(chunk), "unmonitored-files:move");
+      await withSqliteWriteGate(() => assignMoves(chunk, moveState), "unmonitored-files:move");
+      for (const move of chunk) console.log(`[unmonitored-files] move ${move.filePath}: ${move.reason}`);
       if (start + SETTLEMENT_MOVE_CHUNK_SIZE < moves.length) {
         await yieldToEventLoop();
       }
@@ -67,20 +91,122 @@ function decide(artistId: string, recordingIds?: readonly number[]): Unmonitored
 
 const movesIn = (decisions: readonly UnmonitoredFileDecision[]) => decisions.filter((decision) => decision.action === "move");
 
-function assignMoves(moves: readonly UnmonitoredFileDecision[]): void {
-  const trackOfFile = db.prepare("SELECT track_id FROM TrackFiles WHERE id = ?").pluck();
-  const recordingOfFile = db.prepare("SELECT recording_id, canonical_recording_mbid FROM TrackFiles WHERE id = ?");
-  const keepRecording = db.prepare("UPDATE TrackFiles SET recording_id = ?, canonical_recording_mbid = ? WHERE id = ?");
+function preloadMoveState(
+  moves: readonly UnmonitoredFileDecision[],
+  oldFolders: Map<string, { directory: string; libraryRoot: string }>,
+): PreloadedMoveState {
+  const movedFileIds = new Set<number>();
+  const allFileIds = new Set<number>();
+  const trackIds = new Set<number>();
+  for (const move of moves) {
+    movedFileIds.add(move.id);
+    allFileIds.add(move.id);
+    if (move.replacesFileId != null) allFileIds.add(move.replacesFileId);
+    if (move.trackId != null) trackIds.add(move.trackId);
+  }
+
+  const fileIdsJson = jsonList(Array.from(allFileIds));
+  const trackIdByFile = new Map<number, number | null>();
+  const recordingByFile = new Map<number, FileRecordingIdentity>();
+  const fileRows = db.prepare(`
+    SELECT id, file_path, library_root, track_id, recording_id, canonical_recording_mbid
+    FROM TrackFiles
+    WHERE id IN ${SQL_JSON_LIST}
+  `).all(fileIdsJson) as Array<{
+    id: number;
+    file_path: string;
+    library_root: string;
+    track_id: number | null;
+    recording_id: number | null;
+    canonical_recording_mbid: string | null;
+  }>;
+  for (const row of fileRows) {
+    trackIdByFile.set(row.id, row.track_id);
+    recordingByFile.set(row.id, { recording_id: row.recording_id, canonical_recording_mbid: row.canonical_recording_mbid });
+    if (movedFileIds.has(row.id)) {
+      oldFolders.set(path.dirname(row.file_path), { directory: path.dirname(row.file_path), libraryRoot: row.library_root });
+    }
+    if (row.track_id != null) trackIds.add(row.track_id);
+  }
+
+  const tracksById = new Map<number, TrackAssignmentTuple>();
+  if (trackIds.size > 0) {
+    const trackIdsJson = jsonList(Array.from(trackIds));
+    const trackRows = db.prepare(`
+      SELECT track.id AS track_id, track.mbid AS track_mbid, edition.id AS edition_id, edition.mbid AS edition_mbid,
+             album.id AS album_id, album.mbid AS album_mbid, recording.id AS recording_id, recording.mbid AS recording_mbid
+      FROM Tracks track
+      JOIN AlbumEditions edition ON edition.id = track.album_edition_id
+      JOIN Albums album ON album.id = edition.release_group_id
+      JOIN Recordings recording ON recording.id = track.recording_id
+      WHERE track.id IN ${SQL_JSON_LIST}
+    `).all(trackIdsJson) as TrackAssignmentTuple[];
+    for (const row of trackRows) tracksById.set(row.track_id, row);
+  }
+
+  const sidecarsByTable: Record<SidecarTable, Set<number>> = {
+    LyricFiles: new Set(db.prepare(`SELECT DISTINCT track_file_id FROM LyricFiles WHERE track_file_id IN ${SQL_JSON_LIST}`).pluck().all(fileIdsJson) as number[]),
+    MetadataFiles: new Set(db.prepare(`SELECT DISTINCT track_file_id FROM MetadataFiles WHERE track_file_id IN ${SQL_JSON_LIST}`).pluck().all(fileIdsJson) as number[]),
+    ExtraFiles: new Set(db.prepare(`SELECT DISTINCT track_file_id FROM ExtraFiles WHERE track_file_id IN ${SQL_JSON_LIST}`).pluck().all(fileIdsJson) as number[]),
+  };
+
+  return { tracksById, trackIdByFile, recordingByFile, sidecarsByTable };
+}
+
+function assignMoves(moves: readonly UnmonitoredFileDecision[], state: PreloadedMoveState): void {
+  const updateTrackFile = db.prepare(`
+    UPDATE TrackFiles
+    SET track_id = @track_id, album_edition_id = @edition_id, release_group_id = @album_id, recording_id = @recording_id,
+        canonical_track_mbid = @track_mbid, canonical_release_mbid = @edition_mbid,
+        canonical_release_group_mbid = @album_mbid, canonical_recording_mbid = @recording_mbid
+    WHERE id = @fileId
+  `);
+  const sidecarStatements = new Map<SidecarTable, ReturnType<typeof db.prepare>>();
+  const updateSidecar = (table: SidecarTable) => {
+    let stmt = sidecarStatements.get(table);
+    if (!stmt) {
+      stmt = db.prepare(`
+        UPDATE ${table}
+        SET canonical_track_mbid = @track_mbid, canonical_release_mbid = @edition_mbid,
+            canonical_release_group_mbid = @album_mbid, canonical_recording_mbid = @recording_mbid
+        WHERE track_file_id = @fileId
+      `);
+      sidecarStatements.set(table, stmt);
+    }
+    return stmt;
+  };
+  const assignToTrack = (fileId: number, trackId: number, keepRecording?: FileRecordingIdentity): void => {
+    const track = state.tracksById.get(trackId);
+    if (!track) throw new Error(`Missing preloaded track tuple for track ${trackId}`);
+    const recording_id = keepRecording ? keepRecording.recording_id : track.recording_id;
+    const recording_mbid = keepRecording ? keepRecording.canonical_recording_mbid : track.recording_mbid;
+    updateTrackFile.run({ ...track, recording_id, recording_mbid, fileId });
+    for (const table of SIDECAR_TABLES) {
+      if (!state.sidecarsByTable[table].has(fileId)) continue;
+      updateSidecar(table).run({
+        track_mbid: track.track_mbid,
+        edition_mbid: track.edition_mbid,
+        album_mbid: track.album_mbid,
+        recording_mbid,
+        fileId,
+      });
+    }
+    state.trackIdByFile.set(fileId, track.track_id);
+    state.recordingByFile.set(fileId, { recording_id, canonical_recording_mbid: recording_mbid });
+  };
+
   db.transaction(() => {
     for (const move of moves) {
       // The lesser copy takes the old place, still as the music it holds, and leaves as any other duplicate.
       if (move.replacesFileId != null) {
-        const { recording_id, canonical_recording_mbid } = recordingOfFile.get(move.replacesFileId) as { recording_id: number | null; canonical_recording_mbid: string | null };
-        assignToTrack(move.replacesFileId, trackOfFile.get(move.id) as number);
-        keepRecording.run(recording_id, canonical_recording_mbid, move.replacesFileId);
+        const oldTrackId = state.trackIdByFile.get(move.id);
+        const replacedRecording = state.recordingByFile.get(move.replacesFileId);
+        if (oldTrackId == null || !replacedRecording) {
+          throw new Error(`Missing preloaded file state for replacement ${move.replacesFileId} <- ${move.id}`);
+        }
+        assignToTrack(move.replacesFileId, oldTrackId, replacedRecording);
       }
       assignToTrack(move.id, move.trackId!);
-      console.log(`[unmonitored-files] move ${move.filePath}: ${move.reason}`);
     }
   })();
 }
@@ -100,30 +226,6 @@ async function renameMovedFiles(
     () => CommandQueueManager.enqueueOrCoalesceRetagFiles(ids, `retag-files:moved:${ids.join(",")}`), "unmonitored-files:retag",
   );
   return renamed;
-}
-
-function assignToTrack(fileId: number, trackId: number): void {
-  const track = db.prepare(`
-    SELECT track.id AS track_id, track.mbid AS track_mbid, edition.id AS edition_id, edition.mbid AS edition_mbid,
-           album.id AS album_id, album.mbid AS album_mbid, recording.id AS recording_id, recording.mbid AS recording_mbid
-    FROM Tracks track
-    JOIN AlbumEditions edition ON edition.id = track.album_edition_id
-    JOIN Albums album ON album.id = edition.release_group_id
-    JOIN Recordings recording ON recording.id = track.recording_id
-    WHERE track.id = ?
-  `).get(trackId);
-  db.prepare(`
-    UPDATE TrackFiles SET track_id = @track_id, album_edition_id = @edition_id, release_group_id = @album_id, recording_id = @recording_id
-    WHERE id = @fileId
-  `).run({ ...track as object, fileId });
-  for (const [table, key] of [["TrackFiles", "id"], ["LyricFiles", "track_file_id"], ["MetadataFiles", "track_file_id"], ["ExtraFiles", "track_file_id"]]) {
-    db.prepare(`
-      UPDATE ${table}
-      SET canonical_track_mbid = @track_mbid, canonical_release_mbid = @edition_mbid,
-          canonical_release_group_mbid = @album_mbid, canonical_recording_mbid = @recording_mbid
-      WHERE ${key} = @fileId
-    `).run({ ...track as object, fileId });
-  }
 }
 
 /** After an import: settle the unmonitored files that hold the same music. */

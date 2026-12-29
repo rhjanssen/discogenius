@@ -1,9 +1,11 @@
 import { db } from "../../database.js";
 import {
   MEDIA_SERVER_NAMES,
+  parseMediaServerComparisonReportContract,
   type MediaServer,
   type MediaServerCheckContract,
   type MediaServerComparisonContract,
+  type MediaServerComparisonReportContract,
   type MediaServerPlaylistSyncContract,
 } from "../../contracts/config.js";
 import { CommandNames } from "../commands/command-names.js";
@@ -59,32 +61,43 @@ function lastMediaServerCommand(
   commandName: string,
   server: MediaServer,
   stoppedMessage: string,
-  options: { includeAllRef?: boolean; includeRepairableCount?: boolean } = {},
+  options: { includeAllRef?: boolean; includeComparisonDetails?: boolean } = {},
 ): MediaServerComparisonContract {
   const refClause = options.includeAllRef ? "ref_id IN (?, 'all')" : "ref_id = ?";
   const last = db.prepare(`
     SELECT status, error,
       json_extract(payload, '$.description') AS description,
-      json_extract(payload, '$.repairableCount') AS repairableCount
+      json_extract(payload, '$.repairableCount') AS repairableCount,
+      json_extract(payload, '$.comparisonReport') AS comparisonReport
     FROM Commands WHERE name = ? AND ${refClause} ORDER BY id DESC LIMIT 1
   `).get(commandName, server) as {
     status: string;
     error: string | null;
     description: string | null;
     repairableCount: number | null;
+    comparisonReport: string | null;
   } | undefined;
   if (!last) return { status: "never", message: "" };
   if (last.status === "queued" || last.status === "started") return { status: "running", message: last.description ?? "Waiting to start" };
   if (last.status === "completed") {
-    const repairableCount = options.includeRepairableCount
+    const repairableCount = options.includeComparisonDetails
       && typeof last.repairableCount === "number"
       && Number.isFinite(last.repairableCount)
       ? last.repairableCount
       : undefined;
+    let report: MediaServerComparisonReportContract | undefined;
+    if (options.includeComparisonDetails && typeof last.comparisonReport === "string") {
+      try {
+        report = parseMediaServerComparisonReportContract(JSON.parse(last.comparisonReport));
+      } catch {
+        report = undefined;
+      }
+    }
     return {
       status: "done",
       message: last.description ?? "",
       ...(repairableCount !== undefined ? { repairableCount } : {}),
+      ...(report !== undefined ? { report } : {}),
     };
   }
   return { status: "failed", message: last.error ?? stoppedMessage };
@@ -92,7 +105,7 @@ function lastMediaServerCommand(
 
 export function lastComparison(server: MediaServer): MediaServerComparisonContract {
   return lastMediaServerCommand(CommandNames.ReconcileMediaServers, server, "The comparison was stopped.", {
-    includeRepairableCount: true,
+    includeComparisonDetails: true,
   });
 }
 

@@ -346,12 +346,76 @@ export function parseMediaServersConfigContract(value: unknown): MediaServersCon
   };
 }
 
+export const MEDIA_SERVER_COMPARISON_ITEM_KINDS = ["artist", "album"] as const;
+export type MediaServerComparisonItemKind = typeof MEDIA_SERVER_COMPARISON_ITEM_KINDS[number];
+export const MEDIA_SERVER_COMPARISON_REPORT_MAX_ITEMS = 200;
+
+export interface MediaServerComparisonItemContract {
+  kind: MediaServerComparisonItemKind;
+  title: string;
+}
+
+export interface MediaServerComparisonReportContract {
+  albums: number;
+  split: MediaServerComparisonItemContract[];
+  splitTotal: number;
+  misidentified: MediaServerComparisonItemContract[];
+  misidentifiedTotal: number;
+  mixed: string[];
+  mixedTotal: number;
+  fixed: number;
+  errors: string[];
+  errorsTotal: number;
+}
+
 /** The last comparison of the server's albums with the library. */
 export interface MediaServerComparisonContract {
   status: "never" | "running" | "done" | "failed";
   message: string;
   /** Number of split or misidentified items found in the last completed comparison. */
   repairableCount?: number;
+  /** Structured comparison findings from the last completed comparison. */
+  report?: MediaServerComparisonReportContract;
+}
+
+function parseMediaServerComparisonItemContract(value: unknown, label: string): MediaServerComparisonItemContract {
+  const record = expectRecord(value, label);
+  return {
+    kind: expectOneOf(record.kind, MEDIA_SERVER_COMPARISON_ITEM_KINDS, `${label}.kind`),
+    title: expectString(record.title, `${label}.title`),
+  };
+}
+
+export function parseMediaServerComparisonReportContract(value: unknown): MediaServerComparisonReportContract {
+  const record = expectRecord(value, "comparison.report");
+  const split = expectArray(record.split, "comparison.report.split", (item, index) =>
+    parseMediaServerComparisonItemContract(item, `comparison.report.split[${index}]`));
+  const misidentified = expectArray(record.misidentified, "comparison.report.misidentified", (item, index) =>
+    parseMediaServerComparisonItemContract(item, `comparison.report.misidentified[${index}]`));
+  const mixed = expectArray(record.mixed, "comparison.report.mixed", (item, index) =>
+    expectString(item, `comparison.report.mixed[${index}]`));
+  const errors = expectArray(record.errors, "comparison.report.errors", (item, index) =>
+    expectString(item, `comparison.report.errors[${index}]`));
+  return {
+    albums: expectNumber(record.albums, "comparison.report.albums"),
+    split,
+    splitTotal: record.splitTotal !== undefined
+      ? expectNumber(record.splitTotal, "comparison.report.splitTotal")
+      : split.length,
+    misidentified,
+    misidentifiedTotal: record.misidentifiedTotal !== undefined
+      ? expectNumber(record.misidentifiedTotal, "comparison.report.misidentifiedTotal")
+      : misidentified.length,
+    mixed,
+    mixedTotal: record.mixedTotal !== undefined
+      ? expectNumber(record.mixedTotal, "comparison.report.mixedTotal")
+      : mixed.length,
+    fixed: expectNumber(record.fixed, "comparison.report.fixed"),
+    errors,
+    errorsTotal: record.errorsTotal !== undefined
+      ? expectNumber(record.errorsTotal, "comparison.report.errorsTotal")
+      : errors.length,
+  };
 }
 
 export function parseMediaServerComparisonContract(value: unknown): MediaServerComparisonContract {
@@ -361,6 +425,9 @@ export function parseMediaServerComparisonContract(value: unknown): MediaServerC
     message: expectString(record.message, "comparison.message"),
     ...(record.repairableCount !== undefined
       ? { repairableCount: expectNumber(record.repairableCount, "comparison.repairableCount") }
+      : {}),
+    ...(record.report !== undefined
+      ? { report: parseMediaServerComparisonReportContract(record.report) }
       : {}),
   };
 }
