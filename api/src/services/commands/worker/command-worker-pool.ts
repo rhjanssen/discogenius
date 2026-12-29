@@ -14,18 +14,10 @@ import {
 } from "../../../database/sqlite-write-mutex.js";
 import { appEvents, type AppEvent } from "../app-events.js";
 import type {CommandModel} from "../command-model.js";
-import {
-    invalidateAlbumDownloadStatus,
-    invalidateAllDownloadState,
-    invalidateArtistDownloadStatus,
-    invalidateMediaDownloadState,
-    invalidateReleaseGroupDownloadStatus,
-} from "../../download/download-state.js";
 import { libraryFoldersChanged, libraryVideoArtistChanged } from "../../media-servers/library-changes.js";
 import {
     COMMAND_WORKER_MARKER,
     COMMAND_WORKER_ID,
-    type CacheInvalidateTarget,
     type MainToWorkerMessage,
     type WorkerToMainMessage,
 } from "./command-worker-protocol.js";
@@ -323,9 +315,6 @@ export class CommandWorkerPool {
                 // (curation/download) see worker-originated events.
                 appEvents.emit(message.event as AppEvent, message.payload as never);
                 break;
-            case "cacheInvalidate":
-                this.applyCacheInvalidate(message.target, message.key);
-                break;
             case "importProgress":
                 if (entry.settle && entry.settle.commandId === message.commandId) {
                     entry.settle.onProgress?.(message.state);
@@ -344,26 +333,6 @@ export class CommandWorkerPool {
                 break;
             case "error":
                 this.finishJob(entry, message.commandId, new Error(message.message));
-                break;
-        }
-    }
-
-    private static applyCacheInvalidate(target: CacheInvalidateTarget, key?: string): void {
-        switch (target) {
-            case "album":
-                if (key) invalidateAlbumDownloadStatus(key);
-                break;
-            case "releaseGroup":
-                if (key) invalidateReleaseGroupDownloadStatus(key);
-                break;
-            case "artist":
-                if (key) invalidateArtistDownloadStatus(key);
-                break;
-            case "media":
-                if (key) invalidateMediaDownloadState(key);
-                break;
-            case "all":
-                invalidateAllDownloadState();
                 break;
         }
     }

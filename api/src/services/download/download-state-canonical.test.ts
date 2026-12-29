@@ -46,7 +46,6 @@ function resetRows() {
   db.prepare("DELETE FROM LibraryArtists").run();
   db.prepare("DELETE FROM ArtistMetadata").run();
   writeFilteringConfig(false, false);
-  downloadState.invalidateAllDownloadState();
 }
 
 beforeEach(resetRows);
@@ -278,7 +277,6 @@ test("artist and release-group download stats use canonical slots, recordings, a
   assert.equal(partialArtist.isDownloaded, false);
 
   insertTrackFile("track-2", "recording-2", "provider-track-2", "track-two.flac");
-  downloadState.invalidateAllDownloadState();
 
   const completeAlbum = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(completeAlbum.totalTracks, 2);

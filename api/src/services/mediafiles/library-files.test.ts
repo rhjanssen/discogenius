@@ -201,7 +201,6 @@ beforeEach(() => {
   db.prepare("DELETE FROM LibraryArtists").run();
   db.prepare("DELETE FROM ArtistMetadata").run();
 
-  downloadStateModule?.invalidateAllDownloadState();
   libraryStatsModule?.LibraryStatsQueryService.clearCache();
 
   writeTestConfig();

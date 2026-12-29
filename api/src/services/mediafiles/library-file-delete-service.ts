@@ -4,10 +4,6 @@ import { db, withSqliteWriteGate } from "../../database.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import {
-  invalidateArtistDownloadStatus,
-  invalidateReleaseGroupDownloadStatus,
-} from "../download/download-state.js";
-import {
   captureLinkedExtras,
   emptyExtraDeletionResult,
   type ExtraDeletionResult,
@@ -766,7 +762,6 @@ export async function deleteReleaseGroupLibraryFiles(
   );
 
   const result = await deleteTrackFileRows(rows, scope);
-  invalidateReleaseGroupDownloadStatus(releaseGroupMbid);
 
   let unmonitored = false;
   if (options.unmonitor) {
@@ -808,17 +803,7 @@ export async function deleteArtistLibraryFiles(
     scope,
   );
 
-  const releaseGroups = new Set(
-    rows
-      .map((row) => row.canonical_release_group_mbid)
-      .filter((mbid): mbid is string => Boolean(mbid)),
-  );
-
   const result = await deleteTrackFileRows(rows, scope);
-  for (const releaseGroupMbid of releaseGroups) {
-    invalidateReleaseGroupDownloadStatus(releaseGroupMbid);
-  }
-  invalidateArtistDownloadStatus(String(artistId));
 
   let unmonitored = false;
   if (options.unmonitor) {
@@ -858,14 +843,6 @@ export async function deleteTrackLibraryFiles(
   );
 
   const result = await deleteTrackFileRows(rows, scope);
-  const releaseGroups = new Set(
-    rows
-      .map((row) => row.canonical_release_group_mbid)
-      .filter((mbid): mbid is string => Boolean(mbid)),
-  );
-  for (const releaseGroupMbid of releaseGroups) {
-    invalidateReleaseGroupDownloadStatus(releaseGroupMbid);
-  }
 
   return { ...result, unmonitored: false };
 }
@@ -980,13 +957,5 @@ export async function deleteLibraryFilesByIds(
   );
 
   const result = await deleteTrackFileRows(rows, scope);
-  const releaseGroups = new Set(
-    rows
-      .map((row) => row.canonical_release_group_mbid)
-      .filter((mbid): mbid is string => Boolean(mbid)),
-  );
-  for (const releaseGroupMbid of releaseGroups) {
-    invalidateReleaseGroupDownloadStatus(releaseGroupMbid);
-  }
   return { ...result, unmonitored: false };
 }
