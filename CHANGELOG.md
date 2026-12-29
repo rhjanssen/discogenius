@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.59.0] - 2026-12-29
+
+### Added
+
+- Added optional `albumVideoCovers?: boolean` capability on `ProviderCapabilities` (`tidal` and `apple-music`: `true`; `deezer`, `youtube-music`, and `soundcloud`: `false`) so non-supporting providers omit dummy `albumVideoCover` payloads, skip unnecessary `getAlbum()` calls, and coalesce cleanly in `EnrichImportedFiles`.
+- Added discoverable native Fluent `Select` toggle, sticky `role="toolbar"` selection bar, and `Move to top` / `Remove selected` actions in `QueueList.tsx` (with balanced compact-mobile wrapping and `36px` touch targets).
+- Added `clearOfferBugsForImportedMedia()` (called on import) and `pruneStaleOfferBugs()` (called during housekeeping) to clear resolved or unmonitored `download.offer_bug.*` warnings automatically.
+- Added distinct `aria-label`s for Settings > Monitoring cleanup preview links, real `<Label htmlFor>` / `id` / `name` wiring across `GlobalSearch`, `SettingsToggle`, and `MonitoringSettingsSection`, and compact-mobile inset margins on `StrayFilesDialog`.
+
+### Changed
+
+- Split `scan:rebind-monitored-editions` into `scan:follow-recordings` + read-only collection outside `withSqliteWriteGate` + `<= 50`-row commit chunks; chunked `scan:prune-duplicates` (`<= 25` groups) and pre-statted/precomputed `expectedPaths` + warmed `caseSensitivityCache` outside the write gate so `metadata-backfill:file` and `scan:prune-duplicates` execute zero `fs.*Sync` inside SQLite write locks.
+- Rewrote `getSidecarIdentity` (`OR` to covering-index `UNION`), `AudioTagService.getAffectedArtistIds` (`json_each` driving `TrackFiles` PK seeks), `buildScope(albumId)`, `readStoredConfig()` (`WHERE key >= 'settings.' AND key < 'settings/'` PK range seek replacing case-insensitive `LIKE 'settings.%'`), and `ArtistQueryService.getArtistPage` (`idx_metadata_files_artist` / `idx_extra_files_artist`, `idx_track_files_audio_completion`, removed dead `provider_albums` CTE and N+1 `Albums.images` lookups, 3-branch `wanted_groups` `UNION`, and `idx_track_files_videos`).
+- Hardened Plex/Jellyfin reconciliation and playlist sync for 194k-track libraries: paginated `PlexClient.listByType()` and `JellyfinClient.listAlbums()` (`2000`/page), replaced per-album `isEditionOf` IPC loops with single-read `editionReleaseGroups`, threaded cancellation/progress/yielding, marked `ReconcileMediaServers` non-retry-safe in `isInfrastructureRetrySafe()`, matched `ref_id IN (?, 'all')` for `lastPlaylistSync`, gated `Repair in {name}` on `repairableCount`, and isolated per-folder `scanFolder()` errors.
+- Switched `HistoryPage.tsx` `completedWithWarning` warning messages from error red to neutral secondary text (`tokens.colorNeutralForeground2`) and improved `ExpandableMetadataBlock` ellipsis truncation.
+
+### Fixed
+
+- Fixed `playlist-sync.ts` deleting existing managed Plex/Jellyfin playlists when `filePaths.length > 0` and 0 tracks were indexed on the media server yet; playlists are now deleted only when unfollowed or genuinely empty.
+- Fixed `pruneOrphanDownloadFolders()` in `runtime-maintenance.ts` deleting parent directories that contained active `job_<id>` staging workspaces after 24h, wrapped `download:import-handoff` in an atomic transaction clearing `entry.downloadPath` immediately, and cleanly re-queued vanished pre-mutation staging imports via `MissingImportFilesError`.
+
 ## [2.58.0] - 2026-12-28
 
 ### Added
