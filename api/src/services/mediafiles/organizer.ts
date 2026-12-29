@@ -1,5 +1,11 @@
 import { isSpatialAudioQuality } from '../../utils/spatial-audio.js';
-import { captureLinkedExtras, releaseExtrasOfReplacedTrackFiles } from "../extras/files/extra-file-deletion.js";
+import {
+  captureLinkedExtras,
+  emptyExtraDeletionResult,
+  type ExtraDeletionResult,
+  type LinkedExtraSnapshot,
+} from "../extras/files/extra-file-deletion.js";
+import { ExtraFileService } from "../extras/files/extra-file-service.js";
 import { validateExecutionManifest } from '../download/execution-manifest.js';
 import fs from "fs";
 import path from "path";
@@ -14,10 +20,11 @@ import { resolveArtistFolderForIdentityUpdate, resolveArtistFolderForImport, res
 import { parseAudioFile, deriveQuality, deriveVideoQuality, convertToMp4, embedVideoThumbnail } from "./audioUtils.js";
 import { copyFileAtomicVerified } from "./media-file-rewrite.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat, removeEmptyParents, resolveVideoTypeSuffix, type LibraryFileStat } from "./library-files.js";
+import { type DeletionScope } from "./library-deletion-scope.js";
 import { AudioTagService, type StagedAudioTagResult } from "./audio-tag-service.js";
 import { measureReplayGain, replayGainBackfillEnabled } from "./replaygain-backfill.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
-import { isCaseInsensitivePath, renameToCanonicalCase, sameDirectoryEntry, warmCaseSensitivityCache } from "./path-utils.js";
+import { isCaseInsensitivePath, normalizeResolvedPath, renameToCanonicalCase, sameDirectoryEntry } from "./path-utils.js";
 import { getDefaultStreamingSource, getDownloadWorkspacePath, validateDownloadWorkspacePath } from "../download/download-routing.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { MoveArtistService } from "./move-artist-service.js";
@@ -850,8 +857,6 @@ export class OrganizerService {
     derivedVideoQuality = deriveVideoQuality(metrics) ?? row.quality ?? null;
     albumIdForFile = params.releaseGroupMbid || row.release_group_mbid || null;
 
-    const fileStat = await readLibraryFileStat(dest);
-    await warmCaseSensitivityCache([organizedVideoRoot, dest]);
     const mediaWriteParams = {
       artistId: params.artistId,
       albumId: albumIdForFile,
@@ -872,7 +877,7 @@ export class OrganizerService {
       width: metrics.width,
       height: metrics.height,
     };
-    const preResolved = this.prepareMediaFileWrite(mediaWriteParams);
+    const prepared = await this.prepareMediaFileWrite(mediaWriteParams);
     await withSqliteWriteGate(() => db.transaction(() => {
       // Refresh ONLY the provider VIDEO offer's own facts (never canonical ids,
       // never INSERT OR REPLACE). Match authority belongs to the matcher: the
@@ -889,14 +894,14 @@ export class OrganizerService {
         videoQuality: derivedVideoQuality,
       });
 
-      const resolvedForCommit = preResolved.canonicalIdentity.providerEntityType === "video"
-        && preResolved.canonicalIdentity.providerId === params.providerTrackId
-        ? { ...preResolved, sourceProviderItemId: upsertedProviderItemId, sourceProviderItemIdResolved: true }
-        : preResolved;
+      const resolvedForCommit = prepared.preResolved.canonicalIdentity.providerEntityType === "video"
+        && prepared.preResolved.canonicalIdentity.providerId === params.providerTrackId
+        ? { ...prepared.preResolved, sourceProviderItemId: upsertedProviderItemId, sourceProviderItemIdResolved: true }
+        : prepared.preResolved;
 
       libraryFileId = this.persistLibraryFile({
         ...mediaWriteParams,
-        fileStat,
+        ...prepared,
         preResolved: resolvedForCommit,
       });
 
@@ -1950,7 +1955,147 @@ export class OrganizerService {
 
     return { stagedCoverPath, replayGainByPath, tagResults };
   }
-  private static async upsertLibraryFile(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat" | "preloadedCoverLinks" | "existingPaths" | "preResolved">): Promise<number> {
+  private static sidecarStem(filePath: string): string {
+    const normalized = path.normalize(filePath);
+    return path.join(path.dirname(normalized), path.basename(normalized, path.extname(normalized)));
+  }
+
+  /**
+   * Release linked extras (lyrics, per-track metadata) of track files an
+   * upgrade replaced, keeping all physical disk I/O outside `withSqliteWriteGate`
+   * under lock order `albumFolderLock -> hddIoPermit -> sqliteWriteGate`.
+   */
+  static async releaseReplacedTrackExtrasAsync(input: {
+    scope: DeletionScope;
+    replacedTrackFileIds: readonly number[];
+    linkedExtras: LinkedExtraSnapshot;
+    replacementPath: string;
+  }): Promise<ExtraDeletionResult> {
+    const result = emptyExtraDeletionResult();
+    const replaced = new Set(input.replacedTrackFileIds);
+    if (replaced.size === 0 || input.linkedExtras.length === 0) {
+      return result;
+    }
+
+    const keptStem = this.sidecarStem(input.replacementPath);
+    type PlannedReplacedExtra = {
+      table: LinkedExtraSnapshot[number]["table"];
+      row: LinkedExtraSnapshot[number]["row"];
+      resolvedPath: string;
+      directory: string;
+    };
+
+    const byFolder = new Map<string, { directory: string; items: PlannedReplacedExtra[] }>();
+    for (const { table, row } of input.linkedExtras) {
+      if (row.track_file_id == null || !replaced.has(row.track_file_id)) continue;
+      const { resolvedPath } = await LibraryFilesService.resolveStoredLibraryPathAsync({
+        filePath: row.file_path,
+        libraryRoot: row.library_root,
+      });
+      if (this.sidecarStem(resolvedPath) === keptStem) continue;
+      const directory = path.dirname(resolvedPath);
+      const folderKey = normalizeResolvedPath(directory);
+      const group = byFolder.get(folderKey) ?? { directory, items: [] };
+      group.items.push({ table, row, resolvedPath, directory });
+      byFolder.set(folderKey, group);
+    }
+
+    if (byFolder.size === 0) {
+      return result;
+    }
+
+    const diskMeta = this.importDiskMeta();
+    for (const { directory, items } of byFolder.values()) {
+      await withAlbumFolder(directory, diskMeta, async () => {
+        const toReleaseOnly: PlannedReplacedExtra[] = [];
+        const toDeleteFromDb: PlannedReplacedExtra[] = [];
+
+        await withHddIoPermit(diskMeta, async () => {
+          for (const item of items) {
+            // On a case-insensitive dataset (live: HDDs/Music) a name differing
+            // only in case is the replacement's own sidecar.
+            if (this.isSameFile(item.resolvedPath, keptStem + path.extname(item.resolvedPath))) {
+              continue;
+            }
+
+            const associations = ExtraFileService.libraryIds(item.table, item.row.id);
+            if (input.scope.kind === "library") {
+              const scopedLibraryId = input.scope.libraryId;
+              if (!associations.includes(scopedLibraryId)) {
+                if (associations.length > 0) {
+                  result.retained += 1;
+                  continue;
+                }
+              } else if (associations.some((libraryId) => libraryId !== scopedLibraryId)) {
+                toReleaseOnly.push(item);
+                continue;
+              }
+            }
+
+            if (fs.existsSync(item.resolvedPath)) {
+              try {
+                removeLibraryFile(item.resolvedPath);
+                result.deleted += 1;
+                toDeleteFromDb.push(item);
+              } catch (error) {
+                console.warn(`[LibraryDelete] Failed to delete extra ${item.resolvedPath}:`, error);
+                result.errors += 1;
+              }
+            } else {
+              result.missing += 1;
+              toDeleteFromDb.push(item);
+            }
+          }
+        });
+
+        if (toReleaseOnly.length > 0 || toDeleteFromDb.length > 0) {
+          await withSqliteWriteGate(() => db.transaction(() => {
+            for (const item of toReleaseOnly) {
+              if (input.scope.kind === "library") {
+                const current = ExtraFileService.libraryIds(item.table, item.row.id);
+                if (current.includes(input.scope.libraryId)) {
+                  ExtraFileService.releaseLibrary(item.table, item.row.id, input.scope.libraryId);
+                  result.released += 1;
+                }
+              }
+              result.retained += 1;
+            }
+
+            for (const item of toDeleteFromDb) {
+              const current = ExtraFileService.libraryIds(item.table, item.row.id);
+              let remaining: number[];
+              if (input.scope.kind === "all-libraries") {
+                for (const libraryId of current) {
+                  ExtraFileService.releaseLibrary(item.table, item.row.id, libraryId);
+                }
+                result.released += current.length;
+                remaining = [];
+              } else if (current.includes(input.scope.libraryId)) {
+                remaining = ExtraFileService.releaseLibrary(
+                  item.table,
+                  item.row.id,
+                  input.scope.libraryId,
+                ).remainingLibraryIds;
+                result.released += 1;
+              } else {
+                remaining = current;
+              }
+
+              if (remaining.length === 0) {
+                db.prepare(`DELETE FROM ${item.table} WHERE id = ?`).run(item.row.id);
+              } else {
+                result.retained += 1;
+              }
+            }
+          })(), "import:replaced-track-extras");
+        }
+      });
+    }
+
+    return result;
+  }
+
+  private static async upsertLibraryFile(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">): Promise<number> {
     return withAlbumFolder(path.dirname(params.filePath), this.importDiskMeta(), async () => {
       const existingId = LibraryFilesService.findUnchangedTrackedAssetId(params);
       if (
@@ -1967,9 +2112,9 @@ export class OrganizerService {
     });
   }
 
-  private static prepareMediaFileWrite(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat" | "preloadedCoverLinks" | "existingPaths" | "preResolved">) {
+  private static async prepareMediaFileWrite(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">) {
     const isMediaFile = params.fileType === "track" || params.fileType === "video";
-    return LibraryFilesService.prepareLibraryFileUpsert({
+    return LibraryFilesService.prepareLibraryFileUpsertAsync({
       ...params,
       sourceProvider: params.sourceProvider ?? (isMediaFile ? params.provider ?? null : null),
       removeFromUnmapped: true,
@@ -2012,6 +2157,8 @@ export class OrganizerService {
     fileStat: LibraryFileStat | null;
     preloadedCoverLinks?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["preloadedCoverLinks"];
     existingPaths?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["existingPaths"];
+    resolvedPaths?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["resolvedPaths"];
+    expectedPaths?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["expectedPaths"];
     preResolved?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["preResolved"];
     fileHash?: string | null;
     managedTagFingerprint?: string | null;
@@ -2673,6 +2820,8 @@ export class OrganizerService {
         const repackedFlac = raw.repackedFlacTrackKeys?.has(String(trackId)) === true ? 1 : null;
 
         let importedTrackFileId: number | null = null;
+        let retiredReleaseTrackIds: number[] = [];
+        let retiredExtras: LinkedExtraSnapshot = [];
         await this.holdImportFolders([
           srcFile,
           destFile,
@@ -2697,13 +2846,12 @@ export class OrganizerService {
           }),
         );
         // Read before the TrackFiles rows go: the extras' link is ON DELETE SET NULL.
-        const retiredExtras = captureLinkedExtras(retiredReleaseTracks.map((row) => row.id));
+        retiredReleaseTrackIds = retiredReleaseTracks.map((row) => row.id);
+        retiredExtras = captureLinkedExtras(retiredReleaseTrackIds);
 
         // Batch all per-track DB writes in a single transaction.
         // This reduces ~5-6 auto-commits per track to 1 committed batch.
         const mediaIdStr = trackRow?.id ? String(trackRow.id) : trackId;
-        const fileStat = await readLibraryFileStat(destFile);
-        await warmCaseSensitivityCache([targetRoot, destFile]);
         const mediaWriteParams = {
           artistId,
           libraryId: raw.libraryId,
@@ -2739,12 +2887,11 @@ export class OrganizerService {
           canonicalTrackMbid: canonicalIdentity.canonicalTrackMbid,
           canonicalRecordingMbid: canonicalIdentity.canonicalRecordingMbid,
         };
-        const preResolved = this.prepareMediaFileWrite(mediaWriteParams);
+        const prepared = await this.prepareMediaFileWrite(mediaWriteParams);
         await withSqliteWriteGate(() => db.transaction(() => {
           const libraryFileId = this.persistLibraryFile({
             ...mediaWriteParams,
-            fileStat,
-            preResolved,
+            ...prepared,
           });
           importedTrackFileId = libraryFileId;
 
@@ -2768,16 +2915,15 @@ export class OrganizerService {
           forgetRetiredLibraryFileRows(retiredReleaseTracks, destFile, "track");
           this.forgetSiblingMediaVariantRows(removedSiblings, destFile, "track");
         })(), "import:media-commit");
+        });
         if (retiredExtras.length > 0 && raw.libraryId != null) {
-          const libraryId = raw.libraryId;
-          await withSqliteWriteGate(() => releaseExtrasOfReplacedTrackFiles({
-            scope: { kind: "library", libraryId },
-            replacedTrackFileIds: retiredReleaseTracks.map((row) => row.id),
+          await this.releaseReplacedTrackExtrasAsync({
+            scope: { kind: "library", libraryId: raw.libraryId },
+            replacedTrackFileIds: retiredReleaseTrackIds,
             linkedExtras: retiredExtras,
             replacementPath: destFile,
-          }), "import:replaced-track-extras");
+          });
         }
-        });
 
         if (metadataConfig.save_lyrics && trackId) {
           try {
@@ -3441,8 +3587,6 @@ export class OrganizerService {
         }),
       );
       // Batch all per-track DB writes in a single transaction.
-      const fileStat = await readLibraryFileStat(dest);
-      await warmCaseSensitivityCache([targetRoot, dest]);
       const mediaWriteParams = {
         artistId,
         libraryId: raw.libraryId,
@@ -3478,12 +3622,11 @@ export class OrganizerService {
         canonicalRecordingMbid: trackIdentity.canonicalRecordingMbid,
         fingerprint: fileFingerprint,
       };
-      const preResolved = this.prepareMediaFileWrite(mediaWriteParams);
+      const prepared = await this.prepareMediaFileWrite(mediaWriteParams);
       await withSqliteWriteGate(() => db.transaction(() => {
         const libraryFileId = this.persistLibraryFile({
           ...mediaWriteParams,
-          fileStat,
-          preResolved,
+          ...prepared,
         });
         importedTrackFileId = libraryFileId;
 
@@ -3969,8 +4112,6 @@ export class OrganizerService {
       );
 
       // Batch all per-video DB writes in a single transaction.
-      const fileStat = await readLibraryFileStat(dest);
-      await warmCaseSensitivityCache([organizedVideoRoot, dest]);
       const mediaWriteParams = {
         artistId,
         libraryId: raw.libraryId,
@@ -4000,12 +4141,11 @@ export class OrganizerService {
         canonicalTrackMbid: videoIdentity.canonicalTrackMbid,
         canonicalRecordingMbid: videoIdentity.canonicalRecordingMbid,
       };
-      const preResolved = this.prepareMediaFileWrite(mediaWriteParams);
+      const prepared = await this.prepareMediaFileWrite(mediaWriteParams);
       await withSqliteWriteGate(() => db.transaction(() => {
         libraryFileId = this.persistLibraryFile({
           ...mediaWriteParams,
-          fileStat,
-          preResolved,
+          ...prepared,
         });
 
         try {

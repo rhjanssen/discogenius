@@ -990,3 +990,127 @@ test("DownloadedTracksImportService.process rejects import before organizing fil
     fs.rmSync(workspace, { recursive: true, force: true });
   }
 });
+
+test("releaseReplacedTrackExtrasAsync skips write gate when extras match replacement or belong to another library, and removes distinct-folder extras with zero fs.*Sync in the write gate", async () => {
+  const { OrganizerService } = await import("./organizer.js");
+  const { captureLinkedExtras } = await import("../extras/files/extra-file-deletion.js");
+  const { holdsSqliteWriteMutex, resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+
+  const root = path.join(tempDir, "wave26-replaced-extras-op");
+  const oldDir = path.join(root, "Op Artist", "Old Edition");
+  const newDir = path.join(root, "Op Artist", "New Edition");
+  fs.mkdirSync(oldDir, { recursive: true });
+  fs.mkdirSync(newDir, { recursive: true });
+
+  db.prepare(`
+    INSERT INTO MetadataProfiles (
+      id, name, release_type_policy, explicit_policy,
+      require_provider_availability, redundancy_enabled
+    ) VALUES (1, 'Default', '{}', 'allow', 1, 0)
+  `).run();
+  db.prepare(`
+    INSERT INTO quality_profiles (
+      id, name, allowed_source_formats, preference_order, cutoff,
+      continue_upgrades, fallback_policy, output_format, transcode_policy
+    ) VALUES (1, 'High', '["lossless"]', '["lossless"]', 'lossless', 0, 'none', '{}', 'preserve')
+  `).run();
+  const stereoLibraryId = Number((db.prepare(`
+    INSERT INTO Libraries (name, root_path, metadata_profile_id, quality_profile_id)
+    VALUES ('Stereo', ?, 1, 1)
+    RETURNING id
+  `).get(root) as { id: number }).id);
+  const otherLibraryId = Number((db.prepare(`
+    INSERT INTO Libraries (name, root_path, metadata_profile_id, quality_profile_id)
+    VALUES ('Spatial', ?, 1, 1)
+    RETURNING id
+  `).get(path.join(tempDir, "wave26-other-root")) as { id: number }).id);
+
+  const replacedTrackId = seedTrackFile({
+    library_id: stereoLibraryId,
+    file_path: path.join(oldDir, "01 - Track.mp3"),
+    relative_path: path.relative(root, path.join(oldDir, "01 - Track.mp3")),
+    library_root: root,
+    filename: "01 - Track.mp3",
+    extension: "mp3",
+  });
+
+  // Case 1: Extra in another library only + extra matching replacement stem -> 0 write-gate grants.
+  const replacementPath = path.join(newDir, "01 - Track.flac");
+  const sameStemLyric = path.join(newDir, "01 - Track.lrc");
+  const otherLibLyric = path.join(oldDir, "01 - OtherLib.lrc");
+  fs.writeFileSync(sameStemLyric, "kept-same-stem");
+  fs.writeFileSync(otherLibLyric, "kept-other-lib");
+
+  const sameStemId = (db.prepare(`
+    INSERT INTO LyricFiles (artist_id, track_file_id, relative_path, file_path, library_root, extension)
+    VALUES ('op-artist', ?, ?, ?, ?, 'lrc')
+    RETURNING id
+  `).get(replacedTrackId, path.relative(root, sameStemLyric), sameStemLyric, root) as { id: number }).id;
+  db.prepare("INSERT INTO LyricFileLibraries (lyric_file_id, library_id) VALUES (?, ?)").run(sameStemId, stereoLibraryId);
+
+  const otherLibId = (db.prepare(`
+    INSERT INTO LyricFiles (artist_id, track_file_id, relative_path, file_path, library_root, extension)
+    VALUES ('op-artist', ?, ?, ?, ?, 'lrc')
+    RETURNING id
+  `).get(replacedTrackId, path.relative(root, otherLibLyric), otherLibLyric, root) as { id: number }).id;
+  db.prepare("INSERT INTO LyricFileLibraries (lyric_file_id, library_id) VALUES (?, ?)").run(otherLibId, otherLibraryId);
+
+  const noopSnapshot = captureLinkedExtras([replacedTrackId]);
+  resetSqliteWriteMutexStatsForTests();
+  const noopResult = await OrganizerService.releaseReplacedTrackExtrasAsync({
+    scope: { kind: "library", libraryId: stereoLibraryId },
+    replacedTrackFileIds: [replacedTrackId],
+    linkedExtras: noopSnapshot,
+    replacementPath,
+  });
+  assert.equal(noopResult.deleted, 0);
+  assert.equal(noopResult.retained, 1);
+  assert.equal(sqliteWriteMutexDiagnostics().grants, 0, "expected 0 SQLite write-gate grants when no extra needs DB release");
+  assert.equal(fs.existsSync(sameStemLyric), true);
+  assert.equal(fs.existsSync(otherLibLyric), true);
+
+  // Case 2: Distinct-folder extra owned by Stereo -> unlinked outside write gate, deleted inside import:replaced-track-extras with 0 fs.*Sync.
+  const distinctOldLyric = path.join(oldDir, "01 - Track Old.lrc");
+  fs.writeFileSync(distinctOldLyric, "remove-me");
+  const distinctId = (db.prepare(`
+    INSERT INTO LyricFiles (artist_id, track_file_id, relative_path, file_path, library_root, extension)
+    VALUES ('op-artist', ?, ?, ?, ?, 'lrc')
+    RETURNING id
+  `).get(replacedTrackId, path.relative(root, distinctOldLyric), distinctOldLyric, root) as { id: number }).id;
+  db.prepare("INSERT INTO LyricFileLibraries (lyric_file_id, library_id) VALUES (?, ?)").run(distinctId, stereoLibraryId);
+
+  const deleteSnapshot = captureLinkedExtras([replacedTrackId]);
+  const syncCallsInGate: string[] = [];
+  const watched = ["existsSync", "statSync", "lstatSync", "unlinkSync", "rmSync", "renameSync"] as const;
+  const originals = Object.fromEntries(watched.map((name) => [name, fs[name]])) as Record<(typeof watched)[number], any>;
+  for (const name of watched) {
+    (fs as any)[name] = (...args: any[]) => {
+      if (holdsSqliteWriteMutex() && sqliteWriteMutexDiagnostics().heldByLabel === "import:replaced-track-extras") {
+        syncCallsInGate.push(`${name}(${String(args[0])})`);
+      }
+      return originals[name].apply(fs, args);
+    };
+  }
+  try {
+    resetSqliteWriteMutexStatsForTests();
+    const res = await OrganizerService.releaseReplacedTrackExtrasAsync({
+      scope: { kind: "library", libraryId: stereoLibraryId },
+      replacedTrackFileIds: [replacedTrackId],
+      linkedExtras: deleteSnapshot,
+      replacementPath,
+    });
+    assert.equal(res.deleted, 1);
+    assert.equal(res.retained, 1);
+    assert.deepEqual(syncCallsInGate, [], `Unexpected fs.*Sync inside import:replaced-track-extras: ${syncCallsInGate.join(", ")}`);
+    const diag = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
+    assert.equal(diag["import:replaced-track-extras"], 1);
+  } finally {
+    for (const name of watched) {
+      (fs as any)[name] = originals[name];
+    }
+  }
+  assert.equal(fs.existsSync(distinctOldLyric), false);
+  assert.equal(db.prepare("SELECT id FROM LyricFiles WHERE id = ?").get(distinctId), undefined);
+  assert.equal(fs.existsSync(otherLibLyric), true);
+  assert.ok(db.prepare("SELECT id FROM LyricFiles WHERE id = ?").get(otherLibId));
+});
