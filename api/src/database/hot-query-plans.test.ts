@@ -25,8 +25,8 @@ const { CommandQueueManager } = await import("../services/commands/command-queue
 const { CommandNames } = await import("../services/commands/command-names.js");
 const { servarrMetadata } = await import("../services/metadata/servarr-metadata.js");
 const { catalogProviderRegistry } = await import("../services/catalog/index.js");
-const { listTracks } = await import("../services/music/track-query-service.js");
-const { listVideos } = await import("../services/music/video-query-service.js");
+const { listTracks, getTrackDetail } = await import("../services/music/track-query-service.js");
+const { listVideos, getVideoDetail, getAlbumAssociatedVideos } = await import("../services/music/video-query-service.js");
 const { ProviderArtistIdentityService } = await import("../services/metadata/provider-artist-identity-service.js");
 const { replayReleases, staleReleaseIds } = await import("../services/music/matcher-replay-service.js");
 const { readLibraryStats } = await import("../services/music/library-stats-reader.js");
@@ -98,8 +98,6 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
     why: `The ${parent} upsert compiles the ${table} foreign-key child check, and that child column has no leading index. `
       + "SQLite runs a parent-insert child check only while deferred FK violations are outstanding, so this one is in the plan but not run today.",
   })),
-  { path: "artist statistics", table: "LibraryAlbums", sql: /library_state AS \( SELECT library_group\.release_group_id/,
-    why: "library_state groups every LibraryAlbums row before it joins the one artist's scope." },
   { path: "queue", table: "commands", sql: /GROUP BY name, status/,
     why: "Queue stats count every command row, history included." },
   { path: "download queue", table: "commands", sql: /FROM commands jq INDEXED BY idx_commands_download_history/,
@@ -966,5 +964,98 @@ test("download-state completion queries use covering index idx_track_files_audio
     assert.deepEqual(byMbid, { majorityQuality: "LOSSLESS", localQualities: ["LOSSLESS", "HIGH"] });
   } finally {
     db.prepare("DELETE FROM TrackFiles WHERE relative_path IN ('q1.flac', 'q2.flac', 'q3.mp3', 'q4.mp4')").run();
+  }
+});
+
+test("artist statistics scopes library_state to the artist and probes videoRows via covering index idx_track_files_videos", async () => {
+  const statements = await captureStatements(() => ArtistStatisticsService.refreshAsync([artistId]));
+  const scopeSql = [...statements].find((sql) => /FROM ArtistReleaseGroups/.test(sql) && /LibraryAlbums/.test(sql));
+  assert.ok(scopeSql, "expected artist statistics scope query");
+  const scopePlan = explain(scopeSql);
+  assert.deepEqual(
+    fullScans(scopeSql, scopePlan),
+    [],
+    `unexpected full scan in artist statistics scope:\n${scopePlan.join("\n")}\n${scopeSql}`,
+  );
+
+  const videoSql = [...statements].find((sql) => /AS video_count/.test(sql));
+  assert.ok(videoSql, "expected artist statistics videoRows query");
+  const videoPlan = explain(videoSql).join("\n");
+  assert.match(videoPlan, /USING COVERING INDEX idx_track_files_videos\b/, `expected covering index idx_track_files_videos:\n${videoPlan}\n${videoSql}`);
+  assert.match(videoPlan, /USING COVERING INDEX idx_track_files_canonical_recording_type\b/, `expected covering index idx_track_files_canonical_recording_type:\n${videoPlan}\n${videoSql}`);
+  assert.deepEqual(tableHeapReads("TrackFiles", videoSql), [], `expected zero TrackFiles heap reads in videoRows:\n${videoPlan}\n${videoSql}`);
+});
+
+test("listTracks and getTrackDetail downloaded and slot probes use covering index idx_track_files_audio_completion with zero TrackFiles heap reads", async () => {
+  const listStatements = await captureStatements(() => {
+    listTracks({ limit: 50, offset: 0, monitored: true, downloaded: true, libraryFilter: "spatial" });
+    listTracks({ limit: 50, offset: 0, monitored: true, downloaded: false, libraryFilter: "stereo" });
+  });
+  const candidateQueries = [...listStatements].filter((sql) => /SELECT track\.id\b/i.test(sql));
+  assert.equal(candidateQueries.length, 2, `expected spatial + stereo listTracks candidate queries, got ${candidateQueries.length}`);
+  for (const sql of candidateQueries) {
+    const plan = explain(sql).join("\n");
+    const coveringMatches = plan.match(/USING COVERING INDEX idx_track_files_audio_completion\b/g) ?? [];
+    assert.ok(
+      coveringMatches.length >= 2,
+      `expected downloaded + slot covering index probes on idx_track_files_audio_completion, got ${coveringMatches.length}:\n${plan}\n${sql}`,
+    );
+    assert.deepEqual(tableHeapReads("TrackFiles", sql), [], `expected zero TrackFiles heap reads in listTracks filter query:\n${plan}\n${sql}`);
+  }
+
+  const detailStatements = await captureStatements(() => {
+    getTrackDetail("plan-track");
+  });
+  const detailSql = [...detailStatements].find((sql) => /AS is_downloaded\b/i.test(sql));
+  assert.ok(detailSql, "expected getTrackDetail query");
+  assert.doesNotMatch(detailSql, /detail_downloaded_file/, "getTrackDetail must reuse canonicalTrackDownloadedPredicate instead of duplicating detail_downloaded_file");
+  const detailPlan = explain(detailSql).join("\n");
+  assert.match(detailPlan, /SEARCH downloaded_file USING COVERING INDEX idx_track_files_audio_completion\b/, `expected covering index for is_downloaded in getTrackDetail:\n${detailPlan}\n${detailSql}`);
+});
+
+test("listVideos and getVideoDetail probe video completion via covering index idx_track_files_video_completion with indexed fallbacks", async () => {
+  const videoRec = db.prepare(`
+    INSERT INTO Recordings (mbid, artist_metadata_id, artist_mbid, title, is_video)
+    VALUES ('plan-video-cov', ?, 'plan-artist', 'Plan Video Cov', 1)
+    RETURNING id
+  `).get(artistId) as { id: number };
+  try {
+    const listStatements = await captureStatements(() => {
+      listVideos({ limit: 50, offset: 0, downloaded: true });
+      listVideos({ limit: 50, offset: 0, downloaded: false });
+    });
+    const candidateQueries = [...listStatements].filter((sql) => /SELECT recording\.id\s+FROM Recordings recording/i.test(sql));
+    assert.equal(candidateQueries.length, 2, `expected downloaded=true and downloaded=false listVideos candidate queries, got ${candidateQueries.length}`);
+    for (const sql of candidateQueries) {
+      const plan = explain(sql).join("\n");
+      assert.match(plan, /USING COVERING INDEX idx_track_files_video_completion\b/, `expected covering index idx_track_files_video_completion:\n${plan}\n${sql}`);
+      assert.match(plan, /USING INDEX idx_track_files_canonical_recording_type\b/, `expected indexed MBID fallback:\n${plan}\n${sql}`);
+      assert.doesNotMatch(plan, /MULTI-INDEX OR/, `unexpected MULTI-INDEX OR:\n${plan}\n${sql}`);
+    }
+
+    const detailStatements = await captureStatements(() => {
+      getVideoDetail(String(videoRec.id));
+    });
+    const detailSql = [...detailStatements].find((sql) => /AS downloaded\s+FROM Recordings recording/i.test(sql));
+    assert.ok(detailSql, "expected getVideoDetail canonical video select query");
+    const detailPlan = explain(detailSql).join("\n");
+    assert.match(detailPlan, /USING COVERING INDEX idx_track_files_video_completion\b/, `expected covering index in getVideoDetail:\n${detailPlan}\n${detailSql}`);
+    assert.match(detailPlan, /USING INDEX idx_track_files_canonical_recording_type\b/, `expected MBID fallback index in getVideoDetail:\n${detailPlan}\n${detailSql}`);
+    assert.match(detailPlan, /USING INDEX idx_track_files_provider_resource\b/, `expected provider fallback index in getVideoDetail:\n${detailPlan}\n${detailSql}`);
+    assert.doesNotMatch(detailPlan, /AUTOMATIC/, `unexpected automatic index in getVideoDetail:\n${detailPlan}\n${detailSql}`);
+
+    const assocStatements = await captureStatements(() => {
+      getAlbumAssociatedVideos("plan-rg");
+    });
+    const assocQueries = [...assocStatements].filter((sql) => /AS downloaded,/i.test(sql) && /idx_track_files_video_completion/.test(sql));
+    assert.equal(assocQueries.length, 2, `expected both direct and related_audio associated-video queries, got ${assocQueries.length}`);
+    for (const sql of assocQueries) {
+      const plan = explain(sql).join("\n");
+      assert.match(plan, /USING COVERING INDEX idx_track_files_video_completion\b/, `expected covering index in getAlbumAssociatedVideos:\n${plan}\n${sql}`);
+      assert.match(plan, /USING INDEX idx_track_files_canonical_recording_type\b/, `expected MBID fallback index in getAlbumAssociatedVideos:\n${plan}\n${sql}`);
+      assert.match(plan, /USING INDEX idx_track_files_provider_resource\b/, `expected provider fallback index in getAlbumAssociatedVideos:\n${plan}\n${sql}`);
+    }
+  } finally {
+    db.prepare("DELETE FROM Recordings WHERE id = ?").run(videoRec.id);
   }
 });
