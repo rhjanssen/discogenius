@@ -1127,3 +1127,193 @@ test("artist page top tracks ignore unselected alternate plans and keep disabled
   assert.equal(disabledTopTrack.quality, "FLAC_24");
   assert.equal(disabledTopTrack.is_downloaded, true);
 });
+
+test("artist page avoids N+1 album image lookups and preserves exact album, video, collaboration, and sidecar equivalence", async () => {
+  const { db } = dbModule;
+  const { artistId, artistMetadataId } = seedCanonicalArtistPage();
+  const stereoLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+
+  // Seed:
+  // 1) A primary unmonitored album with NULL images (must not trigger SELECT images FROM Albums)
+  db.prepare(`
+    INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title, primary_type, first_release_date, images)
+    VALUES ('rg-null-images', ?, 'artist-mbid-1', 'Null Images Album', 'Album', '2023-01-01', NULL)
+  `).run(artistMetadataId);
+
+  // 2) Two collaboration albums: one with integer release_group_id populated, one legacy with release_group_id NULL
+  const collabArtist = db.prepare(`
+    INSERT INTO ArtistMetadata (mbid, name) VALUES ('collab-artist-mbid', 'Collab Artist') RETURNING id
+  `).get() as { id: number };
+  const collabWithId = db.prepare(`
+    INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title, primary_type, first_release_date, images)
+    VALUES ('rg-collab-id', ?, 'collab-artist-mbid', 'Collab With Id', 'Single', '2024-05-01', '[]')
+    RETURNING id
+  `).get(collabArtist.id) as { id: number };
+  db.prepare(`
+    INSERT INTO ArtistReleaseGroups (artist_metadata_id, artist_mbid, release_group_id, release_group_mbid, relationship)
+    VALUES (?, 'artist-mbid-1', ?, 'rg-collab-id', 'featured')
+  `).run(artistMetadataId, collabWithId.id);
+  const collabEd = db.prepare(`
+    INSERT INTO AlbumEditions (foreign_release_id, mbid, release_group_id, release_group_mbid, artist_mbid, title, status, track_count)
+    VALUES ('rel-collab-id', 'rel-collab-id', ?, 'rg-collab-id', 'collab-artist-mbid', 'Collab With Id', 'Official', 1)
+    RETURNING id
+  `).get(collabWithId.id) as { id: number };
+  const collabRec = db.prepare(`
+    INSERT INTO Recordings (foreign_recording_id, mbid, artist_metadata_id, artist_mbid, title, length_ms, is_video)
+    VALUES ('rec-collab-id', 'rec-collab-id', ?, 'collab-artist-mbid', 'Collab Track', 180000, 0)
+    RETURNING id
+  `).get(collabArtist.id) as { id: number };
+  const collabTrack = db.prepare(`
+    INSERT INTO Tracks (foreign_track_id, foreign_recording_id, mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title, length_ms)
+    VALUES ('trk-collab-id', 'rec-collab-id', 'trk-collab-id', ?, 'rel-collab-id', ?, 'rec-collab-id', 1, 1, 'Collab Track', 180000)
+    RETURNING id
+  `).get(collabEd.id, collabRec.id) as { id: number };
+  db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(stereoLibrary.id, collabWithId.id);
+  db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(stereoLibrary.id, collabEd.id);
+  db.prepare("INSERT INTO TrackFiles (library_id, artist_metadata_id, album_edition_id, track_id, recording_id, file_path, relative_path, library_root, filename, extension, file_type, file_class, quality, library_slot) VALUES (?, ?, ?, ?, ?, '/music/collab.flac', 'collab.flac', '/music', 'collab.flac', 'flac', 'track', 'audio', 'LOSSLESS', 'stereo')")
+    .run(stereoLibrary.id, collabArtist.id, collabEd.id, collabTrack.id, collabRec.id);
+
+  db.prepare(`
+    INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title, primary_type, first_release_date, images)
+    VALUES ('rg-collab-null-id', ?, 'collab-artist-mbid', 'Collab Null Id', 'Single', '2024-04-01', NULL)
+  `).run(collabArtist.id);
+  db.prepare(`
+    INSERT INTO ArtistReleaseGroups (artist_metadata_id, artist_mbid, release_group_id, release_group_mbid, relationship)
+    VALUES (?, 'artist-mbid-1', NULL, 'rg-collab-null-id', 'featured')
+  `).run(artistMetadataId);
+
+  // 3) Videos: one manual-monitored & downloaded via recording_id, one auto-monitored & downloaded via provider resource
+  const videoLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Video'").get() as { id: number };
+  db.prepare("UPDATE LibraryVideos SET selection_mode = 'manual' WHERE video_recording_id = 501").run();
+  const video2 = db.prepare(`
+    INSERT INTO Recordings (foreign_recording_id, mbid, artist_metadata_id, artist_mbid, title, length_ms, is_video, metadata_status, release_date)
+    VALUES ('video-rec-2', 'video-rec-2', ?, 'artist-mbid-1', 'Provider Downloaded Video', 200000, 1, 'musicbrainz', '2024-02-02')
+    RETURNING id
+  `).get(artistMetadataId) as { id: number };
+  selectVideoInVideoLibraries(db, video2.id);
+  const pv2 = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, duration_ms, release_date)
+    VALUES ('tidal', 'video', 'provider-video-2', 'Provider Downloaded Video', 200000, '2024-02-02')
+    RETURNING id
+  `).get() as { id: number };
+  db.prepare(`
+    INSERT INTO ProviderVideoMatches (provider_video_item_id, recording_id, match_state, decision_source, confidence, method, matcher_version)
+    VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+  `).run(pv2.id, video2.id);
+
+  // 4) Sidecars: artist-level cover + bio in MetadataFiles/ExtraFiles, plus an album-level cover that must be excluded
+  db.prepare(`
+    INSERT INTO MetadataFiles (artist_id, file_path, relative_path, library_root, extension, type, file_type)
+    VALUES
+      (?, '/music/artist/folder.jpg', 'artist/folder.jpg', '/music', 'jpg', 'ArtistImage', 'cover'),
+      (?, '/music/artist/album/cover.jpg', 'artist/album/cover.jpg', '/music', 'jpg', 'AlbumImage', 'cover')
+  `).run(artistId, artistId);
+  db.prepare(`
+    UPDATE MetadataFiles SET canonical_release_group_mbid = 'release-group-mbid-1' WHERE file_path = '/music/artist/album/cover.jpg'
+  `).run();
+  db.prepare(`
+    INSERT INTO ExtraFiles (artist_id, file_path, relative_path, library_root, extension, file_type)
+    VALUES (?, '/music/artist/artist.nfo', 'artist/artist.nfo', '/music', 'nfo', 'bio')
+  `).run(artistId);
+
+  await artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, artistId, "test");
+
+  // Capture SQL during getArtistPage (with NO video files yet)
+  const originalPrepare = Database.prototype.prepare;
+  const sqls: string[] = [];
+  Database.prototype.prepare = function (this: Database.Database, sql: string) {
+    sqls.push(sql);
+    return originalPrepare.call(this, sql);
+  } as typeof Database.prototype.prepare;
+
+  let pageNoVideoFiles: any;
+  try {
+    pageNoVideoFiles = artistQueryModule.ArtistQueryService.getArtistPage(artistId);
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+  }
+
+  assert.equal(
+    sqls.filter((sql) => /SELECT images FROM Albums WHERE mbid = \?/i.test(sql)).length,
+    0,
+    "getArtistPage must not run N+1 SELECT images FROM Albums queries",
+  );
+
+  const modules = (pageNoVideoFiles.rows || []).flatMap((row: any) => row.modules || []);
+  const allAlbums = modules
+    .filter((mod: any) => mod.type !== "TRACK_LIST" && mod.type !== "VIDEO_LIST")
+    .flatMap((mod: any) => mod.items || []);
+  assert.deepEqual(
+    allAlbums.map((a: any) => a.id).sort(),
+    ["release-group-mbid-1", "rg-collab-id", "rg-collab-null-id", "rg-null-images"],
+  );
+  // Collaboration album reports its own downloaded stats (1/1 = 100%) but does not inflate primary artist downloaded %.
+  const collabCard = allAlbums.find((a: any) => a.id === "rg-collab-id");
+  assert.equal(collabCard.track_count, 1);
+  assert.equal(collabCard.track_file_count, 1);
+  assert.equal(collabCard.downloaded, 100);
+  assert.equal(collabCard.is_downloaded, true);
+  // Unmonitored album reports 0/0.
+  const unmonCard = allAlbums.find((a: any) => a.id === "rg-null-images");
+  assert.equal(unmonCard.track_count, 0);
+  assert.equal(unmonCard.track_file_count, 0);
+  assert.equal(unmonCard.is_monitored, false);
+
+  // Top track album.cover_id preserves the canonical rev hash without N+1 DB queries.
+  const topTrack = modules.find((mod: any) => mod.type === "TRACK_LIST")?.items?.[0];
+  assert.match(topTrack.album.cover_id, /^\/media-cover\/Albums\/release-group-mbid-1\/cover\.jpg\?source=canonical&rev=[a-f0-9]{16}$/);
+  assert.equal(topTrack.album_cover, topTrack.album.cover_id);
+
+  // Sidecar files include only artist-level bio + cover (sorted by file_type ASC, id ASC).
+  assert.deepEqual(
+    pageNoVideoFiles.artist.files.map((f: any) => [f.file_type, f.file_path]),
+    [["bio", "/music/artist/artist.nfo"], ["cover", "/music/artist/folder.jpg"]],
+  );
+
+  // Videos before adding video files: monitored flags accurate, is_downloaded false.
+  const vidsBefore = modules.find((mod: any) => mod.type === "VIDEO_LIST")?.items || [];
+  assert.equal(vidsBefore.find((v: any) => v.id === "501")?.is_monitored, true);
+  assert.equal(vidsBefore.find((v: any) => v.id === "501")?.monitored_lock, true);
+  assert.equal(vidsBefore.find((v: any) => v.id === "501")?.is_downloaded, false);
+  assert.equal(vidsBefore.find((v: any) => v.id === String(video2.id))?.is_monitored, true);
+  assert.equal(vidsBefore.find((v: any) => v.id === String(video2.id))?.monitored_lock, false);
+  assert.equal(vidsBefore.find((v: any) => v.id === String(video2.id))?.is_downloaded, false);
+
+  // Now add video files (one by recording_id, one by provider resource) and verify is_downloaded flips to true.
+  db.prepare(`
+    INSERT INTO TrackFiles (library_id, artist_metadata_id, recording_id, file_path, relative_path, library_root, filename, extension, file_type, file_class, library_slot)
+    VALUES (?, ?, 501, '/videos/v1.mp4', 'v1.mp4', '/videos', 'v1.mp4', 'mp4', 'video', 'video', 'video')
+  `).run(videoLibrary.id, artistMetadataId);
+  db.prepare(`
+    INSERT INTO TrackFiles (library_id, artist_metadata_id, provider, provider_entity_type, provider_id, file_path, relative_path, library_root, filename, extension, file_type, file_class, library_slot)
+    VALUES (?, ?, 'tidal', 'video', 'provider-video-2', '/videos/v2.mp4', 'v2.mp4', '/videos', 'v2.mp4', 'mp4', 'video', 'video', 'video')
+  `).run(videoLibrary.id, artistMetadataId);
+
+  try {
+    const pageWithVideos = artistQueryModule.ArtistQueryService.getArtistPage(artistId, {
+      includeReleaseGroups: false,
+      includeTracks: false,
+      includeVideos: true,
+      includeStatistics: false,
+    });
+    const vidsAfter = (pageWithVideos.rows || []).flatMap((r: any) => r.modules || []).find((m: any) => m.type === "VIDEO_LIST")?.items || [];
+    assert.equal(vidsAfter.find((v: any) => v.id === "501")?.is_downloaded, true);
+    assert.equal(vidsAfter.find((v: any) => v.id === String(video2.id))?.is_downloaded, true);
+
+    // Disabling the Video library makes monitored/monitored_lock false while keeping videos listed.
+    db.prepare("UPDATE Libraries SET enabled = 0 WHERE id = ?").run(videoLibrary.id);
+    const pageVideoDisabled = artistQueryModule.ArtistQueryService.getArtistPage(artistId, {
+      includeReleaseGroups: false,
+      includeTracks: false,
+      includeVideos: true,
+      includeStatistics: false,
+    });
+    const vidsDisabled = (pageVideoDisabled.rows || []).flatMap((r: any) => r.modules || []).find((m: any) => m.type === "VIDEO_LIST")?.items || [];
+    assert.equal(vidsDisabled.find((v: any) => v.id === "501")?.is_monitored, false);
+    assert.equal(vidsDisabled.find((v: any) => v.id === "501")?.monitored_lock, false);
+  } finally {
+    db.prepare("UPDATE Libraries SET enabled = 1 WHERE id = ?").run(videoLibrary.id);
+    db.prepare("DELETE FROM MetadataFiles").run();
+    db.prepare("DELETE FROM ExtraFiles").run();
+  }
+});

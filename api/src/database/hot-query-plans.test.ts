@@ -489,6 +489,88 @@ test("artist page release-group and top-track queries avoid duplicate plan scans
   assert.match(topTracksPlan, /CORRELATED SCALAR SUBQUERY[\s\S]*track_files[\s\S]*idx_track_files_recording_id/);
 });
 
+test("artist page avoids MetadataFiles IS NULL scan, TrackFiles heap reads, N+1 album image lookups, and dead video/album joins", async () => {
+  const statements = await captureStatements(() => {
+    ArtistQueryService.getArtistPage(artistId);
+  });
+
+  // 1. Artist sidecar files must use idx_metadata_files_artist and idx_extra_files_artist,
+  // never idx_metadata_files_canonical_recording (where canonical_recording_mbid IS NULL is 99% of rows).
+  const artistFilesSql = [...statements].find((sql) => /FROM MetadataFiles/i.test(sql) && /FROM ExtraFiles/i.test(sql));
+  assert.ok(artistFilesSql, "expected artistFiles UNION ALL query");
+  const artistFilesPlan = explain(artistFilesSql).join("\n");
+  assert.match(artistFilesPlan, /SEARCH MetadataFiles USING INDEX idx_metadata_files_artist/);
+  assert.match(artistFilesPlan, /SEARCH ExtraFiles USING INDEX idx_extra_files_artist/);
+  assert.doesNotMatch(artistFilesPlan, /idx_metadata_files_canonical_recording/);
+
+  // 2. Release-group wanted_groups must use UNION via integer release_group_id (no MULTI-INDEX OR).
+  const wantedGroupsSql = [...statements].find((sql) => /wanted_groups AS MATERIALIZED/.test(sql));
+  assert.ok(wantedGroupsSql, "expected releaseGroups query");
+  const wantedPlan = explain(wantedGroupsSql).join("\n");
+  assert.doesNotMatch(wantedPlan, /MULTI-INDEX OR/);
+  assert.match(wantedPlan, /SEARCH Albums USING COVERING INDEX idx_mb_release_groups_artist/);
+
+  // 3. Top tracks must not run the dead provider_albums CTE (AcquisitionPlanSources) or N+1 Albums image lookups,
+  // and getArtistPage must not re-query ArtistMetadata via resolveArtistProjectionIdentity.
+  const topTracksSql = [...statements].find((sql) => /FROM ArtistTopTracks projection/.test(sql));
+  assert.ok(topTracksSql, "expected topTracks query");
+  const topTracksPlan = explain(topTracksSql).join("\n");
+  assert.doesNotMatch(topTracksPlan, /idx_acquisition_sources_plan/, "dead provider_albums CTE must be removed from topTracks");
+  assert.equal(
+    [...statements].filter((sql) => /SELECT images FROM Albums WHERE mbid = \?/i.test(sql)).length,
+    0,
+    "getArtistPage must not execute per-album/per-track SELECT images FROM Albums N+1 queries",
+  );
+  assert.equal(
+    [...statements].filter((sql) => /FROM ArtistMetadata metadata[\s\S]*metadata\.mbid = @artistMbid/i.test(sql)).length,
+    0,
+    "getArtistPage must not redundantly re-query ArtistMetadata for projection identity",
+  );
+
+  // 4. Release-group download completion must drive from integer release_group_id without re-joining Albums
+  // and must probe TrackFiles via covering index idx_track_files_audio_completion with zero table-heap reads.
+  const dlStatsSql = [...statements].find((sql) => /TrackLibraryIndex/.test(sql));
+  assert.ok(dlStatsSql, "expected TrackLibraryIndex completion query");
+  const dlStatsPlan = explain(dlStatsSql).join("\n");
+  assert.doesNotMatch(dlStatsPlan, /sqlite_autoindex_Albums_2/, "download stats must not re-lookup Albums by mbid");
+  assert.match(dlStatsPlan, /SEARCH release_group_file USING COVERING INDEX idx_track_files_audio_completion/);
+  assert.deepEqual(tableHeapReads("TrackFiles", dlStatsSql), []);
+
+  // 5. Videos must join LibraryVideos once via enabled_libraries + UNIQUE(library_id, video_recording_id)
+  // instead of two correlated subqueries, and must skip TrackFiles video probes when no video files exist.
+  const videosSql = [...statements].find((sql) => /artist_videos\(id\)/.test(sql));
+  assert.ok(videosSql, "expected artist videos query");
+  const videosPlan = explain(videosSql).join("\n");
+  assert.match(videosPlan, /SEARCH selected_video USING INDEX sqlite_autoindex_LibraryVideos_1 \(library_id=\? AND video_recording_id=\?\)/);
+  assert.doesNotMatch(videosPlan, /idx_library_videos_recording/);
+  assert.doesNotMatch(videosPlan, /idx_track_files_recording_id/);
+  assert.doesNotMatch(videosPlan, /idx_track_files_canonical_recording_type/);
+
+  // And when video files DO exist, Branch 1 must use covering partial index idx_track_files_videos, not idx_track_files_recording_id.
+  const videoRec = db.prepare(`
+    INSERT INTO Recordings (mbid, artist_metadata_id, artist_mbid, title, is_video)
+    VALUES ('plan-video-rec', ?, 'plan-artist', 'Plan Video', 1)
+    RETURNING id
+  `).get(artistId) as { id: number };
+  db.prepare(`
+    INSERT INTO TrackFiles (library_id, artist_metadata_id, recording_id, file_path, relative_path, filename, library_root, file_type, file_class, library_slot, extension)
+    VALUES (?, ?, ?, ?, 'plan-video.mp4', 'plan-video.mp4', 'videos', 'video', 'video', 'video', 'mp4')
+  `).run(libraryId, artistId, videoRec.id, path.join(musicRoot, "plan-video.mp4"));
+  try {
+    const withVideosStatements = await captureStatements(() => {
+      ArtistQueryService.getArtistPage(artistId, { includeReleaseGroups: false, includeTracks: false, includeStatistics: false });
+    });
+    const videosWithFilesSql = [...withVideosStatements].find((sql) => /artist_videos\(id\)/.test(sql));
+    assert.ok(videosWithFilesSql, "expected artist videos query when video files exist");
+    const videosWithFilesPlan = explain(videosWithFilesSql).join("\n");
+    assert.match(videosWithFilesPlan, /SEARCH file USING COVERING INDEX idx_track_files_videos/);
+    assert.doesNotMatch(videosWithFilesPlan, /idx_track_files_recording_id/);
+  } finally {
+    db.prepare("DELETE FROM TrackFiles WHERE relative_path = 'plan-video.mp4'").run();
+    db.prepare("DELETE FROM Recordings WHERE id = ?").run(videoRec.id);
+  }
+});
+
 test("DownloadQueue upgrade count and missing-rank placement use idx_download_queue_upgrades without scanning payloads", async () => {
   const { UpgraderService } = await import("../services/mediafiles/upgrader.js");
   db.exec("DELETE FROM DownloadQueue");
