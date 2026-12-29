@@ -2117,8 +2117,27 @@ export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): 
             console.warn(`[ImportEnrichment] Provider tag supplements failed for ${payload.provider}; tagging without them:`, error);
         }
     }
-    if (payload.albumVideoCover) {
-        await OrganizerService.saveAlbumVideoCover(payload.albumVideoCover);
+    const videoCoverRequests = [
+        ...(payload.albumVideoCover ? [payload.albumVideoCover] : []),
+        ...(Array.isArray(payload.albumVideoCovers) ? payload.albumVideoCovers : []),
+    ];
+    const seenVideoCovers = new Set<string>();
+    for (const videoCover of videoCoverRequests) {
+        const key = JSON.stringify([
+            String(videoCover.provider || "").trim(),
+            String(videoCover.providerAlbumId || "").trim(),
+            String(videoCover.albumDir || "").trim(),
+        ]);
+        if (seenVideoCovers.has(key)) continue;
+        seenVideoCovers.add(key);
+        try {
+            await OrganizerService.saveAlbumVideoCover(videoCover);
+        } catch (error) {
+            console.warn(
+                `[ImportEnrichment] Album video cover failed for ${videoCover.provider} album ${videoCover.providerAlbumId}; continuing batch:`,
+                error,
+            );
+        }
     }
     let lyricResult: TrackLyricsMaterializeResult | null = null;
     if (metadataConfig.save_lyrics || qualityConfig.embed_lyrics) {

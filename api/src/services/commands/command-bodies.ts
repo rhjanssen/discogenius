@@ -453,6 +453,7 @@ export interface EnrichImportedFilesCommand extends CommandBodyCommon {
   albumProviderIds: string[];
   trackProviderIds: string[];
   albumVideoCover?: AlbumVideoCoverRequest;
+  albumVideoCovers?: AlbumVideoCoverRequest[];
 }
 
 export interface SeedVideoCommand extends CommandBodyCommon {
