@@ -1,7 +1,7 @@
 import { db } from "../../database.js";
 import { getEnabledDownloadLibrarySlots } from "./download-library-slots.js";
 import { buildTrackFileCompletionExistsPredicate } from "./track-file-completion.js";
-import { jsonList } from "../../utils/sql-id-list.js";
+import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 
 
 export interface AlbumDownloadStats {
@@ -118,7 +118,6 @@ export function downloadedAlbumIdsQuery(slot?: "stereo" | "spatial" | null): { s
 
 interface ReleaseGroupLibraryStatsRow {
   release_group_mbid: string;
-  artist_mbid: string | null;
   library_id: number;
   total_tracks: number;
   downloaded_tracks: number;
@@ -144,7 +143,6 @@ function queryReleaseGroupDownloadStatsByLibrary(
     )
     SELECT
       album.mbid AS release_group_mbid,
-      album.artist_mbid AS artist_mbid,
       library_group.library_id AS library_id,
       COUNT(*) AS total_tracks,
       SUM(${buildTrackFileCompletionExistsPredicate("entry.track_id", "library_release.library_id", "release_group_file")}) AS downloaded_tracks
@@ -195,40 +193,6 @@ export function getReleaseGroupDownloadStatsMap(
   const ids = uniqueIds(releaseGroupMbids);
   if (ids.length === 0) return new Map<string, AlbumDownloadStats>();
   return aggregateReleaseGroupStats(ids, queryReleaseGroupDownloadStatsByLibrary(ids, slot));
-}
-
-export function getReleaseGroupDownloadStatsWithArtistAudioSummary(
-  releaseGroupMbids: Array<string | number>,
-  artistMbid: string | null | undefined,
-  slot?: "stereo" | "spatial" | null,
-): {
-  releaseGroups: Map<string, AlbumDownloadStats>;
-  artistAudio: { totalItems: number; downloadedItems: number };
-} {
-  const ids = uniqueIds(releaseGroupMbids);
-  if (ids.length === 0) {
-    return {
-      releaseGroups: new Map<string, AlbumDownloadStats>(),
-      artistAudio: { totalItems: 0, downloadedItems: 0 },
-    };
-  }
-  const rows = queryReleaseGroupDownloadStatsByLibrary(ids, slot);
-  const releaseGroups = aggregateReleaseGroupStats(ids, rows);
-  let totalItems = 0;
-  let downloadedItems = 0;
-  if (artistMbid) {
-    for (const row of rows) {
-      if (row.artist_mbid !== artistMbid) continue;
-      totalItems += 1;
-      const total = Number(row.total_tracks || 0);
-      const downloaded = Number(row.downloaded_tracks || 0);
-      if (total > 0 && downloaded >= total) downloadedItems += 1;
-    }
-  }
-  return {
-    releaseGroups,
-    artistAudio: { totalItems, downloadedItems },
-  };
 }
 
 function queryMonitoredVideoDownloadStats(
@@ -290,13 +254,15 @@ function queryMonitoredVideoDownloadStats(
   }
   if (candidateVideoIds.size > 0) {
     const videoIds = Array.from(candidateVideoIds);
-    const marks = videoIds.map(() => "?").join(", ");
     const downloadedRows = db.prepare(`
-      SELECT DISTINCT recording_id
-      FROM TrackFiles
-      WHERE file_class = 'video'
-        AND recording_id IN (${marks})
-    `).all(...videoIds) as Array<{ recording_id: number }>;
+      SELECT DISTINCT video_file.recording_id
+      FROM Libraries library
+      CROSS JOIN TrackFiles video_file INDEXED BY idx_track_files_video_completion
+        ON video_file.library_id = library.id
+      WHERE library.enabled = 1
+        AND video_file.file_class = 'video'
+        AND video_file.recording_id IN ${SQL_JSON_LIST}
+    `).all(jsonList(videoIds)) as Array<{ recording_id: number }>;
     for (const row of downloadedRows) {
       downloadedVideoIds.add(Number(row.recording_id));
     }
@@ -325,7 +291,7 @@ export function getArtistVideoDownloadStats(
   return { totalItems: videoIds.size, downloadedItems };
 }
 
-export function getArtistDownloadStatsMap(artistIds: Array<string | number>): Map<string, ArtistDownloadStats> {
+function getArtistDownloadStatsMap(artistIds: Array<string | number>): Map<string, ArtistDownloadStats> {
   const ids = uniqueIds(artistIds);
   const result = new Map<string, ArtistDownloadStats>();
   if (ids.length === 0) return result;

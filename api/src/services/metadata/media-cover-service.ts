@@ -387,10 +387,6 @@ export function mediaCoverFileSha256(filePath: string): string {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
 }
 
-export async function mediaCoverFileSha256Async(filePath: string): Promise<string> {
-  return crypto.createHash("sha256").update(await fs.promises.readFile(filePath)).digest("hex");
-}
-
 /** Exact byte comparison used by MediaCover sidecar materialization. */
 export function mediaCoverFilesMatch(leftPath: string, rightPath: string): boolean {
   try {

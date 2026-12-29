@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import Database from "better-sqlite3";
 import { seedSelectedAcquisitionPlan } from "../../test-support/acquisition-plan-fixture.js";
 import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture.js";
 
@@ -103,6 +104,84 @@ test("pages through the list without skipping or repeating an edition", async ()
     more = page.hasMore;
   }
   assert.deepEqual(seen, ["part-elsewhere", "queued", "downloading", "failed", "retried-in-part", "nowhere"]);
+});
+
+test("batches download-error lookup into at most one commands query per page regardless of row count", () => {
+  const countCommandsQueries = (run: () => void): number => {
+    let count = 0;
+    const origPrepare = Database.prototype.prepare;
+    Database.prototype.prepare = function (this: Database.Database, source: string) {
+      const stmt = origPrepare.call(this, source);
+      if (/\b(?:FROM|JOIN)\s+commands\b/i.test(source)) {
+        const origGet = stmt.get;
+        const origAll = stmt.all;
+        const origIterate = stmt.iterate;
+        stmt.get = ((...args: unknown[]) => {
+          count += 1;
+          return Reflect.apply(origGet, stmt, args);
+        }) as typeof stmt.get;
+        stmt.all = ((...args: unknown[]) => {
+          count += 1;
+          return Reflect.apply(origAll, stmt, args);
+        }) as typeof stmt.all;
+        stmt.iterate = ((...args: unknown[]) => {
+          count += 1;
+          return Reflect.apply(origIterate, stmt, args);
+        }) as typeof stmt.iterate;
+      }
+      return stmt;
+    } as typeof origPrepare;
+    try {
+      run();
+    } finally {
+      Database.prototype.prepare = origPrepare;
+    }
+    return count;
+  };
+
+  // Fixture has 3 non-queued editions with plans (part-elsewhere, failed, retried-in-part).
+  let items: ReturnType<typeof listMissingEditions>["items"] = [];
+  const fullPageCommandsQueries = countCommandsQueries(() => {
+    items = listMissingEditions({ limit: 50, offset: 0 }).items;
+  });
+  assert.ok(
+    fullPageCommandsQueries <= 1,
+    `expected <= 1 commands query for page with 3 non-queued planned editions, got ${fullPageCommandsQueries}`,
+  );
+  assert.equal(items.find((item) => item.albumId === "failed")?.error, "Rate limited");
+  assert.equal(items.find((item) => item.albumId === "retried-in-part")?.error, null);
+  assert.equal(items.find((item) => item.albumId === "part-elsewhere")?.error, null);
+
+  // Also check fallback default error text when a failed command has NULL error, and cancelled clearing an older failure.
+  const blankFail = seedEdition("failed-no-message", "2018-01-01", { planned: 3 });
+  const cancelledAfterFail = seedEdition("cancelled-after-fail", "2017-01-01", { planned: 3 });
+  db.prepare("INSERT INTO commands (name, ref_id, payload, status, error) VALUES ('DownloadAlbum', ?, '{}', 'failed', NULL)")
+    .run(`acquisition-plan:${blankFail.plan}`);
+  db.prepare("INSERT INTO commands (name, ref_id, payload, status, error) VALUES ('DownloadAlbum', ?, '{}', 'failed', 'Boom')")
+    .run(`acquisition-plan:${cancelledAfterFail.plan}`);
+  db.prepare("INSERT INTO commands (name, ref_id, payload, status, error) VALUES ('DownloadAlbum', ?, '{}', 'cancelled', NULL)")
+    .run(`acquisition-plan:${cancelledAfterFail.plan}`);
+  try {
+    let expandedItems: ReturnType<typeof listMissingEditions>["items"] = [];
+    const expandedCommandsQueries = countCommandsQueries(() => {
+      expandedItems = listMissingEditions({ limit: 50, offset: 0 }).items;
+    });
+    assert.ok(
+      expandedCommandsQueries <= 1,
+      `expected <= 1 commands query for page with 5 non-queued planned editions, got ${expandedCommandsQueries}`,
+    );
+    assert.equal(expandedItems.find((item) => item.albumId === "failed-no-message")?.reason, "failed");
+    assert.equal(expandedItems.find((item) => item.albumId === "failed-no-message")?.error, "The download failed");
+    assert.equal(expandedItems.find((item) => item.albumId === "cancelled-after-fail")?.reason, "available");
+    assert.equal(expandedItems.find((item) => item.albumId === "cancelled-after-fail")?.error, null);
+  } finally {
+    db.prepare("DELETE FROM commands WHERE ref_id IN (?, ?)").run(
+      `acquisition-plan:${blankFail.plan}`,
+      `acquisition-plan:${cancelledAfterFail.plan}`,
+    );
+    db.prepare("DELETE FROM LibraryEditions WHERE edition_id IN (?, ?)").run(blankFail.edition, cancelledAfterFail.edition);
+    db.prepare("DELETE FROM Albums WHERE mbid IN ('failed-no-message', 'cancelled-after-fail')").run();
+  }
 });
 
 test("downloads one edition in its own library and leaves what is monitored alone", async () => {

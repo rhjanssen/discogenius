@@ -148,17 +148,6 @@ export function planQualityExpression(planIdExpression: string): string {
   END`;
 }
 
-export const ARTIST_WANTED_RELEASE_GROUPS_SQL = `
-    SELECT id
-    FROM Albums
-    WHERE artist_mbid = ?
-       OR mbid IN (
-         SELECT scope.release_group_mbid
-         FROM ArtistReleaseGroups scope
-         WHERE scope.artist_mbid = ?
-       )
-`;
-
 /**
  * Library list: albums monitored in an enabled library. ArtistReleaseGroupCuration
  * is a discography-inclusion overlay and can be empty during a refresh, so it
