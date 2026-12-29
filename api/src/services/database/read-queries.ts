@@ -8,7 +8,7 @@ import { listTracks } from "../music/track-query-service.js";
 import { listVideos } from "../music/video-query-service.js";
 import { resolveRemoteSearchLocalStatus, runLocalSearch } from "../music/search-query-service.js";
 import { DownloadQueueQueryService } from "../download/download-queue-query-service.js";
-import { getActivityEventsPage, getActivityPage, getActivitySummary, getCommandHistory, mapJob } from "../commands/command-history.js";
+import { getActivityPage, getActivitySummary, getCommandHistory, mapJob } from "../commands/command-history.js";
 import { CommandManager } from "../commands/command.js";
 import { CommandQueueManager, type CommandName } from "../commands/command-queue-manager.js";
 import { listFileHistory } from "../commands/history-events.js";
@@ -51,7 +51,6 @@ export const READ_QUERIES = {
     items: CommandQueueManager.listLive(limit, offset, filters).map((job) => mapJob(job)),
   }),
   activity: getActivityPage,
-  activityEvents: getActivityEventsPage,
   fileHistory: listFileHistory,
   health: collectHealthDiagnosticsSnapshot,
   providerAuth: listProviderAuthPublic,

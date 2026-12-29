@@ -8,13 +8,9 @@ import { SharedRead } from "../utils/shared-read.js";
 import {
   getMonitoringStatus,
   updateMonitoringConfig,
-  startMonitoring,
-  stopMonitoring,
   queueMonitoringCyclePass,
   queueMetadataRefreshPass,
   queueCurationPass,
-  queueDownloadMissingPass,
-  queueCheckUpgradesPass,
 } from "../services/commands/scheduler.js";
 
 const router = Router();
@@ -112,26 +108,6 @@ router.post("/config", async (req, res) => {
   }
 });
 
-// Start monitoring
-router.post("/start", async (_, res) => {
-  try {
-    await runMonitoringUserWrite(() => startMonitoring());
-    res.json({ success: true, message: "Monitoring started" });
-  } catch (error: any) {
-    res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });
-  }
-});
-
-// Stop monitoring
-router.post("/stop", async (_, res) => {
-  try {
-    await runMonitoringUserWrite(() => stopMonitoring());
-    res.json({ success: true, message: "Monitoring stopped" });
-  } catch (error: any) {
-    res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });
-  }
-});
-
 const queueCurateArtists = async (_: any, res: any) => {
   try {
     const commandId = await runMonitoringUserWrite(() =>
@@ -178,43 +154,6 @@ router.post("/trigger-all", async (_, res) => {
       success: true,
       commandId,
       message: "Queued a monitoring cycle.",
-    });
-  } catch (error: any) {
-    res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });
-  }
-});
-
-// Queue downloads for all monitored but missing items (manual Wanted search).
-// Monitored artist add already queues a scoped DownloadMissing after CurateArtist.
-router.post("/download-missing", async (_, res) => {
-  try {
-    const commandId = await runMonitoringUserWrite(() =>
-      queueDownloadMissingPass({ trigger: CommandTrigger.Manual }),
-    );
-    res.json({
-      success: true,
-      commandId,
-      message: "Queued a download-missing command.",
-    });
-  } catch (error: any) {
-    res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });
-  }
-});
-
-// Scan library for files that don't meet the current quality settings and queue upgrades
-router.post("/check-upgrades", async (req, res) => {
-  try {
-    const rawProvider = typeof req.body?.provider === "string" ? req.body.provider.trim().toLowerCase() : "";
-    if (rawProvider && !/^[a-z0-9-]{1,40}$/.test(rawProvider)) {
-      return res.status(400).json({ detail: "provider must be a provider id such as youtube-music" });
-    }
-    const commandId = await runMonitoringUserWrite(() =>
-      queueCheckUpgradesPass({ trigger: CommandTrigger.Manual, ...(rawProvider ? { provider: rawProvider } : {}) }),
-    );
-    res.json({
-      success: true,
-      commandId,
-      message: "Queued an upgrade check command.",
     });
   } catch (error: any) {
     res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });

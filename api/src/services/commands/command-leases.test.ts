@@ -1675,7 +1675,7 @@ test("coalesceQueuedRetagFiles collapses fragmented queued ids-only rows into bo
     }
 });
 
-test("enqueueOrCoalesceEnrichImportedFiles merges same-provider queued rows, enforces cap, and preserves different-provider, albumVideoCover, and started rows", () => {
+test("enqueueOrCoalesceEnrichImportedFiles merges same-provider queued rows including albumVideoCover, deduplicates covers, enforces cap, and isolates different-provider, malformed, and started rows", () => {
     const queue = queueModule.CommandQueueManager;
     const enrichPayload = (id: number) => queue.get(id)?.payload as import("./command-bodies.js").EnrichImportedFilesCommand | undefined;
     const sampleVideoCover = {
@@ -1689,6 +1689,26 @@ test("enqueueOrCoalesceEnrichImportedFiles merges same-provider queued rows, enf
         providerAlbumId: "alb-vc",
         releaseGroupMbid: "rg-1",
         releaseMbid: "rel-1",
+    };
+    const sampleVideoCover2 = {
+        ...sampleVideoCover,
+        albumId: "album-2",
+        albumDir: "/music/Artist/Album 2",
+        providerAlbumId: "alb-vc-2",
+        releaseGroupMbid: "rg-2",
+        releaseMbid: "rel-2",
+    };
+    const appleVideoCover1 = {
+        ...sampleVideoCover,
+        provider: "apple-music",
+        providerAlbumId: "am-vc-1",
+        albumDir: "/music/Artist/Apple 1",
+    };
+    const appleVideoCover2 = {
+        ...sampleVideoCover,
+        provider: "apple-music",
+        providerAlbumId: "am-vc-2",
+        albumDir: "/music/Artist/Apple 2",
     };
 
     assert.equal(queue.enqueueOrCoalesceEnrichImportedFiles({
@@ -1748,7 +1768,8 @@ test("enqueueOrCoalesceEnrichImportedFiles merges same-provider queued rows, enf
     assert.deepEqual(enrichPayload(first)?.fileIds, [10, 20, 30, 40, 50]);
     assert.deepEqual(enrichPayload(deezerRow)?.fileIds, [60, 61]);
 
-    // A row with albumVideoCover must never merge into an existing row or absorb later rows.
+    // Rows with albumVideoCover / albumVideoCovers coalesce into the same-provider queued row
+    // and deduplicate identical (provider, providerAlbumId, albumDir) requests.
     const videoCoverRow = queue.enqueueOrCoalesceEnrichImportedFiles({
         title: "Animated Cover Album",
         fileIds: [70, 71],
@@ -1757,11 +1778,47 @@ test("enqueueOrCoalesceEnrichImportedFiles merges same-provider queued rows, enf
         trackProviderIds: [],
         albumVideoCover: sampleVideoCover,
     }, "import-enrichment:5");
-    assert.ok(videoCoverRow !== first && videoCoverRow !== deezerRow);
-    assert.deepEqual(enrichPayload(videoCoverRow)?.albumVideoCover, sampleVideoCover);
-    assert.deepEqual(enrichPayload(videoCoverRow)?.fileIds, [70, 71]);
+    assert.equal(videoCoverRow, first, "same-provider tidal row with albumVideoCover must coalesce");
 
-    // A later plain tidal row merges into `first`, never into `videoCoverRow`.
+    const videoCoverRowDup = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Animated Cover Album Duplicate + Second",
+        fileIds: [71, 72],
+        provider: "tidal",
+        albumProviderIds: ["alb-vc", "alb-vc-2"],
+        trackProviderIds: [],
+        albumVideoCover: { ...sampleVideoCover },
+        albumVideoCovers: [sampleVideoCover, sampleVideoCover2],
+    }, "import-enrichment:5b");
+    assert.equal(videoCoverRowDup, first);
+    const mergedTidalAfterVc = enrichPayload(first);
+    assert.deepEqual(mergedTidalAfterVc?.fileIds, [10, 20, 30, 40, 50, 70, 71, 72]);
+    assert.equal(mergedTidalAfterVc?.albumVideoCover, undefined, "coalesced payload should use canonical albumVideoCovers[]");
+    assert.deepEqual(mergedTidalAfterVc?.albumVideoCovers, [sampleVideoCover, sampleVideoCover2]);
+
+    // Apple Music rows with albumVideoCover coalesce with each other but never with tidal/deezer.
+    const appleFirst = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Apple Animated 1",
+        fileIds: [81],
+        provider: "apple-music",
+        albumProviderIds: ["am-vc-1"],
+        trackProviderIds: [],
+        albumVideoCover: appleVideoCover1,
+    }, "import-enrichment:am-1");
+    const appleSecond = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Apple Animated 2",
+        fileIds: [82],
+        provider: "apple-music",
+        albumProviderIds: ["am-vc-2"],
+        trackProviderIds: [],
+        albumVideoCover: appleVideoCover2,
+    }, "import-enrichment:am-2");
+    assert.notEqual(appleFirst, first);
+    assert.notEqual(appleFirst, deezerRow);
+    assert.equal(appleSecond, appleFirst);
+    assert.deepEqual(enrichPayload(appleFirst)?.fileIds, [81, 82]);
+    assert.deepEqual(enrichPayload(appleFirst)?.albumVideoCovers, [appleVideoCover1, appleVideoCover2]);
+
+    // A later plain tidal row merges into `first` and preserves albumVideoCovers.
     const afterVc = queue.enqueueOrCoalesceEnrichImportedFiles({
         title: "Plain Tidal After VC",
         fileIds: [80],
@@ -1770,8 +1827,20 @@ test("enqueueOrCoalesceEnrichImportedFiles merges same-provider queued rows, enf
         trackProviderIds: [],
     }, "import-enrichment:6");
     assert.equal(afterVc, first);
-    assert.deepEqual(enrichPayload(videoCoverRow)?.fileIds, [70, 71]);
-    assert.deepEqual(enrichPayload(first)?.fileIds, [10, 20, 30, 40, 50, 80]);
+    assert.deepEqual(enrichPayload(first)?.fileIds, [10, 20, 30, 40, 50, 70, 71, 72, 80]);
+    assert.deepEqual(enrichPayload(first)?.albumVideoCovers, [sampleVideoCover, sampleVideoCover2]);
+
+    // A malformed albumVideoCover payload must remain isolated and never merge into `first`.
+    const malformedVcRow = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Malformed VC",
+        fileIds: [88],
+        provider: "tidal",
+        albumProviderIds: ["alb-bad"],
+        trackProviderIds: [],
+        albumVideoCover: { bad: true } as unknown as typeof sampleVideoCover,
+    }, "import-enrichment:bad-vc");
+    assert.notEqual(malformedVcRow, first);
+    assert.deepEqual(enrichPayload(first)?.fileIds, [10, 20, 30, 40, 50, 70, 71, 72, 80]);
 
     // A started EnrichImportedFiles row must never be mutated.
     dbModule.db.prepare("DELETE FROM commands").run();
@@ -1838,7 +1907,7 @@ test("enqueueOrCoalesceEnrichImportedFiles merges same-provider queued rows, enf
     assert.deepEqual(enrichPayload(batchB)?.trackProviderIds, ["trk-c"]);
 });
 
-test("coalesceQueuedEnrichImportedFiles collapses fragmented per-provider rows, preserves special/started/malformed rows, enforces cap, and is idempotent", async (t) => {
+test("coalesceQueuedEnrichImportedFiles collapses fragmented per-provider rows including albumVideoCover, preserves started/malformed rows, enforces cap, and is idempotent", async (t) => {
     const queue = queueModule.CommandQueueManager;
     const { appEvents, AppEvent } = await import("./app-events.js");
 
@@ -1853,6 +1922,14 @@ test("coalesceQueuedEnrichImportedFiles collapses fragmented per-provider rows, 
         providerAlbumId: "alb-vc",
         releaseGroupMbid: "rg-vc",
         releaseMbid: "rel-vc",
+    };
+    const sampleVideoCover2 = {
+        ...sampleVideoCover,
+        albumId: "album-vc-2",
+        albumDir: "/music/Artist/VC 2",
+        providerAlbumId: "alb-vc-2",
+        releaseGroupMbid: "rg-vc-2",
+        releaseMbid: "rel-vc-2",
     };
 
     // 4 fragmented tidal rows totaling 260 unique files (> 250 cap):
@@ -1902,15 +1979,24 @@ test("coalesceQueuedEnrichImportedFiles collapses fragmented per-provider rows, 
         trackProviderIds: ["dz-trk-1"],
     }, "enrich:d2");
 
-    // Special rows that must never be touched:
+    // Legacy singular albumVideoCover rows for the same provider coalesce and deduplicate.
     const videoCoverRow = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
-        title: "Tidal Video Cover",
+        title: "Tidal Video Cover 1",
         fileIds: [601, 602],
         provider: "tidal",
         albumProviderIds: ["t-vc"],
         trackProviderIds: [],
         albumVideoCover: sampleVideoCover,
     }, "enrich:vc");
+    const videoCoverRow2 = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+        title: "Tidal Video Cover 2 (dup + new)",
+        fileIds: [602, 603],
+        provider: "tidal",
+        albumProviderIds: ["t-vc", "t-vc-2"],
+        trackProviderIds: [],
+        albumVideoCover: { ...sampleVideoCover },
+        albumVideoCovers: [sampleVideoCover2],
+    }, "enrich:vc2");
     const startedRow = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
         title: "Started Tidal",
         fileIds: [701, 702],
@@ -1935,6 +2021,17 @@ test("coalesceQueuedEnrichImportedFiles collapses fragmented per-provider rows, 
         albumProviderIds: [],
         trackProviderIds: [],
     })).lastInsertRowid);
+    const malformedVcId = Number(dbModule.db.prepare(`
+        INSERT INTO commands (name, payload, priority, status, created_at, updated_at)
+        VALUES ('EnrichImportedFiles', ?, 0, 'queued', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `).run(JSON.stringify({
+        title: "Bad VC",
+        fileIds: [802],
+        provider: "tidal",
+        albumProviderIds: [],
+        trackProviderIds: [],
+        albumVideoCover: { provider: "tidal" },
+    })).lastInsertRowid);
 
     const updatedEvents: number[] = [];
     let queueClearedEvents = 0;
@@ -1945,8 +2042,9 @@ test("coalesceQueuedEnrichImportedFiles collapses fragmented per-provider rows, 
 
     try {
         const first = queue.coalesceQueuedEnrichImportedFiles();
-        // tidal: 4 -> 2 (collapsed 2), deezer: 2 -> 1 (collapsed 1) => collapsed: 3, survivors: 3
-        assert.deepEqual(first, { collapsed: 3, survivors: 3 });
+        // tidal: 6 rows (1..4 + vc + vc2) -> 2 (tidal1 absorbs tidal2, tidal4, vc, vc2 => 205+3=208 <= 250; tidal3 has 55)
+        // deezer: 2 -> 1 => collapsed: 5, survivors: 3
+        assert.deepEqual(first, { collapsed: 5, survivors: 3 });
         assert.equal(queueClearedEvents, 1);
         assert.deepEqual(updatedEvents.sort((a, b) => a - b), [tidal1, deezer1].sort((a, b) => a - b));
 
@@ -1955,28 +2053,30 @@ test("coalesceQueuedEnrichImportedFiles collapses fragmented per-provider rows, 
         const sTidal3 = enrichPayload(tidal3);
         const sDeezer1 = enrichPayload(deezer1);
         assert.ok(sTidal1 && sTidal3 && sDeezer1);
-        assert.equal(sTidal1.fileIds?.length, 205);
-        assert.deepEqual(sTidal1.albumProviderIds, ["t-alb-1", "t-alb-2", "t-alb-4"]);
+        assert.equal(sTidal1.fileIds?.length, 208);
+        assert.deepEqual(sTidal1.albumProviderIds, ["t-alb-1", "t-alb-2", "t-alb-4", "t-vc", "t-vc-2"]);
         assert.deepEqual(sTidal1.trackProviderIds, ["t-trk-1", "t-trk-2", "t-trk-4"]);
+        assert.equal(sTidal1.albumVideoCover, undefined);
+        assert.deepEqual(sTidal1.albumVideoCovers, [sampleVideoCover, sampleVideoCover2]);
         assert.equal(sTidal3.fileIds?.length, 55);
         assert.deepEqual(sTidal3.albumProviderIds, ["t-alb-3"]);
         assert.deepEqual(sDeezer1.fileIds, [501, 502, 503]);
         assert.deepEqual(sDeezer1.albumProviderIds, ["dz-1", "dz-2"]);
         assert.deepEqual(sDeezer1.trackProviderIds, ["dz-trk-1"]);
 
-        for (const deletedId of [tidal2, tidal4, deezer2]) {
+        for (const deletedId of [tidal2, tidal4, videoCoverRow, videoCoverRow2, deezer2]) {
             assert.equal(queue.get(deletedId), null, `absorbed row #${deletedId} must be deleted`);
         }
 
-        // Special, started, and malformed rows remain untouched.
-        assert.deepEqual(enrichPayload(videoCoverRow)?.fileIds, [601, 602]);
-        assert.deepEqual(enrichPayload(videoCoverRow)?.albumVideoCover, sampleVideoCover);
+        // Started and malformed rows remain untouched.
         assert.equal(queue.get(startedRow)?.status, "started");
         assert.deepEqual(enrichPayload(startedRow)?.fileIds, [701, 702]);
         const rawMalformedShape = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(malformedShapeId) as { payload: string };
         assert.equal(rawMalformedShape.payload, "[]");
         const rawMalformedIds = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(malformedIdsId) as { payload: string };
         assert.deepEqual(JSON.parse(rawMalformedIds.payload).fileIds, [801, -5]);
+        const rawMalformedVc = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(malformedVcId) as { payload: string };
+        assert.deepEqual(JSON.parse(rawMalformedVc.payload).albumVideoCover, { provider: "tidal" });
 
         // Second run is strictly idempotent and emits no events.
         updatedEvents.length = 0;

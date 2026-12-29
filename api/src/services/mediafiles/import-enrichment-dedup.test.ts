@@ -740,3 +740,81 @@ test("organizeDownload gates albumVideoCover by provider capability and storedVi
     refreshAlbumModule.RefreshAlbumService.refreshTracks = originalRefreshTracks;
   }
 });
+
+test("enrichImportedFiles processes legacy singular albumVideoCover and coalesced albumVideoCovers[], deduplicates, and isolates per-album failures", async () => {
+  const originalRefresh = supplementsModule.ProviderTrackTagSupplementService.refresh;
+  const originalMaterialize = lyricsModule.TrackLyricsMaterializer.materializeForFileIds;
+  const originalApply = audioTagModule.AudioTagService.apply;
+  const originalSaveVideoCover = organizerModule.OrganizerService.saveAlbumVideoCover;
+
+  const savedCovers: string[] = [];
+  let materializeCalls = 0;
+
+  writeConfig({ writeAudioTagsPolicy: "all_files", embedReplaygain: true, saveLyrics: true, embedLyrics: false });
+  supplementsModule.ProviderTrackTagSupplementService.refresh = async () => 0;
+  lyricsModule.TrackLyricsMaterializer.materializeForFileIds = async () => {
+    materializeCalls += 1;
+    return {
+      lyricsByFileId: new Map(),
+      unanswered: new Set(),
+      discovered: 0,
+      saved: 0,
+      missing: 0,
+      removed: 0,
+    };
+  };
+  audioTagModule.AudioTagService.apply = async () => ({ retagged: 0, skipped: 0, missing: 0, errors: [] });
+  organizerModule.OrganizerService.saveAlbumVideoCover = async (request) => {
+    savedCovers.push(`${request.provider}:${request.providerAlbumId}:${request.albumDir}`);
+    if (request.providerAlbumId === "vc-fail") {
+      throw new Error("simulated animated cover download failure");
+    }
+  };
+
+  const makeCover = (providerAlbumId: string, albumDir = `/music/Artist/${providerAlbumId}`) => ({
+    artistId: "artist-1",
+    libraryId: stereoLibraryId,
+    albumId: `alb-${providerAlbumId}`,
+    albumDir,
+    libraryRoot: musicRoot,
+    storedVideoCover: null,
+    provider: "tidal",
+    providerAlbumId,
+    releaseGroupMbid: `rg-${providerAlbumId}`,
+    releaseMbid: `rel-${providerAlbumId}`,
+  });
+
+  try {
+    // Legacy singular albumVideoCover still works.
+    await importModule.enrichImportedFiles({
+      ...baseEnrichPayload([201]),
+      albumVideoCover: makeCover("vc-legacy"),
+    });
+    assert.deepEqual(savedCovers, ["tidal:vc-legacy:/music/Artist/vc-legacy"]);
+    assert.equal(materializeCalls, 1);
+
+    // Coalesced batch with both legacy singular + array, duplicate entry, and failing middle entry.
+    savedCovers.length = 0;
+    materializeCalls = 0;
+    await importModule.enrichImportedFiles({
+      ...baseEnrichPayload([202, 203, 204]),
+      albumVideoCover: makeCover("vc-first"),
+      albumVideoCovers: [
+        makeCover("vc-first"),
+        makeCover("vc-fail"),
+        makeCover("vc-last"),
+      ],
+    });
+    assert.deepEqual(savedCovers, [
+      "tidal:vc-first:/music/Artist/vc-first",
+      "tidal:vc-fail:/music/Artist/vc-fail",
+      "tidal:vc-last:/music/Artist/vc-last",
+    ]);
+    assert.equal(materializeCalls, 1, "a failing album video cover must not abort the remaining covers or lyrics phase");
+  } finally {
+    supplementsModule.ProviderTrackTagSupplementService.refresh = originalRefresh;
+    lyricsModule.TrackLyricsMaterializer.materializeForFileIds = originalMaterialize;
+    audioTagModule.AudioTagService.apply = originalApply;
+    organizerModule.OrganizerService.saveAlbumVideoCover = originalSaveVideoCover;
+  }
+});

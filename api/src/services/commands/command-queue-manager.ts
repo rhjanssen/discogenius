@@ -8,6 +8,7 @@ import { providerRequestState } from "../providers/provider-request-state.js";
 import { CommandWorkerPool } from "./worker/command-worker-pool.js";
 import { recordRootScanCompletion } from "./root-scan-schedule.js";
 import { isBackgroundWorkPaused } from "./runtime-control.js";
+import type { AlbumVideoCoverRequest } from "../mediafiles/organizer.js";
 import type {
     CommandBodyCommon,
     EnrichImportedFilesCommand,
@@ -85,7 +86,73 @@ const ALLOWED_ENRICH_COALESCE_KEYS = new Set([
     "albumProviderIds",
     "trackProviderIds",
     "albumVideoCover",
+    "albumVideoCovers",
 ]);
+
+function isValidAlbumVideoCoverRequest(value: unknown): value is AlbumVideoCoverRequest {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const req = value as Record<string, unknown>;
+    return typeof req.artistId === "string"
+        && (req.libraryId === null || (typeof req.libraryId === "number" && Number.isSafeInteger(req.libraryId)))
+        && typeof req.albumId === "string"
+        && typeof req.albumDir === "string" && req.albumDir.trim().length > 0
+        && typeof req.libraryRoot === "string"
+        && (req.storedVideoCover === null || typeof req.storedVideoCover === "string")
+        && typeof req.provider === "string" && req.provider.trim().length > 0
+        && typeof req.providerAlbumId === "string" && req.providerAlbumId.trim().length > 0
+        && (req.releaseGroupMbid === null || typeof req.releaseGroupMbid === "string")
+        && (req.releaseMbid === null || typeof req.releaseMbid === "string");
+}
+
+function albumVideoCoverKey(request: AlbumVideoCoverRequest): string {
+    return JSON.stringify([
+        request.provider.trim(),
+        request.providerAlbumId.trim(),
+        request.albumDir.trim(),
+    ]);
+}
+
+function collectAlbumVideoCovers(payload: {
+    albumVideoCover?: unknown;
+    albumVideoCovers?: unknown;
+}): AlbumVideoCoverRequest[] {
+    const raw: unknown[] = [];
+    if (payload.albumVideoCover != null) raw.push(payload.albumVideoCover);
+    if (Array.isArray(payload.albumVideoCovers)) raw.push(...payload.albumVideoCovers);
+    const seen = new Set<string>();
+    const deduped: AlbumVideoCoverRequest[] = [];
+    for (const entry of raw) {
+        if (!isValidAlbumVideoCoverRequest(entry)) continue;
+        const key = albumVideoCoverKey(entry);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(entry);
+    }
+    return deduped;
+}
+
+function mergeAlbumVideoCovers(
+    existing: readonly AlbumVideoCoverRequest[],
+    incoming: readonly AlbumVideoCoverRequest[],
+): AlbumVideoCoverRequest[] {
+    const seen = new Set<string>();
+    const merged: AlbumVideoCoverRequest[] = [];
+    for (const entry of [...existing, ...incoming]) {
+        const key = albumVideoCoverKey(entry);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(entry);
+    }
+    return merged;
+}
+
+function videoCoverKeysEqual(
+    left: readonly AlbumVideoCoverRequest[],
+    right: readonly AlbumVideoCoverRequest[],
+): boolean {
+    if (left.length !== right.length) return false;
+    return left.every((entry, index) => albumVideoCoverKey(entry) === albumVideoCoverKey(right[index]));
+}
 
 function normalizePositiveIntegerIds(ids: readonly unknown[]): number[] {
     return Array.from(new Set(
@@ -118,11 +185,23 @@ function isIdsOnlyRetagFilesPayload(payload: Record<string, unknown>): boolean {
 function isCoalesceableEnrichImportedFilesPayload(payload: Record<string, unknown>): boolean {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
     if (typeof payload.provider !== "string") return false;
-    if (payload.albumVideoCover != null) return false;
-    if (!Array.isArray(payload.fileIds) || payload.fileIds.length === 0) return false;
+    if (payload.albumVideoCover !== undefined && payload.albumVideoCover !== null && !isValidAlbumVideoCoverRequest(payload.albumVideoCover)) {
+        return false;
+    }
+    if (
+        payload.albumVideoCovers !== undefined
+        && payload.albumVideoCovers !== null
+        && (!Array.isArray(payload.albumVideoCovers) || payload.albumVideoCovers.some((item) => !isValidAlbumVideoCoverRequest(item)))
+    ) {
+        return false;
+    }
+    if (!Array.isArray(payload.fileIds)) return false;
     if (payload.fileIds.some((id) => typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)) {
         return false;
     }
+    const hasVideoCover = payload.albumVideoCover != null
+        || (Array.isArray(payload.albumVideoCovers) && payload.albumVideoCovers.length > 0);
+    if (payload.fileIds.length === 0 && !hasVideoCover) return false;
     if (
         payload.albumProviderIds !== undefined
         && (!Array.isArray(payload.albumProviderIds) || payload.albumProviderIds.some((id) => typeof id !== "string"))
@@ -931,22 +1010,34 @@ export class CommandQueueManager {
 
     /**
      * Enqueue an EnrichImportedFiles command, coalescing into an existing
-     * queued row for the same provider when neither row carries an
-     * albumVideoCover and the merged batch stays within ENRICH_COALESCE_MAX_FILES.
-     * Never mutates a started command or a row carrying albumVideoCover.
+     * queued row for the same provider when the merged batch stays within
+     * ENRICH_COALESCE_MAX_FILES for both fileIds and deduplicated
+     * albumVideoCovers. Never mutates started, different-provider, or malformed rows.
      */
     static enqueueOrCoalesceEnrichImportedFiles(
         payload: EnrichImportedFilesCommand,
         dedupKey?: string,
     ): number {
-        const fileIds = normalizePositiveIntegerIds(payload.fileIds ?? []);
+        const rawPayload = payload as unknown as Record<string, unknown>;
+        const rawHasVideoCover = payload.albumVideoCover != null
+            || (Array.isArray(payload.albumVideoCovers) && payload.albumVideoCovers.length > 0);
+        if (!Array.isArray(payload.fileIds) || (payload.fileIds.length === 0 && !rawHasVideoCover)) {
+            if (!rawHasVideoCover && (!Array.isArray(payload.fileIds) || payload.fileIds.length === 0)) {
+                return -1;
+            }
+        }
+        if (!isCoalesceableEnrichImportedFilesPayload(rawPayload)) {
+            return this.push(CommandNames.EnrichImportedFiles, payload, dedupKey);
+        }
+
+        const fileIds = normalizePositiveIntegerIds(payload.fileIds);
         const albumProviderIds = normalizeStringIds(payload.albumProviderIds);
         const trackProviderIds = normalizeStringIds(payload.trackProviderIds);
-        const provider = typeof payload.provider === "string" ? payload.provider.trim() : "";
+        const provider = payload.provider.trim();
         const title = typeof payload.title === "string" ? payload.title : "";
-        const albumVideoCover = payload.albumVideoCover ?? undefined;
+        const albumVideoCovers = collectAlbumVideoCovers(rawPayload);
 
-        if (fileIds.length === 0 && !albumVideoCover) return -1;
+        if (fileIds.length === 0 && albumVideoCovers.length === 0) return -1;
 
         const normalizedPayload: EnrichImportedFilesCommand = {
             ...payload,
@@ -955,14 +1046,12 @@ export class CommandQueueManager {
             provider,
             albumProviderIds,
             trackProviderIds,
-            ...(albumVideoCover ? { albumVideoCover } : {}),
         };
-        if (!albumVideoCover) {
-            delete normalizedPayload.albumVideoCover;
-        }
-
-        if (!isCoalesceableEnrichImportedFilesPayload(normalizedPayload as unknown as Record<string, unknown>)) {
-            return this.push(CommandNames.EnrichImportedFiles, normalizedPayload, dedupKey);
+        delete normalizedPayload.albumVideoCover;
+        if (albumVideoCovers.length > 0) {
+            normalizedPayload.albumVideoCovers = albumVideoCovers;
+        } else {
+            delete normalizedPayload.albumVideoCovers;
         }
 
         const mergeIntoQueued = db.transaction((): { id: number; progress: number; payload: EnrichImportedFilesCommand | null } | { activeId: number } | null => {
@@ -991,6 +1080,10 @@ export class CommandQueueManager {
                 for (const id of fileIds) mergedFileSet.add(id);
                 if (mergedFileSet.size > ENRICH_COALESCE_MAX_FILES) continue;
 
+                const existingVideoCovers = collectAlbumVideoCovers(existingPayload);
+                const mergedVideoCovers = mergeAlbumVideoCovers(existingVideoCovers, albumVideoCovers);
+                if (mergedVideoCovers.length > ENRICH_COALESCE_MAX_FILES) continue;
+
                 const existingAlbumIds = normalizeStringIds(existingPayload.albumProviderIds as unknown[] | undefined);
                 const mergedAlbumSet = new Set(existingAlbumIds);
                 for (const id of albumProviderIds) mergedAlbumSet.add(id);
@@ -1007,6 +1100,7 @@ export class CommandQueueManager {
                     numberArraysEqual(existingPayload.fileIds as unknown[], mergedFileIds)
                     && stringArraysEqual(existingPayload.albumProviderIds as unknown[] | undefined, mergedAlbumIds)
                     && stringArraysEqual(existingPayload.trackProviderIds as unknown[] | undefined, mergedTrackIds)
+                    && videoCoverKeysEqual(existingVideoCovers, mergedVideoCovers)
                 ) {
                     return { id: row.id, progress: Number(row.progress) || 0, payload: null };
                 }
@@ -1021,6 +1115,11 @@ export class CommandQueueManager {
                     trackProviderIds: mergedTrackIds,
                 };
                 delete nextPayload.albumVideoCover;
+                if (mergedVideoCovers.length > 0) {
+                    nextPayload.albumVideoCovers = mergedVideoCovers;
+                } else {
+                    delete nextPayload.albumVideoCovers;
+                }
 
                 const updated = db.prepare(`
                     UPDATE commands
@@ -1055,8 +1154,9 @@ export class CommandQueueManager {
 
     /**
      * Collapse fragmented queued EnrichImportedFiles rows per provider into
-     * bounded <= ENRICH_COALESCE_MAX_FILES survivor rows in one transaction.
-     * Preserves started, albumVideoCover, different-provider, and malformed rows.
+     * bounded <= ENRICH_COALESCE_MAX_FILES survivor rows in one transaction,
+     * deduplicating albumVideoCovers by (provider, providerAlbumId, albumDir).
+     * Preserves started, different-provider, and malformed rows.
      */
     static coalesceQueuedEnrichImportedFiles(): { collapsed: number; survivors: number } {
         const coalesce = db.transaction(() => {
@@ -1078,6 +1178,7 @@ export class CommandQueueManager {
                 fileIds: number[];
                 albumProviderIds: string[];
                 trackProviderIds: string[];
+                albumVideoCovers: AlbumVideoCoverRequest[];
             };
 
             const byProvider = new Map<string, EligibleEnrichRow[]>();
@@ -1087,7 +1188,8 @@ export class CommandQueueManager {
                 const provider = (existingPayload.provider as string).trim();
                 const rawFileIds = existingPayload.fileIds as number[];
                 const fileIds = normalizePositiveIntegerIds(rawFileIds);
-                if (fileIds.length === 0) continue;
+                const albumVideoCovers = collectAlbumVideoCovers(existingPayload);
+                if (fileIds.length === 0 && albumVideoCovers.length === 0) continue;
                 const list = byProvider.get(provider) ?? [];
                 list.push({
                     id: row.id,
@@ -1100,6 +1202,7 @@ export class CommandQueueManager {
                     fileIds,
                     albumProviderIds: normalizeStringIds(existingPayload.albumProviderIds as unknown[] | undefined),
                     trackProviderIds: normalizeStringIds(existingPayload.trackProviderIds as unknown[] | undefined),
+                    albumVideoCovers,
                 });
                 byProvider.set(provider, list);
             }
@@ -1125,8 +1228,8 @@ export class CommandQueueManager {
                 }
 
                 // First-fit packing keeps each row's album/track provider IDs
-                // in the same survivor batch as its fileIds and guarantees
-                // strict idempotency on subsequent runs.
+                // and album video cover requests in the same survivor batch as
+                // its fileIds and guarantees strict idempotency on subsequent runs.
                 type EnrichBucket = {
                     survivor: EligibleEnrichRow;
                     fileIds: number[];
@@ -1134,19 +1237,27 @@ export class CommandQueueManager {
                     albumProviderIdSet: Set<string>;
                     trackProviderIds: string[];
                     trackProviderIdSet: Set<string>;
+                    albumVideoCovers: AlbumVideoCoverRequest[];
                     absorbedIds: number[];
                 };
 
                 const seenFileIds = new Set<number>();
+                const seenVideoCoverKeys = new Set<string>();
                 const buckets: EnrichBucket[] = [];
 
                 for (const row of rows) {
                     const freshFileIds = row.fileIds.filter((id) => !seenFileIds.has(id));
+                    const freshVideoCovers = row.albumVideoCovers.filter(
+                        (entry) => !seenVideoCoverKeys.has(albumVideoCoverKey(entry)),
+                    );
                     let target: EnrichBucket | undefined;
-                    if (freshFileIds.length === 0 && buckets.length > 0) {
+                    if (freshFileIds.length === 0 && freshVideoCovers.length === 0 && buckets.length > 0) {
                         target = buckets[0];
                     } else {
-                        target = buckets.find((bucket) => bucket.fileIds.length + freshFileIds.length <= ENRICH_COALESCE_MAX_FILES);
+                        target = buckets.find((bucket) => (
+                            bucket.fileIds.length + freshFileIds.length <= ENRICH_COALESCE_MAX_FILES
+                            && bucket.albumVideoCovers.length + freshVideoCovers.length <= ENRICH_COALESCE_MAX_FILES
+                        ));
                     }
 
                     if (target) {
@@ -1166,9 +1277,14 @@ export class CommandQueueManager {
                                 target.trackProviderIds.push(id);
                             }
                         }
+                        for (const entry of freshVideoCovers) {
+                            target.albumVideoCovers.push(entry);
+                            seenVideoCoverKeys.add(albumVideoCoverKey(entry));
+                        }
                         target.absorbedIds.push(row.id);
                     } else {
                         for (const id of freshFileIds) seenFileIds.add(id);
+                        for (const entry of freshVideoCovers) seenVideoCoverKeys.add(albumVideoCoverKey(entry));
                         buckets.push({
                             survivor: row,
                             fileIds: [...freshFileIds],
@@ -1176,6 +1292,7 @@ export class CommandQueueManager {
                             albumProviderIdSet: new Set(row.albumProviderIds),
                             trackProviderIds: [...row.trackProviderIds],
                             trackProviderIdSet: new Set(row.trackProviderIds),
+                            albumVideoCovers: [...freshVideoCovers],
                             absorbedIds: [],
                         });
                     }
@@ -1186,6 +1303,7 @@ export class CommandQueueManager {
                     const unchanged = numberArraysEqual(survivor.rawFileIds, bucket.fileIds)
                         && stringArraysEqual(survivor.rawAlbumProviderIds, bucket.albumProviderIds)
                         && stringArraysEqual(survivor.rawTrackProviderIds, bucket.trackProviderIds)
+                        && videoCoverKeysEqual(survivor.albumVideoCovers, bucket.albumVideoCovers)
                         && survivor.payload.provider === provider;
                     if (!unchanged) {
                         const nextPayload: EnrichImportedFilesCommand = {
@@ -1197,6 +1315,11 @@ export class CommandQueueManager {
                             trackProviderIds: bucket.trackProviderIds,
                         };
                         delete nextPayload.albumVideoCover;
+                        if (bucket.albumVideoCovers.length > 0) {
+                            nextPayload.albumVideoCovers = bucket.albumVideoCovers;
+                        } else {
+                            delete nextPayload.albumVideoCovers;
+                        }
                         const result = updateSurvivor.run(JSON.stringify(nextPayload), survivor.id);
                         if (result.changes === 1) {
                             updated.push({ id: survivor.id, progress: survivor.progress, payload: nextPayload });

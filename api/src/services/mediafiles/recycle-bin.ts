@@ -62,11 +62,11 @@ function unusedPath(filePath: string): string {
 }
 
 /** Moves the file to the recycle bin. False when the bin is off or the file is in no library: the caller deletes. */
-export function recycleLibraryFile(filePath: string): boolean {
+export function recycleLibraryFile(filePath: string, originalPath = filePath): boolean {
   const monitoring = getConfigSection("monitoring");
   if (monitoring.recycle_bin_days === 0) return false;
   // Real paths: a stored path can name the library through a link or in another case.
-  const source = path.join(fs.realpathSync.native(path.dirname(filePath)), path.basename(filePath));
+  const source = path.join(fs.realpathSync.native(path.dirname(originalPath)), path.basename(originalPath));
   const matched = libraryRoots()
     .filter((entry) => fs.existsSync(entry.root))
     .map((entry) => ({ key: entry.key, root: fs.realpathSync.native(entry.root) }))

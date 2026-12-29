@@ -358,3 +358,165 @@ test("reading a playlist batches recording resolution and skips same-artist scan
     Database.prototype.prepare = originalPrepare;
   }
 });
+
+test("a song owned via another recording in the same coverage unit is shown as downloaded, written to .m3u8, and not queued again", async () => {
+  const singleAlbum = mbid(1).replace(/0$/, "9");
+  const singleEdition = mbid(2).replace(/0$/, "9");
+  const singleTrack = mbid(7).replace(/0$/, "9");
+  const singleRecording = mbid(3).replace(/0$/, "9");
+  const sharedIsrc = "GBAAA0000099";
+
+  seedCanonicalAlbum(db, {
+    artistMbid: mbid(9),
+    artistName: "Dire Straits",
+    releaseGroupMbid: singleAlbum,
+    releaseMbid: singleEdition,
+    title: "Skateaway (Single)",
+    tracks: [{ trackMbid: singleTrack, recordingMbid: singleRecording, title: "Skateaway", position: 1 }],
+  });
+  db.prepare("UPDATE Albums SET primary_type = 'Single' WHERE mbid = ?").run(singleAlbum);
+  db.prepare("UPDATE Recordings SET length_ms = 300000, isrcs = ? WHERE mbid IN (?, ?)").run(
+    JSON.stringify([sharedIsrc]),
+    SKATEAWAY,
+    singleRecording,
+  );
+  db.exec(`
+    INSERT OR IGNORE INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name)
+    SELECT recording.id, artist.id, 0, artist.name
+    FROM Recordings recording, ArtistMetadata artist
+    WHERE recording.mbid = '${singleRecording}' AND artist.name = 'Dire Straits';
+  `);
+  seedAcceptedProviderTrackMatch(db, {
+    provider: "test-service",
+    providerEditionId: "single-ed-1",
+    providerTrackId: "p-single-skateaway",
+    releaseMbid: singleEdition,
+    trackMbid: singleTrack,
+  });
+
+  db.exec("DELETE FROM DownloadQueue; DELETE FROM commands");
+  // Provider track is matched to the single recording (with duration outside the 3% same-artist fuzzy window)
+  // while the stereo file on disk belongs to the album recording in the same coverage unit (shared ISRC).
+  tracks = () => [{
+    ...listed("Skateaway", "Dire Straits"),
+    providerId: "p-single-skateaway",
+    duration: 280,
+    album: { providerId: "single-ed-1", title: "Skateaway (Single)", artist: { providerId: "", name: "Dire Straits" } },
+  }];
+
+  try {
+    const preview = await ask(MIX);
+    assert.deepEqual(states(preview.body), [["Skateaway", "downloaded"]], "coverage-unit sibling must preview as downloaded");
+
+    const followed = await ask(MIX, "PUT", { downloadMode: "tracks" });
+    assert.equal(followed.status, 200);
+    assert.deepEqual(states(followed.body), [["Skateaway", "downloaded"]], "coverage-unit sibling must show as downloaded after follow");
+    assert.equal(
+      db.prepare("SELECT COUNT(*) FROM DownloadQueue").pluck().get(),
+      0,
+      "must not queue a duplicate download for a song already owned in the same coverage unit",
+    );
+
+    const [file] = fs.readdirSync(path.join(root, "Playlists"));
+    assert.ok(file, "expected .m3u8 file to be written for coverage-unit sibling");
+    assert.equal(
+      fs.readFileSync(path.join(root, "Playlists", file), "utf-8"),
+      "#EXTM3U\n#PLAYLIST:Rock/Mix\n#EXTINF:280,Dire Straits - Skateaway\n../Dire Straits/Skateaway.flac\n",
+    );
+  } finally {
+    await ask(MIX, "DELETE");
+  }
+});
+
+test("refreshing an already-followed playlist still works when it rotates off listImportSources", async () => {
+  let rotatedTracks = [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];
+  streamingProviderManager.registerStreamingProvider({
+    id: "rotated-service",
+    name: "Rotated service",
+    capabilities: {},
+    isAuthenticated: () => true,
+    listImportSources: async () => [],
+    getTracksForImportSource: async () => rotatedTracks,
+    getMediaUrl: (type: string, id: string) => `https://rotated.test/${type}/${id}`,
+  } as unknown as StreamingProvider);
+
+  // Unfollowed playlist that is not offered must still 404.
+  assert.equal((await ask("rotated-service/mix/never-followed", "PUT")).status, 404);
+
+  // Already-followed playlist whose mix rotated off listImportSources falls back to stored title & image.
+  db.prepare(`
+    INSERT INTO Playlists (provider, category, list_id, title, image, download_mode)
+    VALUES ('rotated-service', 'mix', 'mix-rotated', 'Yesterday Mix', 'https://rotated.test/old.jpg', 'off')
+  `).run();
+
+  try {
+    const refreshed = await ask("rotated-service/mix/mix-rotated", "PUT");
+    assert.equal(refreshed.status, 200);
+    assert.equal(refreshed.body.title, "Yesterday Mix");
+    assert.equal(resolveMediaCoverProxyUrl(refreshed.body.image), "https://rotated.test/old.jpg");
+    assert.deepEqual(states(refreshed.body), [["Expresso Love", "wanted"], ["Skateaway", "downloaded"]]);
+
+    rotatedTracks = [listed("Skateaway", "Dire Straits")];
+    await syncFollowedPlaylists();
+    const afterSync = await ask("rotated-service/mix/mix-rotated");
+    assert.equal(afterSync.body.syncError, null);
+    assert.deepEqual(states(afterSync.body), [["Skateaway", "downloaded"]]);
+  } finally {
+    await ask("rotated-service/mix/mix-rotated", "DELETE");
+  }
+});
+
+test("relinkUnresolvedPlaylistTracks persists newly resolved NULL recording_ids under playlists:relink", async () => {
+  const playlistService = await import("../../services/music/playlist-service.js") as Record<string, unknown>;
+  const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+  assert.equal(typeof playlistService.relinkUnresolvedPlaylistTracks, "function", "playlist-service must export relinkUnresolvedPlaylistTracks");
+  const relinkUnresolvedPlaylistTracks = playlistService.relinkUnresolvedPlaylistTracks as () => Promise<number>;
+
+  const pl = db.prepare(`
+    INSERT INTO Playlists (provider, category, list_id, title, download_mode)
+    VALUES ('test-service', 'playlist', 'relink-test', 'Relink List', 'off')
+    RETURNING id
+  `).get() as { id: number };
+  const romeoId = db.prepare("SELECT id FROM Recordings WHERE mbid = ?").pluck().get(ROMEO) as number;
+  const skateawayId = db.prepare("SELECT id FROM Recordings WHERE mbid = ?").pluck().get(SKATEAWAY) as number;
+
+  // Row 1: unresolved NULL row that matches Skateaway.
+  // Row 2: already-linked row that must remain untouched.
+  // Row 3: unresolved NULL row with no matching recording that stays NULL.
+  db.prepare(`
+    INSERT INTO PlaylistTracks
+      (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, isrc, duration, recording_id)
+    VALUES
+      (?, 1, 'p-relink-1', 'Skateaway', 'Dire Straits', 'a-Dire Straits', 'Making Movies', NULL, 300, NULL),
+      (?, 2, 'p-relink-2', 'Romeo and Juliet', 'Dire Straits', 'a-Dire Straits', 'Making Movies', NULL, 300, ?),
+      (?, 3, 'p-relink-3', 'Nonexistent Track', 'Ghost Artist', 'a-Ghost', 'Ghost Album', NULL, 180, NULL)
+  `).run(pl.id, pl.id, romeoId, pl.id);
+
+  try {
+    resetSqliteWriteMutexStatsForTests();
+    const updated = await relinkUnresolvedPlaylistTracks();
+    assert.equal(updated, 1);
+
+    const rows = db.prepare("SELECT position, recording_id FROM PlaylistTracks WHERE playlist_id = ? ORDER BY position")
+      .all(pl.id) as Array<{ position: number; recording_id: number | null }>;
+    assert.deepEqual(rows, [
+      { position: 1, recording_id: skateawayId },
+      { position: 2, recording_id: romeoId },
+      { position: 3, recording_id: null },
+    ]);
+    assert.ok(
+      sqliteWriteMutexDiagnostics().byLabel.some((entry) => entry.label === "playlists:relink" && entry.grants >= 1),
+      "relinkUnresolvedPlaylistTracks must persist under withSqliteWriteGate(..., 'playlists:relink')",
+    );
+
+    // Calling again with no resolvable NULL rows does not acquire the write mutex.
+    resetSqliteWriteMutexStatsForTests();
+    assert.equal(await relinkUnresolvedPlaylistTracks(), 0);
+    assert.equal(
+      sqliteWriteMutexDiagnostics().byLabel.some((entry) => entry.label === "playlists:relink"),
+      false,
+    );
+  } finally {
+    db.prepare("DELETE FROM Playlists WHERE id = ?").run(pl.id);
+  }
+});
