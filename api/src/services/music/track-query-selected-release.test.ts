@@ -299,3 +299,44 @@ test("track list and detail do not fall back to provider duration_ms when canoni
   assert.equal(item?.duration, 0);
   assert.equal(trackQueryModule.getTrackDetail("trk-rec-pompeii")?.duration, 0);
 });
+
+test("track downloaded and library-slot filters follow TrackFiles audio completion across enabled libraries", () => {
+  const { db } = dbModule;
+  const { trackIds } = seedSelectedReleaseWithoutPlanOrFiles();
+  const [downloadedTrackId] = trackIds;
+  const artistMeta = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'bastille-mbid'").get() as { id: number };
+  const releaseGroup = db.prepare("SELECT id FROM Albums WHERE mbid = 'rg-bad-blood'").get() as { id: number };
+  const edition = db.prepare("SELECT id FROM AlbumEditions WHERE mbid = 'rel-bad-blood'").get() as { id: number };
+  const rec = db.prepare("SELECT recording_id FROM Tracks WHERE id = ?").get(downloadedTrackId) as { recording_id: number };
+  const stereoLib = db.prepare("SELECT id, root_path FROM Libraries WHERE name = 'Stereo'").get() as { id: number; root_path: string };
+
+  db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, library_id, release_group_id, album_edition_id, track_id, recording_id,
+      file_path, relative_path, library_root, filename, extension, file_type, file_class, library_slot, quality
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Pompeii.flac', ?, 'Pompeii.flac', 'flac', 'track', 'audio', 'stereo', 'LOSSLESS')
+  `).run(
+    artistMeta.id,
+    stereoLib.id,
+    releaseGroup.id,
+    edition.id,
+    downloadedTrackId,
+    rec.recording_id,
+    path.join(stereoLib.root_path, "Pompeii.flac"),
+    stereoLib.root_path,
+  );
+
+  const downloaded = trackQueryModule.listTracks({ monitored: true, downloaded: true, libraryFilter: "stereo", limit: 10, offset: 0 });
+  assert.deepEqual(downloaded.items.map((row) => row.id), ["trk-rec-pompeii"]);
+  assert.equal(downloaded.items[0]?.is_downloaded, true);
+
+  const missing = trackQueryModule.listTracks({ monitored: true, downloaded: false, limit: 10, offset: 0 });
+  assert.deepEqual(missing.items.map((row) => row.id), ["trk-rec-things"]);
+  assert.equal(missing.items[0]?.is_downloaded, false);
+
+  const spatial = trackQueryModule.listTracks({ monitored: true, libraryFilter: "spatial", limit: 10, offset: 0 });
+  assert.deepEqual(spatial.items, []);
+
+  assert.equal(trackQueryModule.getTrackDetail("trk-rec-pompeii")?.is_downloaded, true);
+  assert.equal(trackQueryModule.getTrackDetail("trk-rec-things")?.is_downloaded, false);
+});

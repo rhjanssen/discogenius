@@ -17,7 +17,6 @@ process.env.DISCOGENIUS_SCHEDULER_THREAD_LIMIT = "1";
 import { sqliteWriteMutexWorkerData } from "../../../database/sqlite-write-mutex.js";
 import {
     COMMAND_WORKER_MARKER,
-    forwardCacheInvalidate,
     forwardEventToMain,
     forwardMediaServerChange,
     isCommandWorker,
@@ -36,14 +35,13 @@ test("bridge forwarders are inert on the main thread", () => {
     assert.equal(isCommandWorker(), false, "main thread is not a command worker");
     // No parentPort on the main thread — these must be safe no-ops, not throws.
     assert.doesNotThrow(() => forwardEventToMain("command.updated", { id: 1 }));
-    assert.doesNotThrow(() => forwardCacheInvalidate("all"));
     assert.doesNotThrow(() => forwardMediaServerChange({
         folders: ["/music/Bastille/Bad Blood"],
         videoArtist: { name: "Bastille", mbid: null },
     }));
 });
 
-test("command worker bridge forwards events + cache invalidations + media server changes across the thread boundary", async () => {
+test("command worker bridge forwards events + import progress + media server changes across the thread boundary", async () => {
     // Spawn through the same bootstrap the pool uses in dev/tests: a plain-JS
     // shim that registers tsx inside the worker, then imports the .ts fixture
     // (whose .js-suffixed imports would otherwise not resolve in the worker).
@@ -80,15 +78,6 @@ test("command worker bridge forwards events + cache invalidations + media server
     assert.ok(event, "expected a forwarded event message");
     assert.equal(event.event, "command.updated");
     assert.deepEqual(event.payload, { id: 42, status: "started" });
-
-    // download-state invalidations are bridged as {kind:'cacheInvalidate', target, key?}.
-    const albumInvalidation = messages.find((m) => m.kind === "cacheInvalidate" && m.target === "album");
-    assert.ok(albumInvalidation, "expected an album cache invalidation");
-    assert.equal(albumInvalidation.key, "A1");
-    assert.ok(
-        messages.some((m) => m.kind === "cacheInvalidate" && m.target === "all"),
-        "expected an all-cache invalidation",
-    );
 
     // ImportDownload progress is bridged as {kind:'importProgress', commandId, state}.
     const importProgress = messages.find((m) => m.kind === "importProgress");

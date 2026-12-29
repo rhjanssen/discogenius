@@ -186,11 +186,11 @@ test("video list and detail use canonical video recordings with provider offers"
   dbModule.db.prepare(`
     INSERT INTO TrackFiles (
       artist_metadata_id, recording_id, provider, provider_entity_type, provider_id,
-      library_slot, library_id, file_path, relative_path, library_root, filename, extension, file_type
+      library_slot, library_id, file_path, relative_path, library_root, filename, extension, file_type, file_class
     ) VALUES (
       ?, ?, 'apple-music', 'video', 'apple-video-4k',
       'video', (SELECT id FROM Libraries WHERE name = 'Video'), 'C:/library/Canonical Video.mp4', 'Canonical Video.mp4', 'C:/library',
-      'Canonical Video.mp4', '.mp4', 'video'
+      'Canonical Video.mp4', '.mp4', 'video', 'video'
     )
   `).run(artist.id, recording.id);
 
@@ -1006,10 +1006,10 @@ test("album associated videos honor monitored state and music-video type filters
   // A downloaded file keeps its video visible even when unmonitored / type-off.
   dbModule.db.prepare(`
     INSERT INTO TrackFiles (
-      artist_metadata_id, library_slot, library_id, file_path, relative_path, library_root, filename, extension, file_type, recording_id
+      artist_metadata_id, library_slot, library_id, file_path, relative_path, library_root, filename, extension, file_type, file_class, recording_id
     ) VALUES (
       ?, 'video', (SELECT id FROM Libraries WHERE name = 'Video'), '/library/music-videos/Downloaded Lyric.mp4', 'Downloaded Lyric.mp4',
-      '/library/music-videos', 'Downloaded Lyric', '.mp4', 'video', ?
+      '/library/music-videos', 'Downloaded Lyric', '.mp4', 'video', 'video', ?
     )
   `).run(artist.id, downloadedUnmonitored);
 
@@ -1091,4 +1091,82 @@ test("a video MusicBrainz dates by year only lists with that year as text", () =
 
   assert.equal(videoQueryModule.listVideos({ limit: 10, offset: 0 }).items[0]?.release_date, "1981");
   assert.equal(videoQueryModule.getVideoDetail(String(recording.id))?.release_date, "1981");
+});
+
+test("video downloaded detection covers primary recording_id, legacy canonical_recording_mbid, and provider fallback branches", () => {
+  const { db } = dbModule;
+  const artist = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('fallback-artist', 'Bastille') RETURNING id")
+    .get() as { id: number };
+  const videoLibrary = db.prepare("SELECT id, root_path FROM Libraries WHERE name = 'Video'")
+    .get() as { id: number; root_path: string };
+
+  const primary = db.prepare(`
+    INSERT INTO Recordings (mbid, artist_metadata_id, artist_mbid, title, is_video, metadata_status)
+    VALUES ('rec-primary-vid', ?, 'fallback-artist', 'Primary Video', 1, 'musicbrainz')
+    RETURNING id
+  `).get(artist.id) as { id: number };
+  const mbidLegacy = db.prepare(`
+    INSERT INTO Recordings (mbid, artist_metadata_id, artist_mbid, title, is_video, metadata_status)
+    VALUES ('rec-mbid-vid', ?, 'fallback-artist', 'Legacy MBID Video', 1, 'musicbrainz')
+    RETURNING id
+  `).get(artist.id) as { id: number };
+  const providerLegacy = db.prepare(`
+    INSERT INTO Recordings (artist_metadata_id, artist_mbid, title, is_video, metadata_status)
+    VALUES (?, 'fallback-artist', 'Legacy Provider Video', 1, 'provider_catalog')
+    RETURNING id
+  `).get(artist.id) as { id: number };
+  const undownloaded = db.prepare(`
+    INSERT INTO Recordings (mbid, artist_metadata_id, artist_mbid, title, is_video, metadata_status)
+    VALUES ('rec-missing-vid', ?, 'fallback-artist', 'Missing Video', 1, 'musicbrainz')
+    RETURNING id
+  `).get(artist.id) as { id: number };
+
+  seedVideoOffer({
+    provider: "tidal",
+    providerId: "tidal-legacy-vid",
+    recordingId: providerLegacy.id,
+    title: "Legacy Provider Video",
+  });
+
+  db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, library_id, recording_id, library_slot,
+      file_path, relative_path, library_root, filename, extension, file_type, file_class
+    ) VALUES (?, ?, ?, 'video', '/videos/primary.mp4', 'primary.mp4', ?, 'primary.mp4', '.mp4', 'video', 'video')
+  `).run(artist.id, videoLibrary.id, primary.id, videoLibrary.root_path);
+
+  const mbidFile = db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, library_id, canonical_recording_mbid, library_slot,
+      file_path, relative_path, library_root, filename, extension, file_type
+    ) VALUES (?, ?, 'rec-mbid-vid', 'video', '/videos/mbid.mp4', 'mbid.mp4', ?, 'mbid.mp4', '.mp4', 'video')
+    RETURNING id
+  `).get(artist.id, videoLibrary.id, videoLibrary.root_path) as { id: number };
+  db.prepare("UPDATE TrackFiles SET recording_id = NULL WHERE id = ?").run(mbidFile.id);
+
+  const providerFile = db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, library_id, provider, provider_entity_type, provider_id, library_slot,
+      file_path, relative_path, library_root, filename, extension, file_type
+    ) VALUES (?, ?, 'tidal', 'video', 'tidal-legacy-vid', 'video', '/videos/provider.mp4', 'provider.mp4', ?, 'provider.mp4', '.mp4', 'video')
+    RETURNING id
+  `).get(artist.id, videoLibrary.id, videoLibrary.root_path) as { id: number };
+  db.prepare("UPDATE TrackFiles SET recording_id = NULL WHERE id = ?").run(providerFile.id);
+
+  const downloadedList = videoQueryModule.listVideos({ limit: 10, offset: 0, downloaded: true });
+  assert.deepEqual(
+    downloadedList.items.map((item) => item.id).sort(),
+    [String(primary.id), String(mbidLegacy.id)].sort(),
+  );
+
+  const missingList = videoQueryModule.listVideos({ limit: 10, offset: 0, downloaded: false });
+  assert.deepEqual(
+    missingList.items.map((item) => item.id).sort(),
+    [String(providerLegacy.id), String(undownloaded.id)].sort(),
+  );
+
+  assert.equal(videoQueryModule.getVideoDetail(String(primary.id))?.is_downloaded, true);
+  assert.equal(videoQueryModule.getVideoDetail(String(mbidLegacy.id))?.is_downloaded, true);
+  assert.equal(videoQueryModule.getVideoDetail(String(providerLegacy.id))?.is_downloaded, true);
+  assert.equal(videoQueryModule.getVideoDetail(String(undownloaded.id))?.is_downloaded, false);
 });

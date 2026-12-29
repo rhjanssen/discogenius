@@ -180,24 +180,20 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
       SELECT artist_mbid, mbid FROM Albums WHERE artist_mbid IN (${scopedMbids.map(() => "?").join(",")})
       UNION
       SELECT artist_mbid, release_group_mbid FROM ArtistReleaseGroups WHERE artist_mbid IN (${scopedMbids.map(() => "?").join(",")})
-    ),
-    library_state AS (
-      SELECT
-        library_group.release_group_id,
-        1 AS monitored
-      FROM LibraryAlbums library_group
-      JOIN Libraries library
-        ON library.id = library_group.library_id
-       AND library.enabled = 1
-      WHERE ${audioLibraryPredicate("library")}
-      GROUP BY library_group.release_group_id
     )
     SELECT scope.artist_mbid,
            scope.release_group_mbid,
-           COALESCE(library_state.monitored, 0) AS monitored
+           CASE WHEN scoped_group.id IS NOT NULL AND EXISTS (
+             SELECT 1
+             FROM Libraries library
+             CROSS JOIN LibraryAlbums library_group
+               ON library_group.library_id = library.id
+              AND library_group.release_group_id = scoped_group.id
+             WHERE library.enabled = 1
+               AND ${audioLibraryPredicate("library")}
+           ) THEN 1 ELSE 0 END AS monitored
     FROM scope
     LEFT JOIN Albums scoped_group ON scoped_group.mbid = scope.release_group_mbid
-    LEFT JOIN library_state ON library_state.release_group_id = scoped_group.id
   `).all(...scopedMbids, ...scopedMbids) as Array<{
     artist_mbid: string;
     release_group_mbid: string;
@@ -214,16 +210,14 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
     scopeByMbid.set(String(row.artist_mbid), list);
   }
 
-  // Downloaded videos per artist link (mbid + metadata id). One OR over both
-  // links reads every video in the catalogue.
+  // Downloaded videos per artist link (mbid + metadata id). Keep the
+  // recording_id and legacy canonical_recording_mbid probes in separate EXISTS
+  // clauses so SQLite stays on covering indexes without OR-induced heap scans.
   const videoRows = (scopedMbids.length === 0 && scopedMetadataIds.length === 0) ? [] : db.prepare(`
     SELECT recording.artist_mbid AS artist_mbid,
            recording.artist_metadata_id AS artist_metadata_id,
-           COUNT(DISTINCT recording.id) AS video_count
+           COUNT(*) AS video_count
     FROM Recordings recording
-    JOIN TrackFiles tf
-      ON tf.file_type = 'video'
-     AND (tf.recording_id = recording.id OR tf.canonical_recording_mbid = recording.mbid)
     WHERE recording.id IN (
       SELECT id FROM Recordings
       WHERE is_video = 1 AND artist_mbid IN (${scopedMbids.length > 0 ? scopedMbids.map(() => "?").join(",") : "NULL"})
@@ -231,6 +225,23 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
       SELECT id FROM Recordings
       WHERE is_video = 1 AND artist_metadata_id IN (${scopedMetadataIds.length > 0 ? scopedMetadataIds.map(() => "?").join(",") : "NULL"})
     )
+      AND (
+        EXISTS (
+          SELECT 1
+          FROM TrackFiles tf INDEXED BY idx_track_files_videos
+          WHERE tf.file_type = 'video'
+            AND tf.recording_id = recording.id
+        )
+        OR (
+          recording.mbid IS NOT NULL
+          AND EXISTS (
+            SELECT 1
+            FROM TrackFiles tf INDEXED BY idx_track_files_canonical_recording_type
+            WHERE tf.canonical_recording_mbid = recording.mbid
+              AND tf.file_type = 'video'
+          )
+        )
+      )
     GROUP BY recording.artist_mbid, recording.artist_metadata_id
   `).all(...scopedMbids, ...scopedMetadataIds) as Array<{
     artist_mbid: string | null;

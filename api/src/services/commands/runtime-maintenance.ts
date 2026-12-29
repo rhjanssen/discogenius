@@ -3,7 +3,6 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { invalidateAllDownloadState } from "../download/download-state.js";
 import { listAllowedStagingRoots, LIBRARY_STAGING_DIR_NAME } from "../download/download-routing.js";
 import { pruneReservedUnmappedFiles } from "../mediafiles/library-scan-root-review.js";
 import { emptyExpiredRecycleBins } from "../mediafiles/recycle-bin.js";
@@ -452,8 +451,6 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   if (prunedBugs > 0) {
     console.log(`[HOUSEKEEPING] Pruned ${prunedBugs} stale offer bug warning(s)`);
   }
-
-  invalidateAllDownloadState();
 
   // Step 8: Refresh artist statistics
   if (isTimedOut()) { summary.timedOut = true; return summary; }

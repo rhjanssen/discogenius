@@ -133,7 +133,6 @@ function resetRows() {
   db.prepare("DELETE FROM Albums").run();
   db.prepare("DELETE FROM LibraryArtists").run();
   db.prepare("DELETE FROM ArtistMetadata").run();
-  downloadState.invalidateAllDownloadState();
 }
 
 beforeEach(resetRows);
@@ -651,8 +650,7 @@ test("orphan removal invalidates the cached album download status (provider-link
   // Row is gone from the file table.
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, 0);
 
-  // Without invalidation this returns the stale cached "1"; the fix must flip it
-  // to 0 with NO manual invalidateAllDownloadState() call.
+  // Download status must reflect the removed TrackFiles row immediately.
   const afterScan = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(afterScan.downloadedTracks, 0);
 });

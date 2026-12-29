@@ -36,13 +36,6 @@ import { DownloadWaitQueue, type QueueRankRow } from './download-wait-queue.js';
 import { withVerifiedAcquisitionFiles } from '../music/acquisition-file-verification.js';
 import { evaluateWaitingAcquisitionPlan } from './waiting-acquisition-plan.js';
 import {
-    invalidateAlbumDownloadStatus,
-    invalidateAllDownloadState,
-    invalidateArtistDownloadStatus,
-    invalidateMediaDownloadState,
-    invalidateReleaseGroupDownloadStatus,
-} from './download-state.js';
-import {
     describeSqliteWriter,
     forceReleaseSqliteWriteMutexOwner,
     isSqliteWriteGateContended,
@@ -110,7 +103,6 @@ import { startAppleWrapperHoldProbeLoop } from '../providers/apple-music/apple-m
 import { startYouTubeBotCheckReleaseLoop } from '../providers/youtube-music/youtube-bot-check.js';
 import { isAppleUnavailableTrackError } from '../providers/apple-music/apple-music-backend.js';
 import { CommandWorkerPool } from '../commands/worker/command-worker-pool.js';
-import type { CacheInvalidateTarget } from '../commands/worker/command-worker-protocol.js';
 import {
     getDownloadQueueControlState,
     setDownloadQueuePaused,
@@ -3969,7 +3961,6 @@ type DownloadWorkerToMainMessage =
     | { kind: 'status'; status: DownloadProcessorStatus }
     | { kind: 'downloadEvent'; event: string; payload: unknown }
     | { kind: 'event'; event: string; payload: unknown }
-    | { kind: 'cacheInvalidate'; target: CacheInvalidateTarget; key?: string }
     | { kind: 'response'; requestId: number; ok: true }
     | { kind: 'response'; requestId: number; ok: false; error: string };
 
@@ -4359,9 +4350,6 @@ export class DownloadProcessorWorkerProxy {
             case 'event':
                 appEvents.emit(message.event as AppEvent, message.payload as never);
                 break;
-            case 'cacheInvalidate':
-                this.applyCacheInvalidate(message.target, message.key);
-                break;
             case 'response': {
                 const pending = this.pending.get(message.requestId);
                 if (!pending) return;
@@ -4373,26 +4361,6 @@ export class DownloadProcessorWorkerProxy {
                 }
                 break;
             }
-        }
-    }
-
-    private applyCacheInvalidate(target: CacheInvalidateTarget, key?: string): void {
-        switch (target) {
-            case 'album':
-                if (key) invalidateAlbumDownloadStatus(key);
-                break;
-            case 'releaseGroup':
-                if (key) invalidateReleaseGroupDownloadStatus(key);
-                break;
-            case 'artist':
-                if (key) invalidateArtistDownloadStatus(key);
-                break;
-            case 'media':
-                if (key) invalidateMediaDownloadState(key);
-                break;
-            case 'all':
-                invalidateAllDownloadState();
-                break;
         }
     }
 }

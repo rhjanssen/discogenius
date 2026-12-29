@@ -11,10 +11,12 @@ import { buildLibraryArtistMonitoredExistsSql } from "./managed-artists.js";
 const canonicalTrackDownloadedPredicate = `
   EXISTS (
     SELECT 1
-    FROM TrackFiles downloaded_file
-    WHERE downloaded_file.track_id = track.id
-      AND downloaded_file.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
-      AND (downloaded_file.file_class = 'audio' OR downloaded_file.file_type = 'track')
+    FROM Libraries downloaded_library
+    CROSS JOIN TrackFiles downloaded_file INDEXED BY idx_track_files_audio_completion
+      ON downloaded_file.library_id = downloaded_library.id
+     AND downloaded_file.track_id = track.id
+     AND downloaded_file.file_class = 'audio'
+    WHERE downloaded_library.enabled = 1
   )
 `;
 
@@ -53,13 +55,14 @@ const canonicalTrackSpatialQualityPredicate = `
     )
     OR EXISTS (
       SELECT 1
-      FROM TrackFiles spatial_file
-      JOIN Libraries spatial_library
-        ON spatial_library.id = spatial_file.library_id
-       AND spatial_library.enabled = 1
+      FROM Libraries spatial_library
       JOIN quality_profiles spatial_profile
         ON spatial_profile.id = spatial_library.quality_profile_id
-      WHERE spatial_file.track_id = track.id
+      CROSS JOIN TrackFiles spatial_file INDEXED BY idx_track_files_audio_completion
+        ON spatial_file.library_id = spatial_library.id
+       AND spatial_file.track_id = track.id
+       AND spatial_file.file_class = 'audio'
+      WHERE spatial_library.enabled = 1
         AND EXISTS (
           SELECT 1
           FROM json_each(COALESCE(spatial_profile.allowed_source_formats, '[]')) allowed
@@ -93,13 +96,14 @@ const canonicalTrackStereoQualityPredicate = `
     )
     OR EXISTS (
       SELECT 1
-      FROM TrackFiles stereo_file
-      JOIN Libraries stereo_library
-        ON stereo_library.id = stereo_file.library_id
-       AND stereo_library.enabled = 1
+      FROM Libraries stereo_library
       JOIN quality_profiles stereo_profile
         ON stereo_profile.id = stereo_library.quality_profile_id
-      WHERE stereo_file.track_id = track.id
+      CROSS JOIN TrackFiles stereo_file INDEXED BY idx_track_files_audio_completion
+        ON stereo_file.library_id = stereo_library.id
+       AND stereo_file.track_id = track.id
+       AND stereo_file.file_class = 'audio'
+      WHERE stereo_library.enabled = 1
         AND NOT EXISTS (
           SELECT 1
           FROM json_each(COALESCE(stereo_profile.allowed_source_formats, '[]')) allowed
@@ -531,13 +535,7 @@ function getTrackSelectSql(whereClause: string): string {
       track.mbid AS musicbrainz_track_id,
       track.recording_mbid AS musicbrainz_recording_id,
       track.release_mbid AS musicbrainz_release_id,
-      CASE WHEN EXISTS (
-        SELECT 1
-        FROM TrackFiles detail_downloaded_file
-        WHERE detail_downloaded_file.track_id = track.id
-          AND detail_downloaded_file.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
-          AND (detail_downloaded_file.file_class = 'audio' OR detail_downloaded_file.file_type = 'track')
-      ) THEN 1 ELSE 0 END AS is_downloaded
+      CASE WHEN ${canonicalTrackDownloadedPredicate} THEN 1 ELSE 0 END AS is_downloaded
     
     FROM Tracks track
     JOIN AlbumEditions release ON release.id = track.album_edition_id
