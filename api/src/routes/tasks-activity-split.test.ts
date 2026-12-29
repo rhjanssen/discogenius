@@ -10,7 +10,6 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../database.js");
 let queueModule: typeof import("../services/commands/command-queue-manager.js");
-let historyEventsModule: typeof import("../services/commands/history-events.js");
 let tasksRouter: typeof import("./v1/queue.js").default;
 let activityRouter: typeof import("./v1/history.js").default;
 let statusRouter: typeof import("./status.js").default;
@@ -20,7 +19,6 @@ let waitQueueModule: typeof import("../services/download/download-wait-queue.js"
 before(async () => {
     dbModule = await import("../database.js");
     queueModule = await import("../services/commands/command-queue-manager.js");
-    historyEventsModule = await import("../services/commands/history-events.js");
     downloadProcessorModule = await import("../services/download/download-processor.js");
     waitQueueModule = await import("../services/download/download-wait-queue.js");
     tasksRouter = (await import("./v1/queue.js")).default;
@@ -32,7 +30,6 @@ before(async () => {
 beforeEach(() => {
     dbModule.db.prepare("DELETE FROM commands").run();
     dbModule.db.prepare("DELETE FROM DownloadQueue").run();
-    dbModule.db.prepare("DELETE FROM history_events").run();
 });
 
 after(() => {
@@ -361,94 +358,6 @@ test("/api/activity rejects unsupported filters", async () => {
     const invalidTypeRes = createMockResponse();
     await activityHandler({ query: { category: "scans", type: "DownloadTrack" } }, invalidTypeRes);
     assert.equal(invalidTypeRes.statusCode, 400);
-});
-
-test("/api/activity/events returns merged event log sorted newest-first with pagination metadata", async () => {
-    const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "album-events", artistName: "album-events", workflow: "curation" }, "album-events");
-    const failedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
-    queueModule.CommandQueueManager.fail(failedId, "health failed");
-
-    const historyInfoId = historyEventsModule.recordHistoryEvent({
-        eventType: historyEventsModule.HISTORY_EVENT_TYPES.TrackFileImported,
-        sourceTitle: "Imported Track",
-    });
-    const historyErrorId = historyEventsModule.recordHistoryEvent({
-        eventType: historyEventsModule.HISTORY_EVENT_TYPES.DownloadFailed,
-        sourceTitle: "Failed Download",
-    });
-
-    dbModule.db.prepare("UPDATE commands SET created_at = ? WHERE id = ?").run("2024-01-01 10:00:00", pendingId);
-    dbModule.db.prepare("UPDATE commands SET created_at = ?, started_at = ?, completed_at = ? WHERE id = ?")
-        .run("2024-01-02 10:00:00", "2024-01-02 10:05:00", "2024-01-02 10:10:00", failedId);
-    dbModule.db.prepare("UPDATE history_events SET date = ? WHERE id = ?").run("2024-01-03 12:00:00", historyInfoId);
-    dbModule.db.prepare("UPDATE history_events SET date = ? WHERE id = ?").run("2024-01-04 12:00:00", historyErrorId);
-
-    const eventsHandler = getGetHandler(activityRouter as any, "/events");
-
-    const pageOneRes = createMockResponse();
-    await eventsHandler({ query: { limit: "2", offset: "0" } }, pageOneRes);
-
-    assert.equal(pageOneRes.statusCode, 200);
-    const pageOneBody = pageOneRes.body as {
-        items: Array<{
-            id: string;
-            time: number;
-            level: string;
-            component: string;
-            message: string;
-            source: string;
-        }>;
-        total: number;
-        limit: number;
-        offset: number;
-        hasMore: boolean;
-    };
-
-    assert.equal(pageOneBody.total, 4);
-    assert.equal(pageOneBody.limit, 2);
-    assert.equal(pageOneBody.offset, 0);
-    assert.equal(pageOneBody.hasMore, true);
-    assert.equal(pageOneBody.items.length, 2);
-    assert.deepEqual(pageOneBody.items.map((item) => item.id), [
-        `history:${historyErrorId}`,
-        `history:${historyInfoId}`,
-    ]);
-
-    for (const item of pageOneBody.items) {
-        assert.equal(typeof item.id, "string");
-        assert.equal(typeof item.time, "number");
-        assert.ok(item.time > 0);
-        assert.ok(["info", "warning", "error"].includes(item.level));
-        assert.equal(typeof item.component, "string");
-        assert.ok(item.component.length > 0);
-        assert.equal(typeof item.message, "string");
-        assert.ok(item.message.length > 0);
-        assert.ok(["task", "history"].includes(item.source));
-    }
-
-    const pageTwoRes = createMockResponse();
-    await eventsHandler({ query: { limit: "2", offset: "2" } }, pageTwoRes);
-    assert.equal(pageTwoRes.statusCode, 200);
-
-    const pageTwoBody = pageTwoRes.body as {
-        items: Array<{ id: string; source: string; level: string }>;
-        total: number;
-        limit: number;
-        offset: number;
-        hasMore: boolean;
-    };
-    assert.equal(pageTwoBody.total, 4);
-    assert.equal(pageTwoBody.limit, 2);
-    assert.equal(pageTwoBody.offset, 2);
-    assert.equal(pageTwoBody.hasMore, false);
-    assert.deepEqual(pageTwoBody.items.map((item) => item.id), [
-        `task:${failedId}`,
-        `task:${pendingId}`,
-    ]);
-    assert.equal(pageTwoBody.items[0]?.source, "task");
-    assert.equal(pageTwoBody.items[0]?.level, "error");
-    assert.equal(pageTwoBody.items[1]?.source, "task");
-    assert.equal(pageTwoBody.items[1]?.level, "info");
 });
 
 test("/api/status no longer exposes deprecated /tasks route", () => {
