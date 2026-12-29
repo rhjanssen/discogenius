@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sqliteWritePressure } from "../../database/sqlite-write-mutex.js";
-import { mediaIoLatencyEwmaMs, mediaIoWaiters } from "../commands/disk-admission.js";
+import { mediaIoLatencyEwmaMs } from "../commands/disk-admission.js";
 import { getConfigSection } from "../config/config.js";
 
 /**
@@ -62,8 +62,6 @@ export interface AdaptivePoolOptions {
   initialConcurrency?: number;
   /** Media-tier hold latency in ms (defaults to `mediaIoLatencyEwmaMs`). */
   sampleMediaLatencyMs?: () => number;
-  /** Current media-tier permit waiters (defaults to `mediaIoWaiters`). */
-  sampleMediaWaiters?: () => number;
   /** True when SQLite writer tier is under pressure (defaults to `sqliteWritePressure`). */
   isDbContended?: () => boolean;
   /** True when a foreground import is active or pending handoff. */
@@ -79,7 +77,6 @@ async function runManagedPool<T>(
     maxConcurrency: number;
     initialConcurrency: number;
     sampleMediaLatencyMs: () => number;
-    sampleMediaWaiters: () => number;
     isDbContended: () => boolean;
     isImportActive: () => boolean;
     onConcurrencyChange?: (concurrency: number) => void;
@@ -100,11 +97,10 @@ async function runManagedPool<T>(
 
   const onItemCompleted = () => {
     const latencyMs = config.sampleMediaLatencyMs();
-    const waiters = config.sampleMediaWaiters();
     const dbContended = config.isDbContended();
     const importActive = config.isImportActive();
 
-    if (latencyMs > ADAPTIVE_POOL_SLOW_MS || waiters > 0 || dbContended || importActive) {
+    if (latencyMs > ADAPTIVE_POOL_SLOW_MS || dbContended || importActive) {
       fastStreak = 0;
       const decreased = Math.max(1, Math.floor(target / 2));
       if (decreased !== target) {
@@ -191,7 +187,6 @@ export function runPool<T>(
       maxConcurrency: cap,
       initialConcurrency: cap,
       sampleMediaLatencyMs: () => 0,
-      sampleMediaWaiters: () => 0,
       isDbContended: () => false,
       isImportActive: () => false,
     },
@@ -201,9 +196,9 @@ export function runPool<T>(
 
 /**
  * AIMD adaptive worker pool: starts at `1` (cold-safe on HDD/NAS), adds `+1`
- * after 3 consecutive fast completions (`< 200ms`, 0 media waiters, no SQLite
+ * after 3 consecutive fast completions (`< 200ms`, no SQLite
  * write pressure, no active/pending import), and halves immediately
- * (`max(1, floor(c / 2))`) on slow media (`> 1000ms`), media waiters, SQLite
+ * (`max(1, floor(c / 2))`) on slow media (`> 1000ms`), SQLite
  * write pressure, or foreground import activity.
  */
 export function runAdaptivePool<T>(
@@ -218,7 +213,6 @@ export function runAdaptivePool<T>(
       maxConcurrency: options.maxConcurrency,
       initialConcurrency: options.initialConcurrency ?? 1,
       sampleMediaLatencyMs: options.sampleMediaLatencyMs ?? mediaIoLatencyEwmaMs,
-      sampleMediaWaiters: options.sampleMediaWaiters ?? mediaIoWaiters,
       isDbContended: options.isDbContended ?? (() => sqliteWritePressure()),
       isImportActive: options.isImportActive ?? (() => false),
       onConcurrencyChange: options.onConcurrencyChange,

@@ -130,8 +130,9 @@ Lock order, never inverted:
    a new folder lock while one is held, and do not take one while an I/O permit
    or the SQLite write gate is held.
 2. HDD I/O permit, only while the folder lock is held, never while the write
-   gate is held. Default limit is 1 for spinning disks. `DISCOGENIUS_HDD_IO_LIMIT`
-   clamps to 1..8.
+   gate is held. The limit starts at 1, goes up to 4 while the storage answers
+   within 150 ms, and back to 1 after an operation of more than 750 ms.
+   `DISCOGENIUS_HDD_IO_LIMIT` (1..8) fixes it.
 3. SQLite write gate. No file or network I/O inside it.
 
 Imports waiting on a folder outrank retag, rename, and rescan. The retag drops

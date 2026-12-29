@@ -1448,14 +1448,16 @@ ${orderBy}
         return true;
     }
 
-    /** Put a running command back in the queue until background work is resumed. */
+    /** Put a running command back in the queue until it may go on. */
     static pauseOwnedCommand(id: number, workerId: string): boolean {
         return this.continueOwnedCommand(id, workerId, {}, { progressPhase: "paused" });
     }
 
-    /** True when a running command must stop at its next safe point: it was cancelled, or background work is paused. */
+    /** True when a running command must stop at its next safe point: it was cancelled, background work is paused, or another goes first. */
     static stopRequested(id: number): boolean {
-        return Boolean(this.get(id)?.payload.cancelRequested) || isBackgroundWorkPaused();
+        const job = this.get(id);
+        return Boolean(job?.payload.cancelRequested) || isBackgroundWorkPaused()
+            || (job != null && CommandManager.goesBefore(job.name) !== null);
     }
 
     /** Why no completed download can be imported now. `running` tells that a command explains it. */

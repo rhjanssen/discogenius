@@ -11,8 +11,8 @@
  *    while an I/O permit, a media file lock, or the SQLite write gate is held.
  * 2. HDD I/O permit (`withHddIoPermit`). Only while a folder lock is held,
  *    and never while a media file lock or the SQLite write gate is held. Drop
- *    the permit before any write gate. Default limit is 1 (spinning disks);
- *    override with DISCOGENIUS_HDD_IO_LIMIT (clamped to 1..8). The permit is a
+ *    the permit before any write gate. The limit follows how fast the storage
+ *    answers; DISCOGENIUS_HDD_IO_LIMIT (1..8) fixes it. The permit is a
  *    ticket queue. A holder that drops it and asks again takes a new ticket. An
  *    import ranks as if it had asked IMPORT_HEAD_START tickets earlier: it
  *    passes waiting retags and rescans, yet cannot starve one that keeps waiting.
@@ -349,28 +349,20 @@ export function mediaIoLatencyEwmaMs(): number {
   return Math.max(0, Atomics.load(ints(), MEDIA_HOLD_EWMA_MS));
 }
 
-/** Current count of callers waiting for an HDD I/O permit. */
-export function mediaIoWaiters(): number {
-  return Math.max(0, Atomics.load(ints(), IO_WAITERS));
-}
-
 /**
  * Effective concurrent HDD I/O permit limit:
  * - Honors explicit `configureHddIoLimit(n)` or `DISCOGENIUS_HDD_IO_LIMIT` as a fixed cap.
- * - Otherwise scales adaptively between `1` and `min(4, maxCap)` based on
- *   `mediaHoldEwmaMs` and `IO_WAITERS`, dropping back to `1` immediately on
- *   any slow op (`> 750 ms`) or active waiter.
+ * - Otherwise goes from `1` up to `MEDIA_IO_ADAPTIVE_MAX` while the storage
+ *   answers fast, and back to `1` on any slow op. Waiters do not lower it:
+ *   with one permit there is always a waiter, also on an SSD.
  */
-export function effectiveIoLimit(maxCap = MEDIA_IO_ADAPTIVE_MAX): number {
+export function effectiveIoLimit(): number {
   const view = ints();
   const manual = Atomics.load(view, IO_MANUAL_OVERRIDE);
   if (manual > 0) return manual;
   const envLimit = explicitEnvLimit();
   if (envLimit !== null) return envLimit;
-  if (Atomics.load(view, IO_WAITERS) > 0) return 1;
-  const adaptive = Math.max(1, Atomics.load(view, IO_ADAPTIVE_LIMIT));
-  const cap = Math.min(MEDIA_IO_ADAPTIVE_MAX, Math.max(1, Math.floor(maxCap)));
-  return Math.min(adaptive, cap);
+  return Math.max(1, Atomics.load(view, IO_ADAPTIVE_LIMIT));
 }
 
 export function hddIoLimit(): number {
@@ -401,9 +393,9 @@ function recordMediaIoHold(holdMs: number): void {
     }
   }
 
-  if (ms > MEDIA_IO_SLOW_OP_MS || Atomics.load(view, IO_WAITERS) > 0) {
+  if (ms > MEDIA_IO_SLOW_OP_MS) {
     Atomics.store(view, IO_ADAPTIVE_LIMIT, 1);
-  } else if (nextEwma < MEDIA_IO_FAST_EWMA_MS && Atomics.load(view, IO_WAITERS) === 0) {
+  } else if (nextEwma < MEDIA_IO_FAST_EWMA_MS) {
     while (true) {
       const current = Math.max(1, Atomics.load(view, IO_ADAPTIVE_LIMIT));
       if (current >= MEDIA_IO_ADAPTIVE_MAX) break;
@@ -813,8 +805,6 @@ async function acquirePermit(meta: DiskAdmissionMeta, folder: string): Promise<n
       if (slot >= 0) return slot;
       if (!waiting) {
         Atomics.add(view, IO_WAITERS, 1);
-        Atomics.store(view, IO_ADAPTIVE_LIMIT, 1);
-        syncPublishedIoLimit(view);
         waiting = true;
       }
       const observed = Atomics.load(view, IO_IN_USE);
