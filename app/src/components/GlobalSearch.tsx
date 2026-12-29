@@ -1,4 +1,4 @@
-import React, { Fragment, useState, useEffect, useLayoutEffect, useRef } from "react";
+import React, { Fragment, useCallback, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
     useId,
@@ -410,6 +410,27 @@ const useStyles = makeStyles({
 
 type TabType = 'top' | 'artists' | 'albums' | 'tracks' | 'videos';
 
+function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) {
+        return false;
+    }
+    if (target.isContentEditable) {
+        return true;
+    }
+    // jsdom leaves isContentEditable undefined; inspect the nearest attribute as fallback.
+    if (typeof target.isContentEditable !== "boolean") {
+        const editableAncestor = target.closest("[contenteditable]");
+        if (editableAncestor) {
+            const attr = editableAncestor.getAttribute("contenteditable")?.toLowerCase();
+            if (attr === "" || attr === "true" || attr === "plaintext-only") {
+                return true;
+            }
+        }
+    }
+    const tagName = target.tagName.toLowerCase();
+    return tagName === "input" || tagName === "textarea" || tagName === "select";
+}
+
 interface GlobalSearchProps {
     initialQuery?: string;
 }
@@ -438,13 +459,47 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
         setSearchQuery(initialQuery.trim());
     }, [initialQuery]);
 
+    const focusSearchInput = useCallback(() => {
+        searchRef.current?.querySelector("input")?.focus();
+    }, []);
+
     // "Add an artist" elsewhere in the app starts here: this box searches the
     // MusicBrainz catalogue as well as the library.
     useEffect(() => {
-        const focusSearch = () => searchRef.current?.querySelector("input")?.focus();
-        window.addEventListener(OPEN_SEARCH_EVENT, focusSearch);
-        return () => window.removeEventListener(OPEN_SEARCH_EVENT, focusSearch);
-    }, []);
+        const handleGlobalKeyDown = (event: KeyboardEvent) => {
+            if (event.defaultPrevented) {
+                return;
+            }
+            const isSlashShortcut =
+                event.key === "/" &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey &&
+                !event.shiftKey &&
+                !isEditableTarget(event.target);
+            const isCommandKShortcut =
+                (event.ctrlKey || event.metaKey) &&
+                !event.altKey &&
+                !event.shiftKey &&
+                event.key.toLowerCase() === "k";
+            if (!isSlashShortcut && !isCommandKShortcut) {
+                return;
+            }
+            const input = searchRef.current?.querySelector("input");
+            if (!input) {
+                return;
+            }
+            event.preventDefault();
+            input.focus();
+        };
+
+        window.addEventListener(OPEN_SEARCH_EVENT, focusSearchInput);
+        window.addEventListener("keydown", handleGlobalKeyDown);
+        return () => {
+            window.removeEventListener(OPEN_SEARCH_EVENT, focusSearchInput);
+            window.removeEventListener("keydown", handleGlobalKeyDown);
+        };
+    }, [focusSearchInput]);
 
     useEffect(() => {
         if (initialQuery.trim()) {
@@ -935,7 +990,6 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
 
     // Combobox with a dialog popup: arrows move real focus between each
     // result's primary action, so the row's own buttons keep working.
-    const focusSearchInput = () => searchRef.current?.querySelector("input")?.focus();
     const resultPrimaryActions = () => Array.from(
         resultsRef.current?.querySelectorAll<HTMLElement>("[data-search-result]") ?? [],
         (entry) => entry.querySelector<HTMLElement>("button, a[href]"),
@@ -976,7 +1030,13 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
                 aria-haspopup="dialog"
                 aria-controls={isOpen ? resultsId : undefined}
                 aria-autocomplete="list"
+                aria-keyshortcuts="/ Control+k"
                 onKeyDown={(e) => {
+                    if (e.key === 'Escape' && isOpen) {
+                        e.preventDefault();
+                        setIsOpen(false);
+                        return;
+                    }
                     if (e.key === 'ArrowDown' && isOpen) {
                         const first = resultPrimaryActions()[0];
                         if (first) {
