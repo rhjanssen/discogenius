@@ -19,6 +19,8 @@ import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath
 import { resolveArtistFolderForIdentityUpdate, resolveArtistFolderForImport, resolveArtistFolderForPersistence, shouldReapplyArtistPathTemplate } from "../music/artist-paths.js";
 import { parseAudioFile, deriveQuality, deriveVideoQuality, convertToMp4, embedVideoThumbnail } from "./audioUtils.js";
 import { copyFileAtomicVerified } from "./media-file-rewrite.js";
+import { describeOtherLength } from "./audio-damage.js";
+import { rejectDeliveredOffer } from "../download/offer-availability.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat, removeEmptyParents, resolveVideoTypeSuffix, type LibraryFileStat } from "./library-files.js";
 import { type DeletionScope } from "./library-deletion-scope.js";
 import { AudioTagService, type StagedAudioTagResult } from "./audio-tag-service.js";
@@ -1790,6 +1792,26 @@ export class OrganizerService {
     return withAlbumFolders(files.map((file) => path.dirname(file)), OrganizerService.importDiskMeta(), fn);
   }
 
+  /** Throws when the downloaded audio cannot be the song its service lists. */
+  private static async refuseOtherMusic(input: {
+    provider: string | null | undefined;
+    providerId: string | null | undefined;
+    canonicalTrackMbid: string | null | undefined;
+    duration: number | null | undefined;
+  }): Promise<void> {
+    const provider = input.provider || getDefaultStreamingSource();
+    const lengths = db.prepare(`
+      SELECT source.duration_ms / 1000.0 AS source, track.length_ms / 1000.0 AS track
+      FROM ProviderItems source LEFT JOIN Tracks track ON track.mbid = ?
+      WHERE source.provider = ? AND source.entity_type = 'track' AND source.provider_id = ?
+    `).get(input.canonicalTrackMbid ?? null, provider, input.providerId ?? null) as
+      { source: number | null; track: number | null } | undefined;
+    const otherMusic = describeOtherLength({ file: input.duration, source: lengths?.source, track: lengths?.track });
+    if (!otherMusic) return;
+    await rejectDeliveredOffer(db, { provider, entityType: "track", providerId: String(input.providerId) }, otherMusic);
+    throw new Error(otherMusic);
+  }
+
   private static describeOrganizeTrackFailure(error: unknown, destFile: string): string {
     const code = (error as NodeJS.ErrnoException)?.code;
     const message = error instanceof Error ? error.message : String(error);
@@ -2814,6 +2836,8 @@ export class OrganizerService {
           statusMessage: `Importing ${trackTitle}`,
         });
 
+        await this.refuseOtherMusic({ ...canonicalIdentity, duration: metrics.duration });
+
         const stagedReplayGain = stagedFinalization.replayGainByPath.get(srcFile) ?? null;
         const stagedTagResult = stagedFinalization.tagResults.get(srcFile) ?? null;
         const fileHash = await computeFileSha256(srcFile);
@@ -3467,6 +3491,7 @@ export class OrganizerService {
         : naming.album_track_path_single;
       const trackNamingTemplate = path.join(artistFolder, trackTemplate);
       const metrics = await parseAudioFile(src);
+      await this.refuseOtherMusic({ ...canonicalIdentity, duration: metrics.duration });
       const derivedQuality = deriveQuality(ext, metrics);
         if (!metrics.codec || derivedQuality === "UNKNOWN" || isSpatialAudioQuality(derivedQuality) !== isSpatial) {
           throw new Error("Probed audio does not match the requested library slot");

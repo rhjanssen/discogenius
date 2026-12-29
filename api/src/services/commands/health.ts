@@ -1168,7 +1168,7 @@ export function collectHealthDiagnosticsSnapshot(
       }
       return {
         scope: "files.recovery", status: failures.count > 0 ? "error" : "ok",
-        message: failures.count > 0 ? `${failures.count === 1 ? "One file change was" : `${failures.count} file changes were`} cut short and could not be repaired. Tasks that change library files wait` : "No file change was cut short",
+        message: failures.count > 0 ? `${failures.count === 1 ? "One file change was" : `${failures.count} file changes were`} cut short and could not be repaired yet. Discogenius keeps trying` : "No file change was cut short",
         details: { count: failures.count },
       };
     }),

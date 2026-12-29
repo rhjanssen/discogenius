@@ -47,7 +47,7 @@ function review(file: string): Record<string, unknown> | undefined {
  * managed-file claim for junk. Identified sidecars must be owned first;
  * unresolved leftovers after settlement are eligible for removal. */
 export class LibraryCleanupJournal {
-    static hasPending(): boolean { return Boolean(db.prepare("SELECT 1 FROM LibraryCleanupJournal LIMIT 1").get()); }
+    static hasPending(): boolean { return Boolean(db.prepare("SELECT 1 FROM LibraryCleanupJournal WHERE recovery_error IS NULL LIMIT 1").get()); }
     private static get(id: string): Intent {
         const intent = db.prepare("SELECT * FROM LibraryCleanupJournal WHERE id=?").get(id) as Intent | undefined;
         if (!intent) throw new Error("Cleanup intent is missing");
@@ -121,8 +121,8 @@ export class LibraryCleanupJournal {
             options.assertOwner?.();
             this.assertRoot(intent); this.assertClaims(intent);
             this.inventoryWitness(intent.inventory_command_id,root);
-            if (this.hasPending() || db.prepare("SELECT 1 FROM FileMutationJournal LIMIT 1").get()
-                || db.prepare("SELECT 1 FROM ArtworkMutationJournal LIMIT 1").get()) throw new Error("Recover pending file mutations before cleanup");
+            if (this.hasPending() || db.prepare("SELECT 1 FROM FileMutationJournal WHERE recovery_error IS NULL LIMIT 1").get()
+                || db.prepare("SELECT 1 FROM ArtworkMutationJournal WHERE recovery_error IS NULL LIMIT 1").get()) throw new Error("Recover pending file mutations before cleanup");
             if (cleanupFileIdentity(source,root) !== intent.source_identity) throw new Error("Cleanup file changed before intent");
             db.prepare(`INSERT INTO LibraryCleanupJournal
                 (id,inventory_command_id,source_path,staged_path,root_path,root_identity,source_identity,review_id,review_snapshot)
@@ -164,7 +164,6 @@ export class LibraryCleanupJournal {
             if (stagedExists && cleanupFileIdentity(intent.staged_path,intent.root_path) !== intent.source_identity) throw new Error("Cleanup staged bytes changed");
             if (intent.phase === "prepared") {
                 if (sourceExists && cleanupFileIdentity(intent.source_path,intent.root_path) !== intent.source_identity) throw new Error("Cleanup source was replaced; cannot restore");
-                if (!sourceExists && !stagedExists) throw new Error("Both cleanup paths are missing");
                 if (stagedExists) {
                     if (!sourceExists) moveFileNoOverwrite(intent.staged_path, intent.source_path);
                     else fs.unlinkSync(intent.staged_path);
@@ -176,7 +175,7 @@ export class LibraryCleanupJournal {
                 await withSqliteWriteGate(() => db.prepare("UPDATE LibraryCleanupJournal SET recovery_error=? WHERE id=?")
                     .run(error instanceof Error ? error.message : String(error),id),"cleanup:recovery-error");
             } catch {
-                // Keep the original failure; the unsettled intent still blocks disk jobs.
+                // Keep the original failure.
             }
             throw error;
         }

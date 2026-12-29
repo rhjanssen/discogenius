@@ -151,7 +151,7 @@ test("an interrupted cleanup cannot overwrite a recreated source",async()=>{
     const intent=await prepare(),staged=journal.stage(intent);fs.writeFileSync(file,"external replacement");
     await assert.rejects(journal.recoverOne(intent),/source was replaced/);
     assert.equal(fs.readFileSync(file,"utf8"),"external replacement");assert.equal(fs.readFileSync(staged,"utf8"),"original leftover");
-    assert.equal(journal.hasPending(),true);
+    assert.equal(journal.hasPending(),false);
 });
 
 test("cleanup preview uses candidates captured by the completed root inventory",async()=>{

@@ -153,7 +153,6 @@ async function stageManagedFileDeletion(input: {
       input.storedPath,
       input.resolvedPath,
       null,
-      { liveOwner: true },
     );
     try {
       const stagedPath = await FileMutationJournal.move(intentId);

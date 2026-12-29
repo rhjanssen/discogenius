@@ -31,7 +31,7 @@ function check(scope: string, status: HealthCheckResultContract["status"], messa
 function buildStatusPayload(): SystemStatusContract {
   const okCheck = (scope: string, message = `${scope} ok`) => check(scope, "ok", message);
   const providerAuthWarning = check("providers.auth", "warning", "Deezer ARL is invalid or expired (4 downloads wait)");
-  const recoveryError = check("files.recovery", "error", "One file change was cut short and could not be repaired. Tasks that change library files wait");
+  const recoveryError = check("files.recovery", "error", "One file change was cut short and could not be repaired yet. Discogenius keeps trying");
   return {
     version: "2.27.0",
     checkedAt: "2026-11-23T00:00:00.000Z",

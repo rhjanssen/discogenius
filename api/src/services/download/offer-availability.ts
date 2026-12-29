@@ -308,6 +308,30 @@ export async function probeOfferStreamability(target: OfferFailureTarget): Promi
   }
 }
 
+function markOfferUnavailable(database: Database.Database, offer: OfferFailureTarget, detail: string): void {
+  database.prepare(`
+    UPDATE ProviderItems
+    SET availability = 'unavailable', availability_reason = ?, checked_at = ?
+    WHERE provider = ? AND entity_type = ? AND provider_id = ?
+  `).run(
+    `${CONFIRMED_UNAVAILABLE_PREFIX}${detail}`.slice(0, 500),
+    new Date().toISOString(),
+    String(offer.provider || "").trim().toLowerCase(),
+    normalizeOfferEntityType(offer.entityType),
+    String(offer.providerId || "").trim(),
+  );
+}
+
+/** The service delivered other audio than it lists, so another source has to supply the track. */
+export async function rejectDeliveredOffer(
+  database: Database.Database,
+  offer: OfferFailureTarget,
+  detail: string,
+): Promise<void> {
+  await withSqliteWriteGate(() => markOfferUnavailable(database, offer, detail), "import:offer-other-music");
+  markAcquisitionPlanningStale();
+}
+
 function commitOfferFailureProbe(
   database: Database.Database,
   input: OfferFailureTarget & { error: unknown },
@@ -352,12 +376,7 @@ function commitOfferFailureProbe(
     return base;
   }
 
-  const reason = `${CONFIRMED_UNAVAILABLE_PREFIX}${detail}`.slice(0, 500);
-  database.prepare(`
-    UPDATE ProviderItems
-    SET availability = 'unavailable', availability_reason = ?, checked_at = ?
-    WHERE provider = ? AND entity_type = ? AND provider_id = ?
-  `).run(reason, new Date().toISOString(), provider, entityType, providerId);
+  markOfferUnavailable(database, input, detail);
   if (streakKey) database.prepare("DELETE FROM config WHERE key = ?").run(streakKey);
   if (bugKey) database.prepare("DELETE FROM config WHERE key = ?").run(bugKey);
   return { ...base, markedUnavailable: true };
@@ -399,7 +418,6 @@ export async function assessOfferDownloadFailure(
     "download:offer-failure-commit",
   );
   if (committed.markedUnavailable) {
-    const { markAcquisitionPlanningStale } = await import("../music/acquisition-planning-control.js");
     markAcquisitionPlanningStale();
   }
   return committed;

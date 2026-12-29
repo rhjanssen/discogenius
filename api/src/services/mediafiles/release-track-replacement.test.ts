@@ -243,6 +243,42 @@ test("a box-set import leaves the other album's copy of the shared recording in 
   assert.notEqual(path.resolve(boxCopy.file_path), path.resolve(studioPath));
 });
 
+test("an import refuses audio of another length, keeps the file it has, and asks another source", async () => {
+  seedSharedRecordingAlbums();
+  dbModule.db.prepare("UPDATE ProviderItems SET duration_ms = 323000 WHERE entity_type = 'track' AND provider_id = ?").run(SHARED_PROVIDER_TRACK);
+  const existingPath = path.join(musicRoot, "Golden Earring", "Complete", "04 Radar Love.flac");
+  const existingId = insertTrackFile({
+    filePath: existingPath, trackMbid: "track-box-radar", releaseMbid: "rel-complete", releaseGroupMbid: "rg-complete",
+  });
+  const staging = path.join(downloadRoot, "albums", "tidal", "other-length");
+  fs.mkdirSync(staging, { recursive: true });
+  const generated = spawnSync("ffmpeg", [
+    "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000:duration=167", "-c:a", "flac",
+    path.join(staging, `${SHARED_PROVIDER_TRACK}.flac`),
+  ], { encoding: "utf8" });
+  assert.equal(generated.status, 0, generated.stderr);
+  const refresh = await import("../music/refresh-album-service.js");
+  const { refreshMetadata, refreshTracks } = refresh.RefreshAlbumService;
+  refresh.RefreshAlbumService.refreshMetadata = async () => {};
+  refresh.RefreshAlbumService.refreshTracks = async () => {};
+  try {
+    const result = await organizerModule.OrganizerService.organizeDownload({
+      type: "album", provider: "tidal", providerId: "box-release", libraryId: stereoLibrary().id, slot: "stereo",
+      downloadPath: staging, releaseGroupMbid: "rg-complete", releaseMbid: "rel-complete",
+    });
+    assert.deepEqual(result.processedTrackIds, []);
+    assert.deepEqual(result.trackGaps?.map((gap) => gap.cause), ["Other music: the file lasts 167 s, the song 323 s"]);
+  } finally {
+    Object.assign(refresh.RefreshAlbumService, { refreshMetadata, refreshTracks });
+  }
+  assert.equal(fs.readFileSync(existingPath, "utf8"), "already-in-library");
+  assert.ok(dbModule.db.prepare("SELECT 1 FROM TrackFiles WHERE id = ?").get(existingId));
+  assert.deepEqual(
+    dbModule.db.prepare("SELECT availability, availability_reason FROM ProviderItems WHERE entity_type = 'track' AND provider_id = ?").get(SHARED_PROVIDER_TRACK),
+    { availability: "unavailable", availability_reason: "Confirmed unavailable: Other music: the file lasts 167 s, the song 323 s" },
+  );
+});
+
 test("a stored path that is the new file under another spelling is forgotten, not deleted", () => {
   const folder = path.join(musicRoot, "Racoon", "Liverpool Rain (2011)");
   fs.mkdirSync(folder, { recursive: true });

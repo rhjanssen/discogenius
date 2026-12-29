@@ -14,7 +14,9 @@ import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { acquisitionProfileSlot, buildAcquisitionDownloadCommand, type AcquisitionDownloadCommand } from "../music/acquisition-download-command.js";
 import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
 import { probeAudioStreamMetrics } from "./audioUtils.js";
+import { describeOtherLength } from "./audio-damage.js";
 import { streamingProviderManager } from "../providers/index.js";
+import { baseComparableTitle, normalizeComparableText, providerTrackComparableTitle, stringSimilarity, versionQualifierSignature } from "./import-matching-utils.js";
 import { comesFromAnotherArtist } from "../metadata/derivative-release.js";
 
 export type UpgradeDetail = {
@@ -144,6 +146,7 @@ type UpgradeContext = {
     selectAlbumStereoFallback: Database.Statement;
     selectAcceptedSource: Database.Statement;
     selectTrackLengths: Database.Statement;
+    selectSourceNames: Database.Statement;
 
     countProviderAlbumTracksStmt: Database.Statement;
     selectWaitingQueueStmt: Database.Statement;
@@ -415,9 +418,28 @@ function resolveWinningTrack(
 const OTHER_LENGTH_SECONDS = 5;
 const SAME_LENGTH_SECONDS = 3;
 
+/** The service names another song, or a remix or performance that MusicBrainz does not mention. */
+function namesOtherMusic(names: {
+    title: string;
+    version: string | null;
+    trackTitle: string | null;
+    recordingTitle: string;
+    editionTitle: string;
+    disambiguation: string | null;
+}): boolean {
+    const source = providerTrackComparableTitle(names);
+    const titles = [names.trackTitle, names.recordingTitle].filter((title): title is string => Boolean(title));
+    const sameSong = titles.some((title) => baseComparableTitle(title) === baseComparableTitle(source)
+        || stringSimilarity(normalizeComparableText(title), normalizeComparableText(source)) >= 0.55);
+    if (!sameSong) return true;
+    return versionQualifierSignature(source) !== ""
+        && [...titles, names.editionTitle, names.disambiguation && `(${names.disambiguation})`].every((name) => versionQualifierSignature(name) === "");
+}
+
 /**
- * Why a file is not the music of its track, or null. A file from a source that
- * is still accepted for the recording is left alone, so a replacement is final.
+ * Why a file is not the music of its track, or null. A file as long as its
+ * source lists, from a source still accepted for the recording, is left alone,
+ * so a replacement is final.
  */
 function describeOtherMusic(
     row: UpgradeCandidateRow,
@@ -428,15 +450,23 @@ function describeOtherMusic(
     context: UpgradeContext,
 ): string | null {
     const sourceId = row.file_provider_item_id;
-    if (sourceId == null || sourceId === winningTrack.provider_item_id || recordingId == null || editionId == null) return null;
+    if (sourceId == null || recordingId == null || editionId == null) return null;
+    // The import checks the length too, and marks the source when it delivers this again.
+    const own = context.selectTrackLengths.get(trackId, sourceId) as { track: number | null; source: number | null } | undefined;
+    const otherLength = describeOtherLength({ file: row.current_duration, source: own?.source, track: own?.track });
+    if (otherLength) return otherLength;
+
+    if (sourceId === winningTrack.provider_item_id) return null;
     if (context.selectAcceptedSource.get(sourceId, recordingId)) return null;
 
-    const lengths = context.selectTrackLengths.get(winningTrack.provider_item_id, trackId) as { track: number; source: number } | undefined;
-    if (lengths && Number(row.current_duration) > 0
+    const lengths = context.selectTrackLengths.get(trackId, winningTrack.provider_item_id) as { track: number | null; source: number | null } | undefined;
+    if (lengths?.track && lengths.source && Number(row.current_duration) > 0
         && Math.abs(Number(row.current_duration) - lengths.track) > OTHER_LENGTH_SECONDS
         && Math.abs(lengths.source - lengths.track) <= SAME_LENGTH_SECONDS) {
         return `Other music: the file lasts ${Math.round(Number(row.current_duration))} s, the track ${Math.round(lengths.track)} s`;
     }
+    const names = context.selectSourceNames.get(recordingId, editionId, trackId, sourceId) as Parameters<typeof namesOtherMusic>[0] | undefined;
+    if (names && namesOtherMusic(names)) return `Other music: the file is "${providerTrackComparableTitle(names)}"`;
     return comesFromAnotherArtist(db, sourceId, editionId) ? "Other music: the file comes from another artist's release" : null;
 }
 
@@ -895,8 +925,17 @@ export class UpgraderService {
             `),
             selectTrackLengths: db.prepare(`
                 SELECT track.length_ms / 1000.0 AS track, source.duration_ms / 1000.0 AS source
-                FROM Tracks track JOIN ProviderItems source ON source.id = ?
-                WHERE track.id = ? AND track.length_ms > 0 AND source.duration_ms > 0
+                FROM ProviderItems source LEFT JOIN Tracks track ON track.id = ?
+                WHERE source.id = ?
+            `),
+            selectSourceNames: db.prepare(`
+                SELECT source.title, source.version, track.title AS trackTitle, edition.title AS editionTitle,
+                    recording.title AS recordingTitle, recording.disambiguation
+                FROM ProviderItems source
+                JOIN Recordings recording ON recording.id = ?
+                JOIN AlbumEditions edition ON edition.id = ?
+                LEFT JOIN Tracks track ON track.id = ?
+                WHERE source.id = ?
             `),
             selectWaitingQueueStmt: db.prepare(`
                 SELECT id

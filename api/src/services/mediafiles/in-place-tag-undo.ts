@@ -352,7 +352,8 @@ async function recoverOne(id: string, options: { abandonedOnly?: boolean } = {})
   await withAlbumFolder(path.dirname(intent.filePath), meta, async () => {
     await withHddIoPermit(meta, async () => {
       if (!fs.existsSync(intent.filePath)) {
-        throw new Error(`In-place tag target is missing: ${intent.filePath}`);
+        discardInPlaceUndo(intent.id, intent.filePath);
+        return;
       }
       const matchesPre = regionMatches(intent.filePath, intent.offset, intent.originalSize, intent.length, intent.preImageSha256);
       const matchesPost = intent.phase === "verified"

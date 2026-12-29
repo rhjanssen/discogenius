@@ -1627,7 +1627,7 @@ test('live-owned FMJ and artwork intents during ApplyCuration do not block Impor
     const curationId = CommandQueueManager.push(CommandNames.ApplyCuration, {});
     claim(curationId, 'curation-owner', new Date());
 
-    const liveFmjId = await FileMutationJournal.prepare('TrackFiles', fileId, source, source, target, { liveOwner: true });
+    const liveFmjId = await FileMutationJournal.prepare('TrackFiles', fileId, source, source, target);
     try {
         assert.equal(
             FileMutationJournal.hasPending({ ignoreLiveOwners: true }),
@@ -1737,6 +1737,7 @@ test('unowned FMJ and artwork intents still block ImportDownload, importBlocker,
     `).run(source, workDir).lastInsertRowid);
 
     const abandonedFmjId = await FileMutationJournal.prepare('TrackFiles', fileId, source, source, target);
+    FileMutationJournal.releaseLiveOwner(abandonedFmjId);
     try {
         assert.equal(FileMutationJournal.hasPending({ ignoreLiveOwners: true }), true);
         assert.equal(CommandManager.canStartCommand(CommandNames.ImportDownload).canStart, false);
