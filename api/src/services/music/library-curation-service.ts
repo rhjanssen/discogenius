@@ -512,9 +512,13 @@ export class LibraryCurationService {
         LIMIT 1
       `).get(libraryId, jsonList(uncheckedIds), PROVIDER_TRACK_MATCHER_VERSION) !== undefined;
     }
-    const excludeKnownSql = knownStaleEditionIds.size > 0
+    const knownStaleIds = Array.from(knownStaleEditionIds);
+    const excludeKnownSql = knownStaleIds.length > 0
       ? ` AND monitored.edition_id NOT IN ${SQL_JSON_LIST}`
       : "";
+    const params = knownStaleIds.length > 0
+      ? [libraryId, jsonList(knownStaleIds), PROVIDER_TRACK_MATCHER_VERSION]
+      : [libraryId, PROVIDER_TRACK_MATCHER_VERSION];
     return this.db.prepare(`
       SELECT 1
       FROM LibraryEditions monitored
@@ -537,11 +541,7 @@ export class LibraryCurationService {
           WHERE track.album_edition_id = monitored.edition_id
         )
       LIMIT 1
-    `).get(
-      libraryId,
-      ...(knownStaleEditionIds.size > 0 ? [jsonList([...knownStaleEditionIds])] : []),
-      PROVIDER_TRACK_MATCHER_VERSION,
-    ) !== undefined;
+    `).get(...params) !== undefined;
   }
 
   /**
