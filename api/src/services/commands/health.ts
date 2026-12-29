@@ -466,7 +466,10 @@ function parseSqliteTimestamp(value: string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCheckResult {
+function collectCommandQueueCheck(
+  runtime: RuntimeDiagnosticsSnapshot,
+  getSupersededAlbumFailureIds7d: () => number[],
+): HealthCheckResult {
   try {
     const active = db.prepare(`
       SELECT
@@ -485,9 +488,9 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
       oldest_eligible_created_at: string | null;
     };
     const commandNames = Object.values(CommandNames);
-    const supersededIds24h = findSupersededAlbumFailureIds("-24 hours");
-    const supersededClause24h = supersededIds24h.length > 0
-      ? `OR f.id IN (${supersededIds24h.map(() => "?").join(", ")})`
+    const supersededIds = getSupersededAlbumFailureIds7d();
+    const supersededClause = supersededIds.length > 0
+      ? `OR f.id IN (${supersededIds.map(() => "?").join(", ")})`
       : "";
     const failed = db.prepare(`
       SELECT COUNT(*) AS count
@@ -508,9 +511,9 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
                 AND ${SUPERSEDED_AFTER_SQL}
             )
           )
-          ${supersededClause24h}
+          ${supersededClause}
         )
-    `).get(...commandNames, ...supersededIds24h) as { count: number };
+    `).get(...commandNames, ...supersededIds) as { count: number };
 
     const queued = Number(active.queued) || 0;
     const started = Number(active.started) || 0;
@@ -711,7 +714,7 @@ function collectScheduledTaskCheck(runtime: RuntimeDiagnosticsSnapshot): HealthC
   }
 }
 
-function collectImportCheck(): HealthCheckResult {
+function collectImportCheck(getSupersededAlbumFailureIds7d: () => number[]): HealthCheckResult {
   const staleImportMs = readNumberEnv("DISCOGENIUS_IMPORT_STALE_MS", 2 * 60 * 60_000, 60_000);
   const importCommandNames = [
     "ImportDownload",
@@ -723,7 +726,7 @@ function collectImportCheck(): HealthCheckResult {
   const placeholders = importCommandNames.map(() => "?").join(", ");
 
   try {
-    const supersededIds7d = findSupersededAlbumFailureIds("-7 days");
+    const supersededIds7d = getSupersededAlbumFailureIds7d();
     const supersededClause7d = supersededIds7d.length > 0
       ? `OR f.id IN (${supersededIds7d.map(() => "?").join(", ")})`
       : "";
@@ -1106,9 +1109,16 @@ export function collectHealthDiagnosticsSnapshot(
   ]);
   const lastDeepResult = options.deepResult ?? readLastDeepHealthResult();
   const deepCheck = deepHealthCheckResult(lastDeepResult);
-  const commandQueueCheck = collectCommandQueueCheck(runtime);
+  let cachedSupersededAlbumFailureIds7d: number[] | null = null;
+  const getSupersededAlbumFailureIds7d = (): number[] => {
+    if (cachedSupersededAlbumFailureIds7d === null) {
+      cachedSupersededAlbumFailureIds7d = findSupersededAlbumFailureIds("-7 days");
+    }
+    return cachedSupersededAlbumFailureIds7d;
+  };
+  const commandQueueCheck = collectCommandQueueCheck(runtime, getSupersededAlbumFailureIds7d);
   const scheduledTaskCheck = collectScheduledTaskCheck(runtime);
-  const importCheck = collectImportCheck();
+  const importCheck = collectImportCheck(getSupersededAlbumFailureIds7d);
   const providerAuth = readProviderAuthRows();
   const providerAuthCheck = providerAuthCheckFrom(providerAuth);
 
