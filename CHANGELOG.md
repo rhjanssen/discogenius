@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- An artist now has clear states, in the colours Lidarr uses: active or ended, complete or incomplete, and what the app does for them: all releases, only new releases, or nothing.
+- "Remove from library" on the artist page takes an artist out, with every album and video that is only there because of them, and with their files only when you ask for it.
+- An album that is not monitored because its songs are on other albums is marked Redundant on the artist page, with the album that replaces it.
+
+### Changed
+
+- Unmonitoring an artist leaves every album and file as it is, also with "Remove unmonitored files" on. Nothing is added, searched, upgraded or cleaned up for them any more; an album you choose yourself is still fetched.
+- "Only new releases" means what came out since you added the artist.
+- The artists page shows everyone in the library, also those you no longer monitor.
+- Following a playlist answers at once; its music is looked up in the background.
+- `GET /health` tells only the name and status of each service, no account details.
+
+### Fixed
+
+- Audio that is not the song (another recording, a preview of 15 seconds, the sound of a music video) is refused at import, and another source is tried. Files like that in the library are replaced when a right source is found.
+- One interrupted file change no longer holds up every download.
+- The clean-up only removes files it knows, and leaves music it does not recognise.
+- One broken Apple Music track no longer pauses every Apple Music download.
+
+### Removed
+
+- One-time repair code that ran at every start.
+
 ## [2.62.0] - 2026-12-29
 
 ### Added
