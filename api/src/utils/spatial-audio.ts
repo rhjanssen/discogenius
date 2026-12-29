@@ -29,12 +29,3 @@ export function isSpatialAudioQuality(value: unknown): boolean {
     return EXACT_SPATIAL_QUALITY_TAGS.has(normalized)
         || SPATIAL_QUALITY_MARKERS.some((marker) => normalized.includes(marker));
 }
-
-export function hasSpatialAudioQuality(values: Iterable<unknown>): boolean {
-    for (const value of values) {
-        if (isSpatialAudioQuality(value)) {
-            return true;
-        }
-    }
-    return false;
-}

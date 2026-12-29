@@ -1,6 +1,7 @@
 import { leftJoinSelectedPlanSql } from "./selected-plan-sql.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import type { MissingEditionContract, MissingEditionsResponseContract, MissingReason } from "../../contracts/wanted.js";
+import { jsonList } from "../../utils/sql-id-list.js";
 import { CommandNames } from "../commands/command-names.js";
 import { albumCoverLocalUrl, imageContainerFromImagesColumn } from "../metadata/media-cover-service.js";
 import { acquisitionProfileSlot } from "./acquisition-download-command.js";
@@ -37,11 +38,48 @@ type MissingRow = {
 const MAX_WALK = 3000;
 
 function loadMissingRows(ids: number[]): MissingRow[] {
+  if (ids.length === 0) return [];
   const rows = db.prepare(`
+    WITH track_flags AS MATERIALIZED (
+      SELECT
+        wanted.key AS sort_key,
+        monitored.id AS monitored_id,
+        plan.id AS plan_id,
+        plan.provider AS provider,
+        track.track_id,
+        CASE
+          WHEN track.track_id IS NULL THEN 0
+          WHEN ${HAS_NO_FILE} THEN 1
+          ELSE 0
+        END AS is_missing,
+        CASE
+          WHEN track.track_id IS NOT NULL AND planned.track_id IS NOT NULL THEN 1
+          ELSE 0
+        END AS is_planned
+      FROM json_each(?) wanted
+      JOIN LibraryEditions monitored ON monitored.id = wanted.value
+      ${leftJoinSelectedPlanSql("monitored")}
+      LEFT JOIN TrackLibraryIndex track ON track.album_edition_id = monitored.edition_id
+      LEFT JOIN AcquisitionPlanTracks planned
+        ON planned.plan_id = plan.id
+       AND planned.track_id = track.track_id
+    ),
+    track_counts AS (
+      SELECT
+        sort_key,
+        monitored_id,
+        plan_id,
+        provider,
+        COUNT(track_id) AS total_tracks,
+        SUM(is_missing) AS missing_tracks,
+        SUM(CASE WHEN is_missing = 1 AND is_planned = 1 THEN 1 ELSE 0 END) AS available_tracks
+      FROM track_flags
+      GROUP BY sort_key, monitored_id
+    )
     SELECT
       monitored.id,
-      plan.id AS plan_id,
-      plan.provider,
+      counts.plan_id,
+      counts.provider,
       album.mbid AS album_mbid,
       album.title,
       edition.title AS edition_title,
@@ -50,43 +88,75 @@ function loadMissingRows(ids: number[]): MissingRow[] {
       album.first_release_date AS release_date,
       library.name AS library_name,
       profile.allowed_source_formats,
-      (SELECT COUNT(*) ${EDITION_TRACKS}) AS total_tracks,
-      (SELECT COUNT(*) ${EDITION_TRACKS} AND ${HAS_NO_FILE}) AS missing_tracks,
-      (SELECT COUNT(*) ${EDITION_TRACKS} AND ${HAS_NO_FILE} AND EXISTS (
-        SELECT 1 FROM AcquisitionPlanTracks planned WHERE planned.plan_id = plan.id AND planned.track_id = track.track_id
-      )) AS available_tracks,
+      counts.total_tracks,
+      counts.missing_tracks,
+      counts.available_tracks,
       queue.id AS queue_id,
       queue.command_id IS NOT NULL AS queue_started
-    FROM json_each(?) wanted
-    JOIN LibraryEditions monitored ON monitored.id = wanted.value
+    FROM track_counts counts
+    JOIN LibraryEditions monitored ON monitored.id = counts.monitored_id
     JOIN Libraries library ON library.id = monitored.library_id
     JOIN quality_profiles profile ON profile.id = library.quality_profile_id
     JOIN AlbumEditions edition ON edition.id = monitored.edition_id
     JOIN Albums album ON album.id = edition.release_group_id
     LEFT JOIN ArtistMetadata artist ON artist.id = album.artist_metadata_id
-    ${leftJoinSelectedPlanSql("monitored")}
     LEFT JOIN DownloadQueue queue ON queue.id = (
       SELECT waiting.id FROM DownloadQueue waiting
       WHERE waiting.library_id = monitored.library_id AND waiting.edition_id = monitored.edition_id
       ORDER BY waiting.command_id IS NULL, waiting.id
       LIMIT 1
     )
-    ORDER BY wanted.key
-  `).all(JSON.stringify(ids)) as MissingRow[];
+    ORDER BY counts.sort_key
+  `).all(jsonList(ids)) as MissingRow[];
   return rows;
 }
 
-function lastDownloadError(planId: number): string | null {
-  const row = db.prepare(`
-    SELECT status, error FROM commands
-    WHERE name = ? AND status IN ('failed', 'completed', 'cancelled') AND ref_id = ?
-    ORDER BY id DESC LIMIT 1
-  `).get(CommandNames.DownloadAlbum, `acquisition-plan:${planId}`) as { status: string; error: string | null } | undefined;
-  return row?.status === "failed" ? row.error || "The download failed" : null;
+function loadLastDownloadErrors(planIds: number[]): Map<number, string> {
+  const uniquePlanIds = Array.from(new Set(planIds));
+  if (uniquePlanIds.length === 0) return new Map();
+
+  const planIdByRef = new Map<string, number>();
+  const refIds: string[] = [];
+  for (const planId of uniquePlanIds) {
+    const refId = `acquisition-plan:${planId}`;
+    planIdByRef.set(refId, planId);
+    refIds.push(refId);
+  }
+
+  const rows = db.prepare(`
+    WITH latest_ids AS (
+      SELECT
+        refs.value AS ref_id,
+        (
+          SELECT MAX(c.id)
+          FROM commands c INDEXED BY idx_commands_name_status_ref_id
+          WHERE c.name = ?
+            AND c.status IN ('failed', 'completed', 'cancelled')
+            AND c.ref_id = refs.value
+        ) AS latest_id
+      FROM json_each(?) refs
+    )
+    SELECT c.ref_id, c.status, c.error
+    FROM latest_ids
+    JOIN commands c ON c.id = latest_ids.latest_id
+  `).all(CommandNames.DownloadAlbum, jsonList(refIds)) as Array<{
+    ref_id: string;
+    status: string;
+    error: string | null;
+  }>;
+
+  const errors = new Map<number, string>();
+  for (const row of rows) {
+    if (row.status !== "failed") continue;
+    const planId = planIdByRef.get(row.ref_id);
+    if (planId !== undefined) {
+      errors.set(planId, row.error || "The download failed");
+    }
+  }
+  return errors;
 }
 
-function toContract(row: MissingRow): MissingEditionContract {
-  const error = row.queue_id == null && row.plan_id != null ? lastDownloadError(row.plan_id) : null;
+function toContract(row: MissingRow, error: string | null): MissingEditionContract {
   let reason: MissingReason = "available";
   if (row.queue_id != null) reason = row.queue_started ? "downloading" : "queued";
   else if (error) reason = "failed";
@@ -144,7 +214,19 @@ export function listMissingEditions(options: { limit: number; offset: number; in
     position += 1;
     if (missing) found.push(id);
   }
-  return { items: loadMissingRows(found).map(toContract), hasMore, nextOffset: position };
+  const rows = loadMissingRows(found);
+  const planIds = rows
+    .filter((row): row is MissingRow & { plan_id: number } => row.queue_id == null && row.plan_id != null)
+    .map((row) => row.plan_id);
+  const lastErrors = loadLastDownloadErrors(planIds);
+  return {
+    items: rows.map((row) => toContract(
+      row,
+      row.queue_id == null && row.plan_id != null ? (lastErrors.get(row.plan_id) ?? null) : null,
+    )),
+    hasMore,
+    nextOffset: position,
+  };
 }
 
 /** Queues the download of one monitored edition in its own library. What is monitored stays as it is. */

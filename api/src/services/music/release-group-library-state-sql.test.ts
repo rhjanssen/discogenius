@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  ARTIST_WANTED_RELEASE_GROUPS_SQL,
   CURATED_LIBRARY_RELEASE_GROUPS_SQL,
   pagedReleaseGroupIdsSql,
   planQualityExpression,
@@ -9,14 +8,15 @@ import {
 } from "./release-group-library-state-sql.js";
 
 test("library-state CTE ranks only the caller's wanted groups and defers headline quality", () => {
-  const sql = releaseGroupLibraryStateCte(ARTIST_WANTED_RELEASE_GROUPS_SQL);
+  const sql = releaseGroupLibraryStateCte(CURATED_LIBRARY_RELEASE_GROUPS_SQL);
+  const rankedCte = sql.slice(sql.indexOf("ranked_library_state AS MATERIALIZED"));
 
   assert.match(sql, /wanted_groups AS MATERIALIZED/);
-  assert.match(sql, /FROM wanted_groups/);
-  assert.match(sql, /ArtistReleaseGroups/);
-  assert.match(sql, /selected_plan_id/);
+  assert.match(sql, /SELECT DISTINCT library_group\.release_group_id AS id/);
+  assert.match(rankedCte, /FROM wanted_groups\s+CROSS JOIN LibraryAlbums library_group/);
+  assert.match(rankedCte, /selected_plan_id/);
   assert.doesNotMatch(sql, /AcquisitionPlanTracks/);
-  assert.doesNotMatch(sql, /FROM LibraryAlbums library_group\s+JOIN Libraries/);
+  assert.doesNotMatch(rankedCte, /FROM LibraryAlbums library_group\s+JOIN Libraries/);
 });
 
 test("headline quality is a per-plan expression for the outer page rows", () => {
