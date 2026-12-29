@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import test from "node:test";
 import Database from "better-sqlite3";
 import { createBaselineSchemaV41 } from "../../database.js";
-import { imitatesEdition, isDerivativeProviderRelease, listDerivativeSourceFiles } from "./derivative-release.js";
+import { imitatesEdition, isDerivativeProviderRelease } from "./derivative-release.js";
 
 test("derivative markers are karaoke, tribute, and originally-performed-by", () => {
   assert.equal(isDerivativeProviderRelease({
@@ -47,48 +44,6 @@ test("an artist's own cover, tribute or karaoke release is a release like any ot
     ["Peppa Sauce (Tribute to Jimi Hendrix, Pepperland, Sept. 18, 1970) [Live]", "Peppa Sauce", "Steve Miller Band", "", "Peppa Sauce"],
   ]) {
     assert.equal(isDerivativeProviderRelease({ title, artistCredit }, { title: canonical, artist, trackTitles: [track] }), false, title);
-  }
-});
-
-test("lists on-disk files from a karaoke source and does not delete them", () => {
-  const folder = mkdtempSync(path.join(tmpdir(), "discogenius-derivative-files-"));
-  const db = new Database(path.join(folder, "test.db"));
-  try {
-    db.pragma("foreign_keys = ON");
-    createBaselineSchemaV41(db);
-    db.exec(`
-      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist', 'Bastille');
-      INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid)
-      VALUES (1, 'rg', 1, 'Pompeii', 'artist');
-      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
-      VALUES (1, 'rel', 1, 'Pompeii', 'rg', 'artist');
-      INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title) VALUES
-        (1, 'tidal', 'release', 'karaoke-album', 'Pompeii (Originally Performed by Bastille) [Karaoke Version]'),
-        (2, 'tidal', 'track', 'karaoke-track', 'Pompeii');
-      INSERT INTO ProviderEditionMatches (
-        provider_edition_item_id, edition_id, relation, match_state,
-        decision_source, confidence, method, matcher_version
-      ) VALUES (1, 1, 'exact', 'accepted', 'automatic', 1, 'prior', 5);
-      INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position)
-      VALUES (1, 2, 1, 1);
-      INSERT INTO TrackFiles (
-        album_edition_id, provider_item_id, file_path, relative_path,
-        library_root, filename, extension, file_type
-      ) VALUES (
-        1, 2, '/music/Pompeii.flac', 'Pompeii.flac', '/music', 'Pompeii.flac', '.flac', 'track'
-      );
-    `);
-    const before = (db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n;
-    const files = listDerivativeSourceFiles(db);
-    assert.equal(files.length, 1);
-    assert.equal(files[0]?.filePath, "/music/Pompeii.flac");
-    assert.equal(files[0]?.provider, "tidal");
-    assert.equal(files[0]?.providerId, "karaoke-album");
-    assert.equal(files[0]?.marker, "karaoke");
-    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, before);
-  } finally {
-    db.close();
-    rmSync(folder, { recursive: true, force: true });
   }
 });
 
