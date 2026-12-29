@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.63.0] - 2026-12-30
+
 ### Added
 
 - An artist now has clear states, as in Lidarr and Sonarr: active or ended, complete or incomplete, and what the app does for them: all releases, only new releases, or nothing.
