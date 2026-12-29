@@ -344,7 +344,7 @@ test("reading a playlist batches recording resolution and skips same-artist scan
   let sameArtistQueries = 0;
   Database.prototype.prepare = function (this: InstanceType<typeof Database>, sql: string) {
     prepareCount += 1;
-    if (/FROM\s+ArtistMetadata\s+artist[\s\S]*RecordingArtistCredits/i.test(sql)) sameArtistQueries += 1;
+    if (/(?:FROM|JOIN)\s+ArtistMetadata\s+artist[\s\S]*RecordingArtistCredits/i.test(sql)) sameArtistQueries += 1;
     return originalPrepare.call(this, sql);
   } as typeof Database.prototype.prepare;
 
@@ -518,5 +518,206 @@ test("relinkUnresolvedPlaylistTracks persists newly resolved NULL recording_ids 
     );
   } finally {
     db.prepare("DELETE FROM Playlists WHERE id = ?").run(pl.id);
+  }
+});
+
+test("resolving a playlist with >= 3 distinct unresolved artists batches same-artist lookup into <= 1 query", async () => {
+  const { default: Database } = await import("better-sqlite3");
+  const { getPlaylist } = await import("../../services/music/playlist-service.js");
+
+  const a1 = mbid(1).replace(/00$/, "a1");
+  const a2 = mbid(2).replace(/00$/, "a2");
+  const a3 = mbid(3).replace(/00$/, "a3");
+  const rg1 = mbid(1).replace(/00$/, "b1");
+  const rg2 = mbid(2).replace(/00$/, "b2");
+  const rg3 = mbid(3).replace(/00$/, "b3");
+  const ed1 = mbid(1).replace(/00$/, "c1");
+  const ed2 = mbid(2).replace(/00$/, "c2");
+  const ed3 = mbid(3).replace(/00$/, "c3");
+  const recAlpha = mbid(1).replace(/00$/, "d1");
+  const recAlphaLive = mbid(1).replace(/00$/, "d2");
+  const recBeta = mbid(2).replace(/00$/, "d3");
+  const recBetaOffLen = mbid(2).replace(/00$/, "d4");
+  const recGamma = mbid(3).replace(/00$/, "d5");
+
+  seedCanonicalAlbum(db, {
+    artistMbid: a1, artistName: "Alpha Band", releaseGroupMbid: rg1, releaseMbid: ed1, title: "Alpha LP",
+    tracks: [
+      { trackMbid: mbid(1).replace(/00$/, "e1"), recordingMbid: recAlpha, title: "Alpha Song", position: 1 },
+      { trackMbid: mbid(1).replace(/00$/, "e2"), recordingMbid: recAlphaLive, title: "Alpha Song (live)", position: 2 },
+    ],
+  });
+  seedCanonicalAlbum(db, {
+    artistMbid: a2, artistName: "Beta Band", releaseGroupMbid: rg2, releaseMbid: ed2, title: "Beta LP",
+    tracks: [
+      { trackMbid: mbid(2).replace(/00$/, "e3"), recordingMbid: recBeta, title: "Beta Song", position: 1 },
+      { trackMbid: mbid(2).replace(/00$/, "e4"), recordingMbid: recBetaOffLen, title: "Beta Off Length", position: 2 },
+    ],
+  });
+  seedCanonicalAlbum(db, {
+    artistMbid: a3, artistName: "Gamma Band", releaseGroupMbid: rg3, releaseMbid: ed3, title: "Gamma LP",
+    tracks: [
+      { trackMbid: mbid(3).replace(/00$/, "e5"), recordingMbid: recGamma, title: "Gamma Song", position: 1 },
+    ],
+  });
+  db.prepare("UPDATE Recordings SET length_ms = 200000 WHERE mbid IN (?, ?)").run(recAlpha, recAlphaLive);
+  db.prepare("UPDATE Recordings SET length_ms = 240000 WHERE mbid = ?").run(recBeta);
+  db.prepare("UPDATE Recordings SET length_ms = 260000 WHERE mbid = ?").run(recBetaOffLen);
+  db.prepare("UPDATE Recordings SET length_ms = 320000 WHERE mbid = ?").run(recGamma);
+  for (const [artistName, recMbids] of [
+    ["Alpha Band", [recAlpha, recAlphaLive]],
+    ["Beta Band", [recBeta, recBetaOffLen]],
+    ["Gamma Band", [recGamma]],
+  ] as const) {
+    for (const recMbid of recMbids) {
+      db.prepare(`
+        INSERT OR IGNORE INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name)
+        SELECT recording.id, artist.id, 0, artist.name
+        FROM Recordings recording, ArtistMetadata artist
+        WHERE recording.mbid = ? AND artist.name = ?
+      `).run(recMbid, artistName);
+    }
+  }
+
+  tracks = () => [
+    listed("Alpha Song", "alpha band", { providerId: "p-batch-u1", duration: 200 }),
+    listed("Beta Off Length", "Beta Band", { providerId: "p-batch-u2", duration: 240 }),
+    listed("Beta Song", "BETA BAND", { providerId: "p-batch-u3", duration: 240 }),
+    listed("Gamma Song", "Gamma Band", { providerId: "p-batch-u4", duration: 320 }),
+  ];
+
+  const originalPrepare = Database.prototype.prepare;
+  let sameArtistExecutions = 0;
+  const sameArtistSqls: string[] = [];
+  Database.prototype.prepare = function (this: InstanceType<typeof Database>, sql: string) {
+    const stmt = originalPrepare.call(this, sql);
+    if (/(?:FROM|JOIN)\s+ArtistMetadata\b[\s\S]*RecordingArtistCredits/i.test(sql)) {
+      sameArtistSqls.push(sql);
+      const origAll = stmt.all as (...params: unknown[]) => unknown[];
+      stmt.all = ((...args: unknown[]) => {
+        sameArtistExecutions += 1;
+        return origAll.apply(stmt, args);
+      }) as typeof stmt.all;
+    }
+    return stmt;
+  } as typeof Database.prototype.prepare;
+
+  try {
+    const detail = await getPlaylist({ provider: "test-service", category: "mix", listId: "mix:1" });
+    assert.equal(sameArtistExecutions, 1, `expected <= 1 batched ArtistMetadata/RecordingArtistCredits query execution, got ${sameArtistExecutions}`);
+    assert.match(sameArtistSqls[0] ?? "", /INDEXED BY idx_artist_metadata_name/i);
+    assert.deepEqual(
+      detail.tracks.map(({ title, state, albumMbid }) => [title, state, albumMbid]),
+      [
+        ["Alpha Song", "available", rg1],
+        ["Beta Off Length", "unknown", null],
+        ["Beta Song", "available", rg2],
+        ["Gamma Song", "available", rg3],
+      ],
+    );
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+    db.prepare("DELETE FROM RecordingArtistCredits WHERE recording_id IN (SELECT id FROM Recordings WHERE mbid IN (?, ?, ?, ?, ?))")
+      .run(recAlpha, recAlphaLive, recBeta, recBetaOffLen, recGamma);
+    db.prepare("DELETE FROM Tracks WHERE recording_mbid IN (?, ?, ?, ?, ?)").run(recAlpha, recAlphaLive, recBeta, recBetaOffLen, recGamma);
+    db.prepare("DELETE FROM Recordings WHERE mbid IN (?, ?, ?, ?, ?)").run(recAlpha, recAlphaLive, recBeta, recBetaOffLen, recGamma);
+    db.prepare("DELETE FROM AlbumEditions WHERE mbid IN (?, ?, ?)").run(ed1, ed2, ed3);
+    db.prepare("DELETE FROM Albums WHERE mbid IN (?, ?, ?)").run(rg1, rg2, rg3);
+    db.prepare("DELETE FROM ArtistMetadata WHERE mbid IN (?, ?, ?)").run(a1, a2, a3);
+  }
+});
+
+test("playlist-service ignores files and edition monitoring in disabled libraries", async () => {
+  const { getPlaylist } = await import("../../services/music/playlist-service.js");
+  const stereoLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  const spatialLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Spatial'").get() as { id: number };
+  assert.equal(
+    db.prepare("SELECT enabled FROM Libraries WHERE id = ?").pluck().get(spatialLibrary.id),
+    0,
+    "Spatial library must be disabled by default in test fixture",
+  );
+
+  const disabledRg = mbid(4).replace(/00$/, "f1");
+  const disabledEd = mbid(4).replace(/00$/, "f2");
+  const disabledRec = mbid(4).replace(/00$/, "f3");
+  const disabledTrk = mbid(4).replace(/00$/, "f4");
+  const enabledRg = mbid(5).replace(/00$/, "f5");
+  const enabledEd = mbid(5).replace(/00$/, "f6");
+  const enabledRec = mbid(5).replace(/00$/, "f7");
+  const enabledTrk = mbid(5).replace(/00$/, "f8");
+  const onlyDisabledRg = mbid(6).replace(/00$/, "f9");
+  const onlyDisabledEd = mbid(6).replace(/00$/, "fa");
+  const onlyDisabledRec = mbid(6).replace(/00$/, "fb");
+  const onlyDisabledTrk = mbid(6).replace(/00$/, "fc");
+
+  seedCanonicalAlbum(db, {
+    artistMbid: mbid(9), artistName: "Dire Straits", releaseGroupMbid: disabledRg, releaseMbid: disabledEd, title: "Disabled Lib Album",
+    tracks: [{ trackMbid: disabledTrk, recordingMbid: disabledRec, title: "Disabled Lib Song", position: 1 }],
+  });
+  seedCanonicalAlbum(db, {
+    artistMbid: mbid(9), artistName: "Dire Straits", releaseGroupMbid: enabledRg, releaseMbid: enabledEd, title: "Enabled Lib Album",
+    tracks: [{ trackMbid: enabledTrk, recordingMbid: enabledRec, title: "Disabled Lib Song", position: 1 }],
+  });
+  seedCanonicalAlbum(db, {
+    artistMbid: mbid(9), artistName: "Dire Straits", releaseGroupMbid: onlyDisabledRg, releaseMbid: onlyDisabledEd, title: "Only Disabled Album",
+    tracks: [{ trackMbid: onlyDisabledTrk, recordingMbid: onlyDisabledRec, title: "Only In Disabled Lib", position: 1 }],
+  });
+  db.prepare("UPDATE Recordings SET length_ms = 210000 WHERE mbid IN (?, ?, ?)").run(disabledRec, enabledRec, onlyDisabledRec);
+  for (const recMbid of [disabledRec, enabledRec, onlyDisabledRec]) {
+    db.prepare(`
+      INSERT OR IGNORE INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name)
+      SELECT recording.id, artist.id, 0, artist.name
+      FROM Recordings recording, ArtistMetadata artist
+      WHERE recording.mbid = ? AND artist.name = 'Dire Straits'
+    `).run(recMbid);
+  }
+
+  // Recording 1 has both a file and LibraryEditions monitoring ONLY in disabled Spatial.
+  db.prepare(`
+    INSERT INTO TrackFiles (recording_id, library_id, library_root, library_slot, file_path, relative_path, filename, extension, file_type, file_class)
+    SELECT id, ?, ?, 'spatial', ?, 'disabled-lib-song.m4a', 'disabled-lib-song.m4a', 'm4a', 'track', 'audio'
+    FROM Recordings WHERE mbid = ?
+  `).run(spatialLibrary.id, path.join(tempDir, "spatial"), path.join(tempDir, "spatial", "disabled-lib-song.m4a"), disabledRec);
+  db.prepare(`
+    INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version)
+    SELECT ?, id, 'auto', 1 FROM AlbumEditions WHERE mbid IN (?, ?)
+  `).run(spatialLibrary.id, disabledEd, onlyDisabledEd);
+  db.prepare(`
+    INSERT INTO TrackFiles (recording_id, library_id, library_root, library_slot, file_path, relative_path, filename, extension, file_type, file_class)
+    SELECT id, ?, ?, 'spatial', ?, 'only-disabled.m4a', 'only-disabled.m4a', 'm4a', 'track', 'audio'
+    FROM Recordings WHERE mbid = ?
+  `).run(spatialLibrary.id, path.join(tempDir, "spatial"), path.join(tempDir, "spatial", "only-disabled.m4a"), onlyDisabledRec);
+
+  // Recording 2 is monitored in enabled Stereo (no file yet).
+  db.prepare(`
+    INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version)
+    SELECT ?, id, 'auto', 1 FROM AlbumEditions WHERE mbid = ?
+  `).run(stereoLibrary.id, enabledEd);
+
+  tracks = () => [
+    listed("Disabled Lib Song", "Dire Straits", { providerId: "p-disabled-vs-enabled", duration: 210 }),
+    listed("Only In Disabled Lib", "Dire Straits", { providerId: "p-only-disabled", duration: 210 }),
+  ];
+
+  try {
+    const detail = await getPlaylist({ provider: "test-service", category: "mix", listId: "mix:1" });
+    assert.deepEqual(
+      detail.tracks.map(({ title, state, albumMbid }) => [title, state, albumMbid]),
+      [
+        ["Disabled Lib Song", "wanted", enabledRg],
+        ["Only In Disabled Lib", "available", onlyDisabledRg],
+      ],
+      "files and monitoring in disabled libraries must not outrank enabled libraries or mark tracks wanted/downloaded",
+    );
+  } finally {
+    db.prepare("DELETE FROM TrackFiles WHERE relative_path IN ('disabled-lib-song.m4a', 'only-disabled.m4a')").run();
+    db.prepare("DELETE FROM LibraryEditions WHERE edition_id IN (SELECT id FROM AlbumEditions WHERE mbid IN (?, ?, ?))")
+      .run(disabledEd, enabledEd, onlyDisabledEd);
+    db.prepare("DELETE FROM RecordingArtistCredits WHERE recording_id IN (SELECT id FROM Recordings WHERE mbid IN (?, ?, ?))")
+      .run(disabledRec, enabledRec, onlyDisabledRec);
+    db.prepare("DELETE FROM Tracks WHERE recording_mbid IN (?, ?, ?)").run(disabledRec, enabledRec, onlyDisabledRec);
+    db.prepare("DELETE FROM Recordings WHERE mbid IN (?, ?, ?)").run(disabledRec, enabledRec, onlyDisabledRec);
+    db.prepare("DELETE FROM AlbumEditions WHERE mbid IN (?, ?, ?)").run(disabledEd, enabledEd, onlyDisabledEd);
+    db.prepare("DELETE FROM Albums WHERE mbid IN (?, ?, ?)").run(disabledRg, enabledRg, onlyDisabledRg);
   }
 });

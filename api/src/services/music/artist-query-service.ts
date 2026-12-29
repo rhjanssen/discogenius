@@ -1178,9 +1178,12 @@ export class ArtistQueryService {
           )
           AND EXISTS (
             SELECT 1
-            FROM TrackFiles file INDEXED BY idx_track_files_recording_id
-            WHERE file.recording_id = top_tracks.recording_row_id
-              AND (file.file_class = 'audio' OR file.file_type = 'track')
+            FROM Libraries library
+            CROSS JOIN TrackFiles file INDEXED BY idx_track_files_library_recording
+              ON file.library_id = library.id
+             AND file.recording_id = top_tracks.recording_row_id
+            WHERE library.enabled = 1
+              AND file.file_class = 'audio'
           )
       )
       SELECT

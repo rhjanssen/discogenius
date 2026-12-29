@@ -11,7 +11,7 @@ import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 const { tempDir } = prepareActiveSchemaEnv("plan-ownership");
 const { ProviderReleaseIngestionService } = await import("../providers/provider-release-ingestion-service.js");
 const { AcquisitionPlanningService } = await import("./acquisition-planning-service.js");
-const { resolveWaitingAcquisitionPlan } = await import("../download/waiting-acquisition-plan.js");
+const { evaluateWaitingAcquisitionPlan } = await import("../download/waiting-acquisition-plan.js");
 const { db, dbModule } = await openActiveSchemaDb();
 const library = seedTestLibrary(db, { name: "Ownership", rootPath: tempDir });
 after(() => closeActiveSchemaDb(dbModule, tempDir));
@@ -109,7 +109,7 @@ for (const locked of [0, 1]) test(`provider refresh preserves the exact manual o
     const waiting = db.prepare("SELECT plan_id,payload FROM DownloadQueue WHERE ref_key='intent'").get() as {plan_id:number|null;payload:string};
     const payload = JSON.parse(waiting.payload);
     assert.deepEqual(payload,{libraryId:library,releaseMbid:'release',provider:'tidal'});
-    assert.ok(resolveWaitingAcquisitionPlan(db,waiting.plan_id ?? -1,payload,'tidal'));
+    assert.equal(evaluateWaitingAcquisitionPlan(db,waiting.plan_id ?? -1,payload,'tidal').status,'ready');
     assert.equal((db.prepare("SELECT locked FROM LibraryAlbums WHERE library_id=?").get(library) as {locked:number}).locked,locked);
   }
 }));
@@ -145,7 +145,7 @@ test("an unavailable manual offer retains its identity and refuses a waiting dow
     ON selected.library_id=plan.library_id AND selected.edition_id=plan.edition_id AND selected.preferred_plan_key=plan.plan_key
     WHERE plan.library_id=?`).get(library);
   assert.deepEqual(selected,{state:'unavailable',plan_key:before.preferred_plan_key});
-  assert.equal(resolveWaitingAcquisitionPlan(db,-1,{libraryId:library,releaseMbid:'release',provider:'tidal'},'tidal'),null);
+  assert.deepEqual(evaluateWaitingAcquisitionPlan(db,-1,{libraryId:library,releaseMbid:'release',provider:'tidal'},'tidal'),{status:'blocked',reason:'offer_unavailable'});
   new ProviderReleaseIngestionService(db).ingest({canonicalReleaseId:1,matcherVersion:PROVIDER_TRACK_MATCHER_VERSION,
     release:{provider:'tidal',entityType:'release',providerId:'source-release',title:'Returned source'},
     members:[{item:{provider:'tidal',entityType:'track',providerId:'source-track',title:'Song'},mediumPosition:1,position:1}]});

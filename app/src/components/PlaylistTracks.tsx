@@ -54,13 +54,15 @@ const STATE_LABELS: Record<PlaylistTrackState, string> = {
 
 type PlaylistTracksProps = {
   playlist: PlaylistDetailContract;
+  /** Only show tracks whose library state is in this list; empty shows all. */
+  statusFilter?: readonly PlaylistTrackState[];
   /** Only the first tracks; playing goes on through the whole list. */
   limit?: number;
   virtualized?: boolean;
 };
 
 /** The tracks of a playlist, with which of them you have and what you can do about the others. */
-export function PlaylistTracks({ playlist, limit, virtualized }: PlaylistTracksProps) {
+export function PlaylistTracks({ playlist, statusFilter, limit, virtualized }: PlaylistTracksProps) {
   const styles = useStyles();
   const dgCell = useDataGridCellStyles();
   const { toast } = useToast();
@@ -194,14 +196,24 @@ export function PlaylistTracks({ playlist, limit, virtualized }: PlaylistTracksP
     { key: "action", header: "", width: "48px", align: "right", render: action },
   ];
 
+  const hasFilter = Boolean(statusFilter && statusFilter.length > 0);
+  const visibleTracks = hasFilter
+    ? playlist.tracks.filter((track) => statusFilter!.includes(track.state))
+    : playlist.tracks;
+
   return (
     <DataGrid
       ariaLabel={`Tracks of ${playlist.title}`}
       columns={columns}
-      items={playlist.tracks.slice(0, limit)}
+      items={visibleTracks.slice(0, limit)}
       getRowKey={(track) => track.position}
       virtualized={virtualized}
-      emptyContent={<EmptyState title="This playlist is empty" icon={<TextBulletListSquare24Regular />} />}
+      emptyContent={(
+        <EmptyState
+          title={hasFilter ? "No matching tracks" : "This playlist is empty"}
+          icon={<TextBulletListSquare24Regular />}
+        />
+      )}
     />
   );
 }

@@ -21,7 +21,6 @@ const { tempDir } = prepareActiveSchemaEnv("video-curation-service");
 
 const {
   applyArtistVideoCuration,
-  curateArtistVideos,
   curateArtistVideosAsync,
   planArtistVideoCuration,
 } = await import("./video-curation-service.js");
@@ -124,11 +123,11 @@ function selections(): Array<{
 
 beforeEach(() => setLayout("separated"));
 
-test("separated selects every eligible video and stores each in the video library", () => {
+test("separated selects every eligible video and stores each in the video library", async () => {
   seed();
   setLayout("separated");
 
-  const [summary] = curateArtistVideos(db, ARTIST_MBID);
+  const [summary] = await curateArtistVideosAsync(db, ARTIST_MBID);
   assert.equal(summary.selected, 3);
   assert.equal(summary.inline, 0);
   assert.deepEqual(
@@ -137,11 +136,11 @@ test("separated selects every eligible video and stores each in the video librar
   );
 });
 
-test("inline places one regular and one lyrics winner beside the exact track", () => {
+test("inline places one regular and one lyrics winner beside the exact track", async () => {
   seed();
   setLayout("inline");
 
-  const [summary] = curateArtistVideos(db, ARTIST_MBID);
+  const [summary] = await curateArtistVideosAsync(db, ARTIST_MBID);
   assert.equal(summary.selected, 3, "all three are still monitored");
   assert.equal(summary.inline, 2, "one video slot, one lyrics slot");
 
@@ -162,7 +161,7 @@ test("inline places one regular and one lyrics winner beside the exact track", (
     "the live cut lost the regular slot beside a studio track and is stored separately");
 });
 
-test("inline placement considers every exact audio relation, not only the global best", () => {
+test("inline placement considers every exact audio relation, not only the global best", async () => {
   seed();
   setLayout("inline");
   db.exec(`
@@ -173,7 +172,7 @@ test("inline placement considers every exact audio relation, not only the global
     ) VALUES (${OFFICIAL_VIDEO}, 110, 'provider_video_for', 'tidal', 0.99);
   `);
 
-  curateArtistVideos(db, ARTIST_MBID);
+  await curateArtistVideosAsync(db, ARTIST_MBID);
 
   const official = selections().find((row) => row.video_recording_id === OFFICIAL_VIDEO);
   assert.deepEqual(
@@ -183,11 +182,11 @@ test("inline placement considers every exact audio relation, not only the global
   );
 });
 
-test("inline_only monitors the winners and leaves the loser a visible candidate", () => {
+test("inline_only monitors the winners and leaves the loser a visible candidate", async () => {
   seed();
   setLayout("inline_only");
 
-  const [summary] = curateArtistVideos(db, ARTIST_MBID);
+  const [summary] = await curateArtistVideosAsync(db, ARTIST_MBID);
   assert.equal(summary.unselected, 1);
   assert.deepEqual(
     selections().map((row) => row.video_recording_id),
@@ -207,20 +206,20 @@ test("inline_only monitors the winners and leaves the loser a visible candidate"
   );
 });
 
-test("nothing is placed inline beside a track the library does not monitor", () => {
+test("nothing is placed inline beside a track the library does not monitor", async () => {
   seed({ monitorEdition: false });
   setLayout("inline");
 
-  const [summary] = curateArtistVideos(db, ARTIST_MBID);
+  const [summary] = await curateArtistVideosAsync(db, ARTIST_MBID);
   assert.equal(summary.inline, 0,
     "an unmonitored edition offers no track to sit beside");
   assert.ok(selections().every((row) => row.placement_mode === "separated"));
 });
 
-test("unmonitoring the placement edition moves the video rather than duplicating it", () => {
+test("unmonitoring the placement edition moves the video rather than duplicating it", async () => {
   seed();
   setLayout("inline");
-  curateArtistVideos(db, ARTIST_MBID);
+  await curateArtistVideosAsync(db, ARTIST_MBID);
   assert.equal(
     selections().find((row) => row.video_recording_id === OFFICIAL_VIDEO)?.placement_mode,
     "inline",
@@ -228,7 +227,7 @@ test("unmonitoring the placement edition moves the video rather than duplicating
 
   // The library stops monitoring the edition the file was placed against.
   db.prepare("DELETE FROM LibraryEditions").run();
-  curateArtistVideos(db, ARTIST_MBID);
+  await curateArtistVideosAsync(db, ARTIST_MBID);
 
   const rows = selections();
   assert.equal(rows.filter((row) => row.video_recording_id === OFFICIAL_VIDEO).length, 1,
@@ -240,17 +239,17 @@ test("unmonitoring the placement edition moves the video rather than duplicating
   );
 });
 
-test("re-running curation is stable and never collides on a slot", () => {
+test("re-running curation is stable and never collides on a slot", async () => {
   seed();
   setLayout("inline");
-  curateArtistVideos(db, ARTIST_MBID);
+  await curateArtistVideosAsync(db, ARTIST_MBID);
   const first = selections();
-  curateArtistVideos(db, ARTIST_MBID);
-  curateArtistVideos(db, ARTIST_MBID);
+  await curateArtistVideosAsync(db, ARTIST_MBID);
+  await curateArtistVideosAsync(db, ARTIST_MBID);
   assert.deepEqual(selections(), first);
 });
 
-test("a manual selection survives curation and keeps its slot", () => {
+test("a manual selection survives curation and keeps its slot", async () => {
   seed();
   setLayout("inline");
   const [videoLibraryId] = resolveVideoLibraryIds(db);
@@ -267,7 +266,7 @@ test("a manual selection survives curation and keeps its slot", () => {
     STUDIO_TRACK,
   );
 
-  curateArtistVideos(db, ARTIST_MBID);
+  await curateArtistVideosAsync(db, ARTIST_MBID);
 
   const rows = selections();
   const live = rows.find((row) => row.video_recording_id === LIVE_VIDEO);
