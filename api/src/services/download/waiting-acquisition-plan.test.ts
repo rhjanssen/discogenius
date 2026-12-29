@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { prepareActiveSchemaEnv, openActiveSchemaDb, closeActiveSchemaDb } from "../../test-support/active-schema-fixture.js";
 import { seedTestLibrary } from "../../test-support/library-fixtures.js";
-import { resolveWaitingAcquisitionPlan, evaluateWaitingAcquisitionPlan } from "./waiting-acquisition-plan.js";
+import { evaluateWaitingAcquisitionPlan } from "./waiting-acquisition-plan.js";
 
 const { tempDir } = prepareActiveSchemaEnv("waiting-plan-intent");
 const { db, dbModule } = await openActiveSchemaDb();
@@ -37,32 +37,50 @@ function fixture(run: (old: number, current: number) => void): void {
 }
 
 test("waiting plan replacement retains exact edition, library and provider despite album alternatives", () => fixture((old, current) => {
-  assert.equal(resolveWaitingAcquisitionPlan(db, old, {}, "tidal"), current);
+  assert.deepEqual(evaluateWaitingAcquisitionPlan(db, old, {}, "tidal"), { status: "ready", planId: current });
 }));
 
 test("deleted waiting plan resolves only through its durable exact request", () => fixture((old, current) => {
   db.prepare("DELETE FROM AcquisitionPlans WHERE id=?").run(old);
-  assert.equal(resolveWaitingAcquisitionPlan(db, old, { libraryId: library, releaseMbid: "standard" }, "tidal"), current);
-  assert.equal(resolveWaitingAcquisitionPlan(db, old, { albumId: "group" }, "tidal"), null);
+  assert.deepEqual(
+    evaluateWaitingAcquisitionPlan(db, old, { libraryId: library, releaseMbid: "standard" }, "tidal"),
+    { status: "ready", planId: current },
+  );
+  assert.deepEqual(
+    evaluateWaitingAcquisitionPlan(db, old, { albumId: "group" }, "tidal"),
+    { status: "blocked", reason: "request_identity_conflict" },
+  );
 }));
 
 test("waiting plan does not silently switch providers after a selected source change", () => fixture((old, current) => {
   db.prepare("UPDATE AcquisitionPlans SET provider='deezer' WHERE id=?").run(current);
-  assert.equal(resolveWaitingAcquisitionPlan(db, old, {}, "tidal"), null);
+  assert.deepEqual(
+    evaluateWaitingAcquisitionPlan(db, old, {}, "tidal"),
+    { status: "blocked", reason: "offer_superseded" },
+  );
 }));
 
 test("conflicting durable waiting plan identities fail closed", () => fixture(old => {
   for (const payload of [{ libraryId: otherLibrary }, { releaseMbid: "deluxe" }, { provider: "deezer" }, { libraryId: String(library) }]) {
-    assert.equal(resolveWaitingAcquisitionPlan(db, old, payload, "tidal"), null);
+    assert.deepEqual(
+      evaluateWaitingAcquisitionPlan(db, old, payload, "tidal"),
+      { status: "blocked", reason: "request_identity_conflict" },
+    );
   }
 }));
 
 test("unavailable or disabled exact plan does not select another library or edition", () => fixture((old, current) => {
   db.prepare("UPDATE AcquisitionPlans SET state='unavailable' WHERE id=?").run(current);
-  assert.equal(resolveWaitingAcquisitionPlan(db, old, {}, "tidal"), null);
+  assert.deepEqual(
+    evaluateWaitingAcquisitionPlan(db, old, {}, "tidal"),
+    { status: "blocked", reason: "offer_unavailable" },
+  );
   db.prepare("UPDATE AcquisitionPlans SET state='current' WHERE id=?").run(current);
   db.prepare("UPDATE Libraries SET enabled=0 WHERE id=?").run(library);
-  assert.equal(resolveWaitingAcquisitionPlan(db, old, {}, "tidal"), null);
+  assert.deepEqual(
+    evaluateWaitingAcquisitionPlan(db, old, {}, "tidal"),
+    { status: "blocked", reason: "library_disabled" },
+  );
 }));
 
 test("waiting admission distinguishes stale offers, unavailable offers, disabled libraries and conflicting intent", () => fixture((old, current) => {

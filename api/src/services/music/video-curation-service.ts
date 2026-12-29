@@ -564,15 +564,3 @@ export async function curateArtistVideosAsync(
   }
   return withSqliteWriteGate(() => applyArtistVideoCuration(db, plan), "curation:videos");
 }
-
-/**
- * Curate one artist's videos into every enabled Video Library.
- *
- * Sync wrapper delegating to `planArtistVideoCuration` + `applyArtistVideoCuration`.
- */
-export function curateArtistVideos(
-  db: Database.Database,
-  artistMbid: string,
-): VideoCurationSummary[] {
-  return applyArtistVideoCuration(db, planArtistVideoCuration(db, artistMbid));
-}

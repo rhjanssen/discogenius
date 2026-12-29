@@ -114,6 +114,39 @@ test("backup download and delete reject unrelated files", async () => {
   assert.equal(fs.readFileSync(unrelatedFile, "utf8"), "keep me");
 });
 
+test("backup param resolves missing, invalid, and directory names as 404 without sync fs calls", async (t) => {
+  const backupsDir = path.join(tempDir, "Backups");
+  fs.mkdirSync(backupsDir, { recursive: true });
+  const dirLikeBackup = path.join(backupsDir, "discogenius_backup_dir.db");
+  fs.mkdirSync(dirLikeBackup, { recursive: true });
+
+  const syncCalls: string[] = [];
+  for (const method of ["existsSync", "statSync", "lstatSync", "readdirSync"] as const) {
+    const orig = (fs[method] as (...args: unknown[]) => unknown).bind(fs);
+    t.mock.method(fs, method, (...args: unknown[]) => {
+      syncCalls.push(`${method}(${String(args[0])})`);
+      return orig(...args);
+    });
+  }
+
+  for (const name of [
+    "discogenius_backup_missing.db",
+    "invalid-name.db",
+    "discogenius_backup_dir.db",
+  ]) {
+    const download = await fetch(`${baseUrl}/system/status/backups/${encodeURIComponent(name)}/download`);
+    assert.equal(download.status, 404, `download ${name} should be 404`);
+    const restore = await fetch(`${baseUrl}/system/status/backups/${encodeURIComponent(name)}/restore`, { method: "POST" });
+    assert.equal(restore.status, 404, `restore ${name} should be 404`);
+    const remove = await fetch(`${baseUrl}/system/status/backups/${encodeURIComponent(name)}`, { method: "DELETE" });
+    assert.equal(remove.status, 404, `delete ${name} should be 404`);
+  }
+
+  assert.deepEqual(syncCalls, [], `backup param route must not call fs.*Sync; got: ${syncCalls.join(", ")}`);
+  t.mock.restoreAll();
+  fs.rmSync(dirLikeBackup, { recursive: true, force: true });
+});
+
 test("GET /system/status includes current app version (#171)", async () => {
   const response = await fetch(`${baseUrl}/system/status`);
   assert.equal(response.status, 200);

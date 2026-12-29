@@ -9,16 +9,6 @@ interface PlanIntent {
 
 /** A regenerated plan may replace a waiting plan only within its exact request.
  * Album identity and stereo/spatial slot do not identify a library or edition. */
-export function resolveWaitingAcquisitionPlan(
-  db: Database.Database,
-  planId: number,
-  payload: Record<string, unknown>,
-  provider: string | null,
-): number | null {
-  const result = evaluateWaitingAcquisitionPlan(db, planId, payload, provider);
-  return result.status === "ready" ? result.planId : null;
-}
-
 export function evaluateWaitingAcquisitionPlan(
   db: Database.Database,
   planId: number,

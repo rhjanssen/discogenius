@@ -6,7 +6,7 @@ import { HEALTH_SNAPSHOT_MAX_AGE_MS, getLatestHealthDiagnosticsSnapshot, getRece
 import { queueBackupDatabase } from "../services/commands/scheduler.js";
 import { CommandNames } from "../services/commands/command-names.js";
 import { hasActiveTask } from "../services/commands/task-state.js";
-import { BACKUPS_DIR, backupFile, listBackupsAsync } from "../services/database/backup-files.js";
+import { BACKUPS_DIR, backupFileAsync, listBackupsAsync } from "../services/database/backup-files.js";
 import { getBackupRetention } from "../services/database/database-backup.js";
 import { cancelRestore, getRestoreRequest, requestRestore } from "../services/database/database-restore.js";
 import { clearStorageUsageCache, getStorageUsage } from "../services/system/storage-usage.js";
@@ -149,11 +149,15 @@ router.delete("/backups/restore", (_req, res) => {
   res.json({ success: true });
 });
 
-router.param("backup", (req, res, next, name) => {
-  const filePath = backupFile(String(name));
-  if (!filePath) return res.status(404).json({ detail: "Backup file not found" });
-  res.locals.backupPath = filePath;
-  next();
+router.param("backup", async (_req, res, next, name) => {
+  try {
+    const filePath = await backupFileAsync(String(name));
+    if (!filePath) return res.status(404).json({ detail: "Backup file not found" });
+    res.locals.backupPath = filePath;
+    next();
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.get("/backups/:backup/download", (_req, res) => {
