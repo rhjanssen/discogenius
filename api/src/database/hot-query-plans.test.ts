@@ -4,6 +4,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import Database from "better-sqlite3";
 import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from "../test-support/active-schema-fixture.js";
+import { seedSelectedAcquisitionPlan } from "../test-support/acquisition-plan-fixture.js";
 import { seedAcceptedProviderTrackMatch, seedCanonicalAlbum } from "../test-support/normalized-provider-fixtures.js";
 
 // The planner statistics are the fixed rows of ensurePlannerStatistics, so these
@@ -1058,4 +1059,82 @@ test("listVideos and getVideoDetail probe video completion via covering index id
   } finally {
     db.prepare("DELETE FROM Recordings WHERE id = ?").run(videoRec.id);
   }
+});
+
+test("listMissingEditions uses a single grouped covering pass on TrackLibraryIndex/TrackFiles and batches commands via idx_commands_name_status_ref_id", async () => {
+  const monitoredEdition = db.prepare(
+    "SELECT id FROM LibraryEditions WHERE library_id = ? AND edition_id = ?",
+  ).get(libraryId, edition.id) as { id: number };
+  const seededPlan = seedSelectedAcquisitionPlan(db, {
+    libraryEditionId: monitoredEdition.id,
+    provider: "tidal",
+    coverage: 1,
+    targetTrackCount: 1,
+  });
+  db.prepare(`
+    INSERT INTO commands (name, ref_id, payload, status, error)
+    VALUES ('DownloadAlbum', ?, '{}', 'failed', 'Plan error')
+  `).run(`acquisition-plan:${seededPlan.id}`);
+  try {
+    const statements = await captureStatements(() => {
+      listMissingEditions({ limit: 50, offset: 0 });
+    });
+
+    const loadSql = [...statements].find((sql) => /FROM json_each\(\?\)\s+wanted/i.test(sql) && /TrackLibraryIndex/.test(sql));
+    assert.ok(loadSql, "expected loadMissingRows query in listMissingEditions");
+    const loadPlan = explain(loadSql);
+    const loadPlanText = loadPlan.join("\n");
+    assert.deepEqual(fullScans(loadSql, loadPlan), [], `unexpected full scan in loadMissingRows:\n${loadPlanText}\n${loadSql}`);
+    assert.deepEqual(automaticIndexes(loadSql, loadPlan), [], `unexpected automatic index in loadMissingRows:\n${loadPlanText}\n${loadSql}`);
+    assert.equal(
+      (loadPlanText.match(/USING COVERING INDEX idx_track_library_edition\b/g) ?? []).length,
+      1,
+      `expected 1 grouped TrackLibraryIndex pass (not 3 correlated subqueries):\n${loadPlanText}\n${loadSql}`,
+    );
+    assert.equal(
+      (loadPlanText.match(/USING COVERING INDEX idx_track_files_audio_completion\b/g) ?? []).length,
+      1,
+      `expected 1 covering idx_track_files_audio_completion probe per track:\n${loadPlanText}\n${loadSql}`,
+    );
+    assert.deepEqual(tableHeapReads("TrackFiles", loadSql), [], `expected zero TrackFiles heap reads in loadMissingRows:\n${loadPlanText}\n${loadSql}`);
+
+    const commandsQueries = [...statements].filter((sql) => /\b(?:FROM|JOIN)\s+commands\b/i.test(sql));
+    assert.equal(commandsQueries.length, 1, `expected 1 batched commands query in listMissingEditions, got ${commandsQueries.length}`);
+    const commandsPlan = explain(commandsQueries[0]);
+    const commandsPlanText = commandsPlan.join("\n");
+    assert.deepEqual(fullScans(commandsQueries[0], commandsPlan), [], `unexpected full scan in loadLastDownloadErrors:\n${commandsPlanText}\n${commandsQueries[0]}`);
+    assert.match(commandsPlanText, /VIRTUAL TABLE/i, `expected json_each-driven batched lookup:\n${commandsPlanText}\n${commandsQueries[0]}`);
+    assert.match(
+      commandsPlanText,
+      /USING COVERING INDEX idx_commands_name_status_ref_id\b/,
+      `expected idx_commands_name_status_ref_id in loadLastDownloadErrors:\n${commandsPlanText}\n${commandsQueries[0]}`,
+    );
+  } finally {
+    db.prepare("DELETE FROM commands WHERE ref_id = ?").run(`acquisition-plan:${seededPlan.id}`);
+    db.prepare("UPDATE LibraryEditions SET preferred_plan_key = NULL WHERE id = ?").run(monitoredEdition.id);
+    db.prepare("DELETE FROM AcquisitionPlans WHERE id = ?").run(seededPlan.id);
+  }
+});
+
+test("AlbumPage attachCanonicalFilesToTracks uses an indexed UNION instead of an OR scan on TrackFiles", async () => {
+  const statements = await captureStatements(async () => {
+    await AlbumQueryService.getAlbumPage("plan-rg");
+  });
+  const attachSql = [...statements].find(
+    (sql) => /FROM TrackFiles\s+lf\b/i.test(sql) && /canonical_track_mbid/.test(sql) && /canonical_recording_mbid/.test(sql),
+  );
+  assert.ok(attachSql, "expected attachCanonicalFilesToTracks query in AlbumPage");
+  const attachPlan = explain(attachSql);
+  const attachPlanText = attachPlan.join("\n");
+  assert.deepEqual(fullScans(attachSql, attachPlan), [], `unexpected full scan of TrackFiles in attachCanonicalFilesToTracks:\n${attachPlanText}\n${attachSql}`);
+  assert.deepEqual(automaticIndexes(attachSql, attachPlan), [], `unexpected automatic index in attachCanonicalFilesToTracks:\n${attachPlanText}\n${attachSql}`);
+  assert.deepEqual(wholeTableSearches(attachSql, attachPlan), [], `unexpected whole-table search in attachCanonicalFilesToTracks:\n${attachPlanText}\n${attachSql}`);
+  assert.doesNotMatch(attachPlanText, /MULTI-INDEX OR/, `expected UNION instead of MULTI-INDEX OR:\n${attachPlanText}\n${attachSql}`);
+  assert.match(attachPlanText, /\bUNION\b/, `expected UNION query plan:\n${attachPlanText}\n${attachSql}`);
+  assert.match(attachPlanText, /idx_track_files_canonical_track_type\b/, `expected track MBID index lookup:\n${attachPlanText}\n${attachSql}`);
+  assert.match(
+    attachPlanText,
+    /idx_track_files_canonical_(?:release_group|recording_type)\b/,
+    `expected release_group/recording MBID index lookup:\n${attachPlanText}\n${attachSql}`,
+  );
 });

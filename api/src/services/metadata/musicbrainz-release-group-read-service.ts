@@ -22,6 +22,7 @@ import { getConfigSection } from "../config/config.js";
 import { AlbumTrackListNavigationService } from "../music/album-track-list-navigation-service.js";
 import { libraryArtistMonitoredSelectSql } from "../music/managed-artists.js";
 import { planTrackDisplayQualitySql } from "../../utils/display-quality-sql.js";
+import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { providerItemAvailableSql } from "../download/offer-availability.js";
 import { getReleaseGroupDownloadStatsMap } from "../download/download-state.js";
 import { PROVIDER_REPRESENTS_EDITION_SQL } from "../music/provider-represents-edition.js";
@@ -976,21 +977,7 @@ function attachCanonicalFilesToTracks(
         return tracks;
     }
 
-    const matchConditions: string[] = [];
-    const matchParams: string[] = [];
-    if (trackMbids.length > 0) {
-        matchConditions.push(`lf.canonical_track_mbid IN (${trackMbids.map(() => "?").join(",")})`);
-        matchParams.push(...trackMbids);
-    }
-    if (recordingMbids.length > 0) {
-        matchConditions.push(
-            `(lf.canonical_recording_mbid IN (${recordingMbids.map(() => "?").join(",")}) AND lf.canonical_release_group_mbid = ?)`,
-        );
-        matchParams.push(...recordingMbids, releaseGroupMbid);
-    }
-
-    const rows = db.prepare(`
-      SELECT
+    const selectColumns = `
         lf.id AS file_id,
         lf.artist_metadata_id,
         NULL AS file_album_id,
@@ -1021,10 +1008,35 @@ function attachCanonicalFilesToTracks(
         lf.width,
         lf.height,
         lf.duration
-      FROM TrackFiles lf
-      WHERE (${matchConditions.join(" OR ")})
-        AND lf.file_type IN ('track', 'lyrics')
-      ORDER BY lf.file_type ASC, lf.id ASC
+    `;
+
+    const branches: string[] = [];
+    const matchParams: string[] = [];
+    if (trackMbids.length > 0) {
+        branches.push(`
+          SELECT
+            ${selectColumns}
+          FROM TrackFiles lf
+          WHERE lf.canonical_track_mbid IN ${SQL_JSON_LIST}
+            AND lf.file_type IN ('track', 'lyrics')
+        `);
+        matchParams.push(jsonList(trackMbids));
+    }
+    if (recordingMbids.length > 0) {
+        branches.push(`
+          SELECT
+            ${selectColumns}
+          FROM TrackFiles lf
+          WHERE lf.canonical_release_group_mbid = ?
+            AND lf.canonical_recording_mbid IN ${SQL_JSON_LIST}
+            AND lf.file_type IN ('track', 'lyrics')
+        `);
+        matchParams.push(releaseGroupMbid, jsonList(recordingMbids));
+    }
+
+    const rows = db.prepare(`
+      ${branches.join("\n      UNION\n")}
+      ORDER BY file_type ASC, file_id ASC
     `).all(...matchParams) as any[];
 
     if (rows.length === 0) {
