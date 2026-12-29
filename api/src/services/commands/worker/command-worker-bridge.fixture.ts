@@ -1,5 +1,6 @@
 import { parentPort } from "node:worker_threads";
 
+import { libraryFoldersChanged, libraryVideoArtistChanged } from "../../media-servers/library-changes.js";
 import { forwardCacheInvalidate, forwardEventToMain, forwardImportProgress, isCommandWorker } from "./command-worker-protocol.js";
 
 /**
@@ -14,7 +15,16 @@ if (!parentPort) {
 
 const port = parentPort;
 
-port.on("message", (message: { kind: string; job?: { id: number } }) => {
+port.on("message", (message: {
+    kind: string;
+    job?: {
+        id: number;
+        payload?: {
+            mediaServerFolders?: string[];
+            mediaServerVideoArtist?: { name: string; mbid: string | null };
+        };
+    };
+}) => {
     if (message.kind !== "run" || !message.job) return;
 
     // Report whether the marker-based detection works inside the worker.
@@ -25,6 +35,16 @@ port.on("message", (message: { kind: string; job?: { id: number } }) => {
     forwardCacheInvalidate("album", "A1");
     forwardCacheInvalidate("all");
     forwardImportProgress(message.job.id, { progress: 50, state: "importing" });
+
+    const folders = message.job.payload?.mediaServerFolders ?? ["/music/Bastille/Bad Blood"];
+    if (folders.length > 0) {
+        libraryFoldersChanged(...folders);
+    }
+    const videoArtist = message.job.payload?.mediaServerVideoArtist ?? {
+        name: "Bastille",
+        mbid: "AA111111-1111-4111-8111-111111111111",
+    };
+    libraryVideoArtistChanged(videoArtist);
 
     port.postMessage({ kind: "done", commandId: message.job.id });
 });

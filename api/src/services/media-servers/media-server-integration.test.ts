@@ -44,6 +44,7 @@ let plexArtists: object[] = [];
 let plexAlbums: object[] = [];
 let plexTracks: object[] = [];
 let failingPlexRequest: string | null = null;
+let onPlexRequest: ((req: http.IncomingMessage) => Promise<void> | void) | null = null;
 let jellyfinAlbums: object[] = [];
 let jellyfinAudioItems: object[] = [];
 let failNextJellyfinItemOverviewPost = false;
@@ -54,7 +55,7 @@ let failNextPlexPlaylistMetaPut = false;
 let nextPlaylistId = 900;
 
 function startServer(
-  handler: (req: http.IncomingMessage, body: string, res: http.ServerResponse) => void,
+  handler: (req: http.IncomingMessage, body: string, res: http.ServerResponse) => void | Promise<void>,
 ): Promise<{ server: http.Server; url: string }> {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
@@ -63,7 +64,7 @@ function startServer(
         body += String(chunk);
       });
       req.on("end", () => {
-        handler(req, body, res);
+        void Promise.resolve(handler(req, body, res));
       });
     });
     server.listen(0, "127.0.0.1", () => {
@@ -80,7 +81,7 @@ before(async () => {
   changes = await import("./library-changes.js");
   reconcile = await import("./media-server-reconcile.js");
 
-  const plex = await startServer((req, body, res) => {
+  const plex = await startServer(async (req, body, res) => {
     plexRequests.push({
       method: req.method ?? "GET",
       url: req.url ?? "/",
@@ -89,6 +90,7 @@ before(async () => {
     });
     assert.equal(req.headers["x-plex-token"], PLEX_TOKEN);
     assert.equal((req.url ?? "").includes(PLEX_TOKEN), false, "Plex token must never appear in URL");
+    if (onPlexRequest) await onPlexRequest(req);
 
     if (req.url === "/library/sections") {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -402,6 +404,7 @@ beforeEach(() => {
   mockPlexPlaylists = [];
   mockJellyfinPlaylists = [];
   failingPlexRequest = null;
+  onPlexRequest = null;
   failNextPlexPlaylistMetaPut = false;
   failNextJellyfinItemOverviewPost = false;
   for (const table of ["PlaylistTracks", "Playlists", "TrackFiles", "Recordings", "AlbumEditions", "Albums", "ArtistMetadata"]) {
@@ -1540,6 +1543,7 @@ test("handleReconcileMediaServers persists structured comparisonReport capped at
 
   // Verify 200-entry bucket cap with exact total counts using 205 misidentified Jellyfin albums.
   failingPlexRequest = null;
+  onPlexRequest = null;
   const { music } = await libraryRoots();
   const { db } = database;
   const insertAlbum = db.prepare("INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title) VALUES (?, 1, ?, ?) RETURNING id");
@@ -1682,4 +1686,175 @@ test("syncMediaServerPlaylists relinks previously unresolved PlaylistTracks befo
   const jfSynced = mockJellyfinPlaylists.find((p) => p.Overview === marker);
   assert.ok(jfSynced, "Jellyfin playlist must be created from relinked track");
   assert.deepEqual(jfSynced!.items.map((item) => item.Id), ["jf-pompeii"]);
+});
+
+test("queued child folders collapse when an ancestor strictly below the library root is also queued", async () => {
+  const roots = await libraryRoots();
+  const artistDir = path.join(roots.music, "Bastille");
+  const album1 = path.join(artistDir, "Bad Blood");
+  const disc1 = path.join(album1, "Disc 1");
+  const album2 = path.join(artistDir, "Wild World");
+  const siblingPrefix = path.join(roots.music, "Bastille-Live", "Show");
+  for (const dir of [disc1, album2, siblingPrefix]) fs.mkdirSync(dir, { recursive: true });
+
+  // Library root itself must stay ignored and never collapse sub-folders.
+  changes.libraryFoldersChanged(disc1, album1, artistDir, album2, siblingPrefix, roots.music);
+  await changes.tellMediaServers();
+
+  assert.deepEqual(scannedByPlex(), [
+    ["1", "/music/Bastille"],
+    ["1", "/music/Bastille-Live/Show"],
+  ]);
+  assert.deepEqual(toldToJellyfin(), [
+    "D:/Media/albums/Bastille",
+    "D:/Media/albums/Bastille-Live/Show",
+  ]);
+
+  // Multi-disc album without artist ancestor collapses discs into the album folder.
+  plexRequests = [];
+  jellyfinRequests = [];
+  const disc2 = path.join(album1, "Disc 2");
+  fs.mkdirSync(disc2, { recursive: true });
+  changes.libraryFoldersChanged(disc1, disc2, album1);
+  await changes.tellMediaServers();
+
+  assert.deepEqual(scannedByPlex(), [["1", "/music/Bastille/Bad Blood"]]);
+  assert.deepEqual(toldToJellyfin(), ["D:/Media/albums/Bastille/Bad Blood"]);
+});
+
+test("concurrent tellMediaServers calls serialize without overlapping Plex flushes", async () => {
+  const roots = await libraryRoots();
+  const folderA = path.join(roots.music, "ArtistOne", "AlbumOne");
+  const folderB = path.join(roots.music, "ArtistTwo", "AlbumTwo");
+  fs.mkdirSync(folderA, { recursive: true });
+  fs.mkdirSync(folderB, { recursive: true });
+
+  let inFlightSections = 0;
+  let maxConcurrentSections = 0;
+  let sectionsCalls = 0;
+  let releaseFirst!: () => void;
+  let firstReached!: () => void;
+  const firstEntered = new Promise<void>((resolve) => { firstReached = resolve; });
+  const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+
+  onPlexRequest = async (req) => {
+    if (req.url !== "/library/sections") return;
+    sectionsCalls += 1;
+    inFlightSections += 1;
+    maxConcurrentSections = Math.max(maxConcurrentSections, inFlightSections);
+    try {
+      if (sectionsCalls === 1) {
+        firstReached();
+        await firstGate;
+      }
+    } finally {
+      inFlightSections -= 1;
+    }
+  };
+
+  changes.libraryFoldersChanged(folderA);
+  const first = changes.tellMediaServers();
+  await firstEntered;
+
+  try {
+    changes.libraryFoldersChanged(folderB);
+    const second = changes.tellMediaServers();
+
+    // Give an unserialized second flush enough time to resolve closestExisting and hit /library/sections.
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    assert.equal(sectionsCalls, 1, "second flush must not start while first flush is in flight");
+    assert.equal(maxConcurrentSections, 1, "Plex flushes must never overlap");
+
+    releaseFirst();
+    await Promise.all([first, second]);
+  } finally {
+    releaseFirst();
+  }
+
+  assert.equal(maxConcurrentSections, 1, "Plex flushes remained strictly serialized");
+  assert.equal(sectionsCalls, 2, "follow-up flush ran after the first completed");
+  assert.deepEqual(scannedByPlex(), [
+    ["1", "/music/ArtistOne/AlbumOne"],
+    ["1", "/music/ArtistTwo/AlbumTwo"],
+  ]);
+});
+
+test("changes arriving mid-flush re-schedule a follow-up timer and flushMediaServerNotifications drains pending work", async () => {
+  const roots = await libraryRoots();
+  const folderA = path.join(roots.music, "MidFlushA", "Album");
+  const folderB = path.join(roots.music, "MidFlushB", "Album");
+  const folderC = path.join(roots.music, "ShutdownC", "Album");
+  for (const dir of [folderA, folderB, folderC]) fs.mkdirSync(dir, { recursive: true });
+  plexArtists = [
+    { ratingKey: "401", title: "Bakermat", guid: "local://401", Guid: [] },
+  ];
+
+  const scheduledCollectCallbacks: Array<() => void> = [];
+  const realSetTimeout = globalThis.setTimeout;
+  const wrappedSetTimeout = ((fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    const handle = realSetTimeout(fn, delay, ...args);
+    if (delay === 30_000) {
+      scheduledCollectCallbacks.push(() => fn(...args));
+    }
+    return handle;
+  }) as typeof setTimeout;
+  globalThis.setTimeout = wrappedSetTimeout;
+
+  try {
+    let releaseFirst!: () => void;
+    let firstReached!: () => void;
+    const firstEntered = new Promise<void>((resolve) => { firstReached = resolve; });
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let blockedOnce = false;
+
+    onPlexRequest = async (req) => {
+      if (req.url === "/library/sections" && !blockedOnce) {
+        blockedOnce = true;
+        firstReached();
+        await firstGate;
+      }
+    };
+
+    changes.libraryFoldersChanged(folderA);
+    scheduledCollectCallbacks.length = 0;
+
+    const first = changes.tellMediaServers();
+    await firstEntered;
+
+    try {
+      // Queue follow-up changes mid-flush without calling tellMediaServers().
+      changes.libraryFoldersChanged(folderB);
+      changes.libraryVideoArtistChanged({ name: "Bakermat", mbid: null });
+      assert.equal(scheduledCollectCallbacks.length, 0, "no competing collect timer should arm while a flush is in flight");
+    } finally {
+      releaseFirst();
+    }
+    await first;
+
+    assert.deepEqual(scannedByPlex(), [["1", "/music/MidFlushA/Album"]]);
+    assert.equal(scheduledCollectCallbacks.length, 1, "a follow-up collect timer must be re-scheduled when changes arrived mid-flush");
+
+    // Fire the re-scheduled timer callback and wait for the follow-up flush to settle.
+    scheduledCollectCallbacks[0]();
+    await changes.flushMediaServerNotifications();
+
+    assert.deepEqual(scannedByPlex(), [
+      ["1", "/music/MidFlushA/Album"],
+      ["1", "/music/MidFlushB/Album"],
+    ]);
+    assert.deepEqual(changesInPlex(), ["/library/metadata/401/refresh"]);
+
+    // Queued work waiting on the debounce timer is drained immediately by flushMediaServerNotifications().
+    plexRequests = [];
+    changes.libraryFoldersChanged(folderC);
+    await changes.flushMediaServerNotifications();
+    assert.deepEqual(scannedByPlex(), [["1", "/music/ShutdownC/Album"]]);
+
+    // A second flush with no new changes is a no-op.
+    plexRequests = [];
+    await changes.flushMediaServerNotifications();
+    assert.deepEqual(scannedByPlex(), []);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
 });

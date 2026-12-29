@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { forwardMediaServerChange, isCommandWorker } from "../commands/worker/command-worker-protocol.js";
 import { getConfigSection } from "../config/config.js";
 import { JellyfinClient } from "./jellyfin-client.js";
-import { isInside, toRemoteFolder } from "./folder-mapping.js";
+import { comparablePath, isInside, toRemoteFolder } from "./folder-mapping.js";
 import { mediaServerFolders } from "./media-server-paths.js";
 import { extractMusicBrainzIdFromPlexGuids, PlexClient } from "./plex-client.js";
 
@@ -17,9 +18,20 @@ interface VideoArtistChange {
 const changedFolders = new Set<string>();
 const changedVideoArtists = new Map<string, VideoArtistChange>();
 let timer: NodeJS.Timeout | null = null;
+let inFlight: Promise<void> | null = null;
+
+function hasPendingChanges(): boolean {
+  return changedFolders.size > 0 || changedVideoArtists.size > 0;
+}
+
+function clearScheduledTimer(): void {
+  if (!timer) return;
+  clearTimeout(timer);
+  timer = null;
+}
 
 function scheduleFlush(): void {
-  if (timer) return;
+  if (timer || inFlight) return;
   timer = setTimeout(() => {
     timer = null;
     void tellMediaServers();
@@ -29,7 +41,13 @@ function scheduleFlush(): void {
 
 /** Called where a file is put in, replaced in or taken out of a folder. Folders outside the libraries are ignored later. */
 export function libraryFoldersChanged(...folders: string[]): void {
-  for (const folder of folders) changedFolders.add(path.resolve(folder));
+  const resolved = folders.map((folder) => path.resolve(folder));
+  if (resolved.length === 0) return;
+  if (isCommandWorker()) {
+    forwardMediaServerChange({ folders: resolved });
+    return;
+  }
+  for (const folder of resolved) changedFolders.add(folder);
   scheduleFlush();
 }
 
@@ -38,6 +56,10 @@ export function libraryVideoArtistChanged(artist: { name?: string | null; mbid?:
   const name = String(artist.name ?? "").trim();
   const mbid = String(artist.mbid ?? "").trim().toLowerCase() || null;
   if (!name) return;
+  if (isCommandWorker()) {
+    forwardMediaServerChange({ videoArtist: { name, mbid } });
+    return;
+  }
   const key = mbid ?? `name:${name.toLowerCase()}`;
   changedVideoArtists.set(key, { name, mbid });
   scheduleFlush();
@@ -51,7 +73,38 @@ async function closestExisting(folder: string, root: string): Promise<string> {
   return current;
 }
 
-export async function tellMediaServers(): Promise<void> {
+/** Drops child folders already covered by a queued ancestor strictly below the library root. */
+function collapseRedundantFolders(foldersByRoot: Map<string, { root: string; folders: string[] }>): string[] {
+  const result: string[] = [];
+  for (const { root, folders } of foldersByRoot.values()) {
+    const rootKey = comparablePath(root);
+    const deduped: string[] = [];
+    const present = new Set<string>();
+    for (const folder of folders) {
+      const key = comparablePath(folder);
+      if (present.has(key)) continue;
+      present.add(key);
+      deduped.push(folder);
+    }
+    for (const folder of deduped) {
+      let parent = path.dirname(folder);
+      let coveredByAncestor = false;
+      while (parent !== folder && isInside(parent, root) && comparablePath(parent) !== rootKey) {
+        if (present.has(comparablePath(parent))) {
+          coveredByAncestor = true;
+          break;
+        }
+        const nextParent = path.dirname(parent);
+        if (nextParent === parent) break;
+        parent = nextParent;
+      }
+      if (!coveredByAncestor) result.push(folder);
+    }
+  }
+  return result;
+}
+
+async function executeMediaServerFlush(): Promise<void> {
   const changed = [...changedFolders];
   changedFolders.clear();
   const videoArtists = [...changedVideoArtists.values()];
@@ -63,22 +116,57 @@ export async function tellMediaServers(): Promise<void> {
     if (!plex && !jellyfin) return;
 
     const roots = mediaServerFolders("plex").map((folder) => folder.local);
-    const folders = new Set<string>();
+    const foldersByRoot = new Map<string, { root: string; folders: string[] }>();
     for (const folder of changed) {
       const root = roots.filter((candidate) => isInside(folder, candidate)).sort((left, right) => right.length - left.length)[0];
-      if (root && !isInside(root, folder)) folders.add(await closestExisting(folder, root));
+      if (!root || isInside(root, folder)) continue;
+      const existing = await closestExisting(folder, root);
+      const rootKey = comparablePath(root);
+      let bucket = foldersByRoot.get(rootKey);
+      if (!bucket) {
+        bucket = { root, folders: [] };
+        foldersByRoot.set(rootKey, bucket);
+      }
+      bucket.folders.push(existing);
     }
-    if (folders.size === 0 && (!plex || videoArtists.length === 0)) return;
+    const folders = collapseRedundantFolders(foldersByRoot);
+    if (folders.length === 0 && (!plex || videoArtists.length === 0)) return;
     if (plex) {
-      await scanAndRefreshInPlex(new PlexClient(config.plex_url, config.plex_token), [...folders], videoArtists).catch(warn("Plex"));
+      await scanAndRefreshInPlex(new PlexClient(config.plex_url, config.plex_token), folders, videoArtists).catch(warn("Plex"));
     }
-    if (jellyfin && folders.size > 0) {
+    if (jellyfin && folders.length > 0) {
       const libraries = mediaServerFolders("jellyfin");
       await new JellyfinClient(config.jellyfin_url, config.jellyfin_api_key)
-        .notifyFoldersChanged([...folders].map((folder) => toRemoteFolder(folder, libraries)!)).catch(warn("Jellyfin"));
+        .notifyFoldersChanged(folders.map((folder) => toRemoteFolder(folder, libraries)!)).catch(warn("Jellyfin"));
     }
   } catch (error) {
     warn("Media servers")(error);
+  }
+}
+
+export function tellMediaServers(): Promise<void> {
+  clearScheduledTimer();
+  if (inFlight) {
+    if (!hasPendingChanges()) return inFlight;
+    return inFlight.then(() => tellMediaServers());
+  }
+  if (!hasPendingChanges()) return Promise.resolve();
+  const current = executeMediaServerFlush().finally(() => {
+    if (inFlight === current) {
+      inFlight = null;
+    }
+    if (hasPendingChanges()) {
+      scheduleFlush();
+    }
+  });
+  inFlight = current;
+  return current;
+}
+
+export async function flushMediaServerNotifications(): Promise<void> {
+  clearScheduledTimer();
+  while (inFlight || hasPendingChanges()) {
+    await (inFlight ?? tellMediaServers());
   }
 }
 
