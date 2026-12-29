@@ -779,3 +779,17 @@ test("sidecar identity queries use targeted covering indexes instead of file_typ
     }
   }
 });
+
+test("Config reads settings rows via the config primary-key range instead of a case-insensitive LIKE scan", async () => {
+  const { Config } = await import("../services/config/config.js");
+  const statements = await captureStatements(() => {
+    Config.getMetadataConfig();
+  });
+  const configQueries = [...statements].filter((sql) => /FROM config\b/i.test(sql));
+  assert.ok(configQueries.length > 0, "expected Config.getMetadataConfig() to query config");
+  for (const sql of configQueries) {
+    const plan = explain(sql).join("\n");
+    assert.deepEqual(fullScans(sql, explain(sql)), [], `full scan in config query:\n${plan}\n${sql}`);
+    assert.match(plan, /SEARCH config USING INDEX sqlite_autoindex_config_1/i, `expected PK range seek:\n${plan}\n${sql}`);
+  }
+});

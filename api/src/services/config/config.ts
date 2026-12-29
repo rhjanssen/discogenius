@@ -708,7 +708,7 @@ function normalizeConfig(config: Partial<DiscoGeniusConfig>): DiscoGeniusConfig 
 function readStoredConfig(): DiscoGeniusConfig {
   let rows: Array<{ key: string; value: string }> = [];
   try {
-    rows = db.prepare("SELECT key, value FROM config WHERE key LIKE 'settings.%'").all() as typeof rows;
+    rows = db.prepare("SELECT key, value FROM config WHERE key >= 'settings.' AND key < 'settings/'").all() as typeof rows;
   } catch {
     // The table does not exist before the first boot has made it.
   }
