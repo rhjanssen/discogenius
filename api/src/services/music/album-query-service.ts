@@ -466,7 +466,13 @@ export class AlbumQueryService {
         );
 
         const albumArtists = MusicBrainzArtistCreditService.getAlbumArtistsMap(releaseGroupMbids);
-        const localQualitiesMap = getAlbumLocalQualitiesMap(releaseGroupMbids);
+        const releaseGroupIdByMbid = new Map<string, number>();
+        for (const row of rows) {
+            if (row.mbid != null && row.id != null) {
+                releaseGroupIdByMbid.set(String(row.mbid), Number(row.id));
+            }
+        }
+        const localQualitiesMap = getAlbumLocalQualitiesMap(releaseGroupMbids, releaseGroupIdByMbid);
 
         return {
             items: rows.map((row) => {

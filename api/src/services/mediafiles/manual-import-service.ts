@@ -2,10 +2,6 @@ import { settleImportedRecordings } from "./unmonitored-file-settlement.js";
 import { withSqliteWriteGate } from "../../database.js";
 import fs from "fs";
 import path from "path";
-import {
-    updateAlbumDownloadStatus,
-    updateArtistDownloadStatusFromMedia,
-} from "../download/download-state.js";
 import { loadArtistMetadataIdentity } from "../music/managed-artists.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import { normalizeResolvedPath } from "./path-utils.js";
@@ -546,7 +542,7 @@ export class ManualImportService {
         const audioDirMappings = new Map<string, ImportedDirectoryMapping>();
         const videoInsertedIds: number[] = [];
         const videoDirMappings = new Map<string, ImportedDirectoryMapping>();
-        const statusUpdates: Array<{ albumId: string | null; providerId: string; providerBacked: boolean }> = [];
+        let imported = 0;
         // Requested item id -> the TrackFiles row it actually created.
         const importedFileIds: Record<string, number> = {};
 
@@ -902,11 +898,7 @@ export class ManualImportService {
                 mapping.files.set(c.file.file_path, libraryFileId);
                 targetMappings.set(oldDir, mapping);
 
-                statusUpdates.push({
-                    albumId: c.albumId,
-                    providerId: c.providerId,
-                    providerBacked: !c.canonicalRecordingId,
-                });
+                imported += 1;
             }
         })(), "manual-import:rows");
 
@@ -915,21 +907,7 @@ export class ManualImportService {
         // succeed so a failed write remains explicitly retryable.
         await options?.onImportedFiles?.(importedFileIds);
 
-        // ── Phase 3: Post-commit cache refresh + finalization ────────────
-        for (const su of statusUpdates) {
-            try {
-                await withSqliteWriteGate(() => {
-                    if (su.albumId) {
-                        updateAlbumDownloadStatus(su.albumId);
-                    } else if (su.providerBacked) {
-                        // Scope to the active provider — an unscoped provider_id can
-                        // collide with another provider's resource.
-                        updateArtistDownloadStatusFromMedia(su.providerId, provider.id);
-                    }
-                }, "manual-import:status");
-            } catch { /* best-effort */ }
-        }
-
+        // ── Phase 3: Post-commit finalization ───────────────────────────
         if (audioInsertedIds.length > 0) {
             await finalizeImportedDirectories({
                 importedFileIds: audioInsertedIds,
@@ -970,8 +948,6 @@ export class ManualImportService {
                 }
             }
         }
-
-        const imported = statusUpdates.length;
 
         // The operation result must agree with what the summary claims and with what
         // was actually submitted. Any disagreement means a caller would attach

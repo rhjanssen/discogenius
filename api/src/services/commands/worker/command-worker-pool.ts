@@ -21,6 +21,7 @@ import {
     invalidateMediaDownloadState,
     invalidateReleaseGroupDownloadStatus,
 } from "../../download/download-state.js";
+import { libraryFoldersChanged, libraryVideoArtistChanged } from "../../media-servers/library-changes.js";
 import {
     COMMAND_WORKER_MARKER,
     COMMAND_WORKER_ID,
@@ -328,6 +329,14 @@ export class CommandWorkerPool {
             case "importProgress":
                 if (entry.settle && entry.settle.commandId === message.commandId) {
                     entry.settle.onProgress?.(message.state);
+                }
+                break;
+            case "mediaServerChange":
+                if (message.folders && message.folders.length > 0) {
+                    libraryFoldersChanged(...message.folders);
+                }
+                if (message.videoArtist) {
+                    libraryVideoArtistChanged(message.videoArtist);
                 }
                 break;
             case "done":

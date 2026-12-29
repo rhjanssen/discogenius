@@ -903,3 +903,68 @@ test("initDatabase upgrades stale idx_commands_album_outcome and idx_commands_fa
   assert.equal(indexRow("idx_commands_album_outcome")?.rootpage, outcomeRoot, "matching index must not be rebuilt on subsequent boots");
   assert.equal(indexRow("idx_commands_failed")?.rootpage, failedRoot, "matching index must not be rebuilt on subsequent boots");
 });
+
+test("download-state completion queries use covering index idx_track_files_audio_completion with zero TrackFiles heap reads and getAlbumLocalQualitiesMap uses idx_track_files_release_group_id", async () => {
+  const {
+    downloadedAlbumIdsQuery,
+    getReleaseGroupDownloadStatsMap,
+    getArtistDownloadStats,
+    getAlbumLocalQualitiesMap,
+  } = await import("../services/download/download-state.js");
+
+  const downloadedQuery = downloadedAlbumIdsQuery();
+  const downloadedPlan = explain(downloadedQuery.sql).join("\n");
+  assert.match(downloadedPlan, /USING COVERING INDEX idx_track_files_audio_completion\b/, `expected covering index on downloadedAlbumIdsQuery:\n${downloadedPlan}`);
+  assert.deepEqual(tableHeapReads("TrackFiles", downloadedQuery.sql), [], "downloadedAlbumIdsQuery must not open TrackFiles heap");
+
+  const rgStatements = await captureStatements(() => {
+    getReleaseGroupDownloadStatsMap(["plan-rg"]);
+  });
+  const rgCompletionSql = [...rgStatements].find((sql) => /TrackLibraryIndex/.test(sql));
+  assert.ok(rgCompletionSql, "expected TrackLibraryIndex query in getReleaseGroupDownloadStatsMap");
+  const rgPlan = explain(rgCompletionSql).join("\n");
+  assert.match(rgPlan, /USING COVERING INDEX idx_track_files_audio_completion\b/, `expected covering index on getReleaseGroupDownloadStatsMap:\n${rgPlan}`);
+  assert.deepEqual(tableHeapReads("TrackFiles", rgCompletionSql), [], "getReleaseGroupDownloadStatsMap must not open TrackFiles heap");
+
+  const artistStatements = await captureStatements(() => {
+    getArtistDownloadStats(artistId);
+  });
+  const artistCompletionSql = [...artistStatements].find((sql) => /TrackLibraryIndex/.test(sql));
+  assert.ok(artistCompletionSql, "expected TrackLibraryIndex query in getArtistDownloadStats");
+  const artistPlan = explain(artistCompletionSql).join("\n");
+  assert.match(artistPlan, /USING COVERING INDEX idx_track_files_audio_completion\b/, `expected covering index on getArtistDownloadStats:\n${artistPlan}`);
+  assert.deepEqual(tableHeapReads("TrackFiles", artistCompletionSql), [], "getArtistDownloadStats must not open TrackFiles heap");
+
+  const listStatements = await captureStatements(() => {
+    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true });
+  });
+  const qualitiesSql = [...listStatements].find((sql) => /AS file_count/i.test(sql) && /FROM[\s\S]*TrackFiles/i.test(sql));
+  assert.ok(qualitiesSql, "expected getAlbumLocalQualitiesMap query in AlbumQueryService.listAlbums");
+  const qualitiesPlan = explain(qualitiesSql).join("\n");
+  assert.match(qualitiesPlan, /SEARCH tf USING INDEX idx_track_files_release_group_id\b/, `expected integer release_group_id index:\n${qualitiesPlan}`);
+  assert.doesNotMatch(qualitiesPlan, /idx_track_files_canonical_release_group/, "must not use text canonical_release_group_mbid index");
+  assert.match(qualitiesSql, /tf\.file_class\s*=\s*'audio'/i, "must filter by file_class = 'audio'");
+
+  // Verify observable quality aggregation with audio + non-audio rows (both integer-ID and MBID fallback paths).
+  const insertTf = db.prepare(`
+    INSERT INTO TrackFiles (
+      library_id, artist_metadata_id, release_group_id, album_edition_id,
+      canonical_release_group_mbid, file_path, relative_path, filename,
+      library_root, file_type, file_class, library_slot, extension, quality
+    ) VALUES (?, ?, ?, ?, 'plan-rg', ?, ?, ?, 'music', ?, ?, 'stereo', ?, ?)
+  `);
+  const insertedPaths = ["q1.flac", "q2.flac", "q3.mp3", "q4.mp4"].map((name) => path.join(musicRoot, name));
+  insertTf.run(libraryId, artistId, edition.release_group_id, edition.id, insertedPaths[0], "q1.flac", "q1.flac", "track", "audio", "flac", "LOSSLESS");
+  insertTf.run(libraryId, artistId, edition.release_group_id, edition.id, insertedPaths[1], "q2.flac", "q2.flac", "track", "audio", "flac", "LOSSLESS");
+  insertTf.run(libraryId, artistId, edition.release_group_id, edition.id, insertedPaths[2], "q3.mp3", "q3.mp3", "track", "audio", "mp3", "HIGH");
+  insertTf.run(libraryId, artistId, edition.release_group_id, edition.id, insertedPaths[3], "q4.mp4", "q4.mp4", "video", "video", "mp4", "VIDEO_1080P");
+  try {
+    const byId = getAlbumLocalQualitiesMap(["plan-rg"], new Map([["plan-rg", edition.release_group_id]])).get("plan-rg");
+    assert.deepEqual(byId, { majorityQuality: "LOSSLESS", localQualities: ["LOSSLESS", "HIGH"] });
+
+    const byMbid = getAlbumLocalQualitiesMap(["plan-rg"]).get("plan-rg");
+    assert.deepEqual(byMbid, { majorityQuality: "LOSSLESS", localQualities: ["LOSSLESS", "HIGH"] });
+  } finally {
+    db.prepare("DELETE FROM TrackFiles WHERE relative_path IN ('q1.flac', 'q2.flac', 'q3.mp3', 'q4.mp4')").run();
+  }
+});

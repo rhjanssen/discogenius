@@ -4,10 +4,6 @@ import path from "path";
 import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
 import { OrganizerService, type OrganizeResult } from "./organizer.js";
 import {
-    updateAlbumDownloadStatus,
-    updateArtistDownloadStatusFromMedia,
-} from "../download/download-state.js";
-import {
     AudioTagService,
     isAudioTagMaintenanceEnabled,
     type RetagApplyResult,
@@ -1363,38 +1359,6 @@ export function releaseGroupMbidFromJobContext(context: ImportReconcileContext):
     return row?.release_group_mbid ?? null;
 }
 
-/**
- * The release group implied by a provider RELEASE's accepted matches, returned
- * only when every one of them agrees.
- *
- * One provider release can be accepted against several canonical releases (an
- * edition superset), and `ORDER BY confidence LIMIT 1` would silently pick a
- * winner — reconciling download state onto the wrong album. Disagreement yields
- * null so the caller falls back to something it can justify.
- */
-function agreedReleaseGroupMbidForProviderRelease(
-    providerId: string,
-    provider: string | null,
-): string | null {
-    const row = db.prepare(`
-        SELECT CASE
-            WHEN COUNT(DISTINCT release_group.mbid) = 1 THEN MAX(release_group.mbid)
-        END AS release_group_mbid
-        FROM ProviderItems provider_release
-        JOIN ProviderEditionMatches release_match
-          ON release_match.provider_edition_item_id = provider_release.id
-         AND release_match.match_state = 'accepted'
-        JOIN AlbumEditions release
-          ON release.id = release_match.edition_id
-        JOIN Albums release_group
-          ON release_group.id = release.release_group_id
-        WHERE provider_release.entity_type = 'release'
-          AND provider_release.provider_id = CAST(? AS TEXT)
-          AND (? IS NULL OR provider_release.provider = ?)
-    `).get(providerId, provider, provider) as { release_group_mbid?: string | null } | undefined;
-    return row?.release_group_mbid ?? null;
-}
-
 /** Same agree-or-null rule for a provider TRACK, via its typed track edges. */
 function agreedReleaseGroupMbidForProviderTrack(
     providerId: string,
@@ -1439,32 +1403,18 @@ export function reconcileImportedDownload(
         if (processedIds.length < expected) {
             console.warn(`[ImportDownload] Album ${providerId}: only ${processedIds.length}/${expected} tracks were imported. Partial download.`);
         }
-
-        const releaseGroupMbid = releaseGroupMbidFromJobContext(context)
-            ?? agreedReleaseGroupMbidForProviderRelease(providerId, normalizedProvider);
-        if (releaseGroupMbid) {
-            updateAlbumDownloadStatus(releaseGroupMbid);
-        } else {
-            // No canonical group we can name. Recompute from the provider resource
-            // instead of invalidating whatever album happens to share this id.
-            updateArtistDownloadStatusFromMedia(String(providerId), normalizedProvider);
-        }
         return;
     }
 
     if (type === "video") {
-        updateArtistDownloadStatusFromMedia(String(providerId), normalizedProvider);
         return;
     }
 
     const releaseGroupMbid = releaseGroupMbidFromJobContext(context)
         ?? agreedReleaseGroupMbidForProviderTrack(providerId, normalizedProvider);
     if (releaseGroupMbid) {
-        updateAlbumDownloadStatus(releaseGroupMbid);
         const album = db.prepare("SELECT id FROM Albums WHERE mbid = ?").get(releaseGroupMbid) as { id: number } | undefined;
         if (album && context.libraryId != null) addArtistOfChosenAlbum(db, context.libraryId, album.id);
-    } else {
-        updateArtistDownloadStatusFromMedia(String(providerId), normalizedProvider);
     }
 }
 

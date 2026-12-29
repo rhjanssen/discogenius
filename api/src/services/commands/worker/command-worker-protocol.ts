@@ -43,6 +43,7 @@ export type WorkerToMainMessage =
     | { kind: "event"; event: string; payload: unknown }
     | { kind: "cacheInvalidate"; target: CacheInvalidateTarget; key?: string }
     | { kind: "importProgress"; commandId: number; state: unknown }
+    | { kind: "mediaServerChange"; folders?: string[]; videoArtist?: { name: string; mbid: string | null } }
     | { kind: "done"; commandId: number }
     | { kind: "error"; commandId: number; message: string };
 
@@ -103,4 +104,23 @@ export function forwardCacheInvalidate(target: CacheInvalidateTarget, key?: stri
  */
 export function forwardImportProgress(commandId: number, state: unknown): void {
     postToMain({ kind: "importProgress", commandId, state });
+}
+
+/**
+ * Forward library folder or music-video artist changes to the main thread so
+ * media server notifications coalesce on one timer and flush on shutdown.
+ * No-op on the main thread.
+ */
+export function forwardMediaServerChange(change: {
+    folders?: string[];
+    videoArtist?: { name: string; mbid: string | null };
+}): void {
+    const folders = change.folders && change.folders.length > 0 ? change.folders : undefined;
+    const videoArtist = change.videoArtist;
+    if (!folders && !videoArtist) return;
+    postToMain({
+        kind: "mediaServerChange",
+        ...(folders ? { folders } : {}),
+        ...(videoArtist ? { videoArtist } : {}),
+    });
 }
