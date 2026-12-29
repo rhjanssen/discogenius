@@ -5,7 +5,7 @@ import path from 'node:path';
 
 const e2ePort = process.env.E2E_PORT || '3737';
 const configuredBaseURL = process.env.BASE_URL;
-const baseURL = configuredBaseURL || `http://[::1]:${e2ePort}`;
+const baseURL = configuredBaseURL || `http://127.0.0.1:${e2ePort}`;
 const shouldManageServer = !configuredBaseURL;
 const baseUrlObject = new URL(baseURL);
 const webServerPort = baseUrlObject.port || (baseUrlObject.protocol === 'https:' ? '443' : '80');
