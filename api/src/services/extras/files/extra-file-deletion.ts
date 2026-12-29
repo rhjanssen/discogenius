@@ -39,18 +39,6 @@ export function emptyExtraDeletionResult(): ExtraDeletionResult {
   return { released: 0, deleted: 0, retained: 0, missing: 0, errors: 0 };
 }
 
-export function mergeExtraDeletionResults(
-  into: ExtraDeletionResult,
-  from: ExtraDeletionResult,
-): ExtraDeletionResult {
-  into.released += from.released;
-  into.deleted += from.deleted;
-  into.retained += from.retained;
-  into.missing += from.missing;
-  into.errors += from.errors;
-  return into;
-}
-
 function likePrefixPattern(directory: string): string {
   return `${directory.replace(/([\\%_])/g, "\\$1")}%`;
 }
