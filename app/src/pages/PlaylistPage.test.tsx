@@ -4,10 +4,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { PlaylistDetailContract, PlaylistTrackContract } from "@contracts/playlists";
+import { Toaster } from "@/components/ui/toaster";
 import { UltraBlurContext, type UltraBlurContextValue } from "@/providers/UltraBlurContext";
 import { ThemeProviderContext, type ThemeProviderState } from "@/providers/themeContext";
 import { PlayerContext } from "@/providers/PlayerContext";
 import { api } from "@/services/api";
+import { ACTIVITY_REFRESH_EVENT } from "@/utils/appEvents";
 import { getPlaylistPath } from "@/utils/playlistPath";
 import PlaylistPage from "./PlaylistPage";
 
@@ -41,6 +43,7 @@ function open(path: string) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <FluentProvider theme={webLightTheme}>
+        <Toaster />
         <ThemeProviderContext.Provider value={theme}><UltraBlurContext.Provider value={ultraBlur}><PlayerContext.Provider value={{ playingTrackId: null, toggle }}><MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="/playlists/:provider/:category/:listId" element={<PlaylistPage />} />
@@ -185,4 +188,28 @@ it("falls back to the first track cover when fewer than four unique covers exist
   open(getPlaylistPath(shortMix));
   await waitFor(() => expect(ultraBlur.setArtwork).toHaveBeenCalledWith("/media-cover/Albums/only/cover.jpg"));
   expect(document.querySelector("img[src='/media-cover/Albums/only/cover.jpg']")).not.toBeNull();
+});
+
+it("dispatches activity refresh and shows Fluent confirmation toasts on Follow and Refresh even when auto-download is off", async () => {
+  const followed = { ...mix, followed: true, downloadMode: "off" as const, syncedAt: "2026-12-24 08:00:00" };
+  const getPlaylist = vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
+  vi.spyOn(api, "followPlaylist").mockImplementation(async () => {
+    getPlaylist.mockResolvedValue(followed);
+    return followed;
+  });
+  const onActivityRefresh = vi.fn();
+  window.addEventListener(ACTIVITY_REFRESH_EVENT, onActivityRefresh);
+
+  try {
+    open(getPlaylistPath(mix));
+    fireEvent.click(await screen.findByRole("button", { name: "Follow" }));
+    expect(await screen.findByText("Following My mix")).toBeInTheDocument();
+    expect(onActivityRefresh).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("My mix refreshed")).toBeInTheDocument();
+    expect(onActivityRefresh).toHaveBeenCalledTimes(2);
+  } finally {
+    window.removeEventListener(ACTIVITY_REFRESH_EVENT, onActivityRefresh);
+  }
 });

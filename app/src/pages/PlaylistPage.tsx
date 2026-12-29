@@ -74,9 +74,14 @@ export default function PlaylistPage() {
   const failed = (title: string) => (reason: Error) => toast({ title, description: reason.message, variant: "destructive" });
   const follow = useMutation({
     mutationFn: (downloadMode?: PlaylistDownloadMode) => api.followPlaylist(key, downloadMode),
-    onSuccess: (data) => {
+    onMutate: () => ({ wasFollowed: Boolean(playlist?.followed) }),
+    onSuccess: (data, _downloadMode, context) => {
       queryClient.setQueryData(queryKey, data);
-      if (data.downloadMode !== "off") dispatchActivityRefresh();
+      dispatchActivityRefresh();
+      toast({
+        title: context?.wasFollowed ? `${data.title} refreshed` : `Following ${data.title}`,
+        variant: "info",
+      });
       return queryClient.invalidateQueries({ queryKey: ["playlists"] });
     },
     onError: failed("The playlist could not be read"),
