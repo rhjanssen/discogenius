@@ -6,6 +6,7 @@ import type { MissingEditionContract } from "@contracts/wanted";
 import { DataGrid, useDataGridCellStyles, type DataGridColumn } from "@/components/DataGrid";
 import { NoServiceNotice } from "@/components/NoServiceNotice";
 import { AppTooltip } from "@/components/ui/AppTooltip";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { CoverThumb } from "@/components/ui/CoverThumb";
 import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
@@ -29,6 +30,24 @@ const useStyles = makeStyles({
   reason: { overflowWrap: "anywhere" },
   error: { color: tokens.colorStatusDangerForeground1 },
   muted: { color: tokens.colorNeutralForeground2 },
+  mobileMeta: {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+    color: tokens.colorNeutralForeground3,
+    "@media (min-width: 768px)": {
+      display: "none",
+    },
+  },
+  metaSeparator: { color: tokens.colorNeutralForeground4 },
+  desktopSubtitle: {
+    display: "none",
+    "@media (min-width: 768px)": {
+      display: "block",
+    },
+  },
 });
 
 const tracks = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;
@@ -54,6 +73,7 @@ export default function MissingPage() {
   const { toast } = useToast();
   const noService = useNoServiceConnected();
   const [busy, setBusy] = useState<ReadonlySet<number | "all">>(new Set());
+  const [confirmDownloadAllOpen, setConfirmDownloadAllOpen] = useState(false);
   const [includeQueued, setIncludeQueued] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const feed = useInfiniteFeed<MissingEditionContract>({
@@ -121,9 +141,11 @@ export default function MissingPage() {
       render: (item) => (
         <div className={dgCell.nameStack}>
           <span className={dgCell.nameCell}>{item.editionTitle ?? item.title}</span>
-          <span className={dgCell.subtitleText}>{item.artistName}</span>
-          <div className={dgCell.mobileMetaLine}>
-            <span className={mergeClasses(dgCell.mobileMetaText, item.reason === "failed" && styles.error)}>
+          <span className={mergeClasses(dgCell.subtitleText, styles.desktopSubtitle)}>{item.artistName}</span>
+          <div className={styles.mobileMeta}>
+            {item.artistName}
+            <span className={styles.metaSeparator}> · </span>
+            <span className={item.reason === "failed" ? styles.error : undefined}>
               {item.slot === "spatial" ? `${item.libraryName} · ` : ""}{describeReason(item, noService)}
             </span>
           </div>
@@ -206,7 +228,7 @@ export default function MissingPage() {
               appearance="primary"
               icon={<ArrowDownload24 />}
               disabledFocusable={busy.has("all") || noService || feed.items.length === 0}
-              onClick={() => void start("all", "Everything available is being queued", () => api.runSystemTask("download-missing"))}
+              onClick={() => setConfirmDownloadAllOpen(true)}
             >
               Download all
             </Button>
@@ -242,6 +264,19 @@ export default function MissingPage() {
         />
       )}
       <div ref={sentinelRef} aria-hidden="true" />
+      <ConfirmDialog
+        open={confirmDownloadAllOpen}
+        busy={busy.has("all")}
+        title="Download all missing albums?"
+        confirm={{ children: "Download all" }}
+        onCancel={() => setConfirmDownloadAllOpen(false)}
+        onConfirm={() => {
+          void start("all", "Everything available is being queued", () => api.runSystemTask("download-missing"))
+            .then(() => setConfirmDownloadAllOpen(false));
+        }}
+      >
+        This queues a download for every available monitored album that is not yet complete.
+      </ConfirmDialog>
     </div>
   );
 }

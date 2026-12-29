@@ -112,7 +112,7 @@ export async function runLibraryFileMaintenance(
     assertCheckpoint(plan, options.kind, options.mode);
   }
 
-  if (CommandQueueManager.get(job.id)?.payload.cancelRequested) {
+  if (CommandQueueManager.stopRequested(job.id)) {
     throw new Error("Library maintenance cancellation requested");
   }
 

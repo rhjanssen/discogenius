@@ -396,11 +396,14 @@ export function useLibraryFileMaintenance(): LibraryFileMaintenanceApi {
               <MessageBar intent="info" layout="multiline">
                 <MessageBarBody>
                   <MessageBarTitle>Tip:</MessageBarTitle>
-                  To preview a rename before applying, select &quot;Cancel&quot;, then select any artist name and use the Organize icon.
+                  To preview a rename before applying, select &quot;Cancel&quot;, then open an artist, choose More, and select Rename files…
                 </MessageBarBody>
               </MessageBar>
               <Text weight="semibold">
-                Are you sure you want to organize all files in the {artistCount} selected artist{artistCount === 1 ? "" : "s"}?
+                Move and rename all tracked files in the {artistCount} selected artist{artistCount === 1 ? "" : "s"} to match your naming scheme?
+              </Text>
+              <Text size={200}>
+                This only changes file and folder names on disk. It does not rewrite embedded tags or download quality upgrades.
               </Text>
               {artistNames.length > 0 && (
                 <div className={styles.artistList}>
@@ -453,11 +456,14 @@ export function useLibraryFileMaintenance(): LibraryFileMaintenanceApi {
               <MessageBar intent="info" layout="multiline">
                 <MessageBarBody>
                   <MessageBarTitle>Tip:</MessageBarTitle>
-                  To preview the tags that will be written, select &quot;Cancel&quot;, then select any artist name and use the Write Tags icon.
+                  To preview the tags that will be written, select &quot;Cancel&quot;, then open an artist, choose More, and select Write tags…
                 </MessageBarBody>
               </MessageBar>
               <Text weight="semibold">
-                Are you sure you want to retag all files in the {artistCount} selected artist{artistCount === 1 ? "" : "s"}?
+                Write embedded metadata tags to all tracked files in the {artistCount} selected artist{artistCount === 1 ? "" : "s"}?
+              </Text>
+              <Text size={200}>
+                This updates embedded tags in music and video files. It does not rename files or download quality upgrades.
               </Text>
               {artistNames.length > 0 && (
                 <div className={styles.artistList}>

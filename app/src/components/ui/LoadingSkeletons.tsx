@@ -1,5 +1,6 @@
 import { useGridStyles } from "@/components/cards/cardStyles";
-import { DetailHeader, detailArtSizeStyles } from "@/components/media/DetailHeader";
+import { DetailHeader } from "@/components/media/DetailHeader";
+import { detailArtSizeStyles } from "@/components/media/detailStyles";
 import {
   Skeleton,
   SkeletonItem,
@@ -249,7 +250,6 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
     minWidth: 0,
-    width: "100%",
     // Match useCardStyles `card` chrome (not a heavier custom glass mix).
     borderRadius: tokens.borderRadiusMedium,
     overflow: "hidden",

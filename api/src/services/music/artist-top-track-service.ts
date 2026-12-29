@@ -158,7 +158,7 @@ export class ArtistTopTrackService {
           track.recording_id,
           track.title,
           COALESCE(release.date, release_group.first_release_date) AS release_date,
-          MAX(entry.popularity, COALESCE(recording.popularity, 0)) AS popularity,
+          COALESCE(recording.popularity, 0) AS popularity,
           EXISTS (SELECT 1 FROM TrackFiles file WHERE file.track_id = track.id AND file.file_type = 'track') AS has_file,
           ROW_NUMBER() OVER (
             PARTITION BY COALESCE(track.recording_id, track.id)

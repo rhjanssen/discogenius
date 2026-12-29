@@ -1,13 +1,15 @@
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { PlaylistDetailContract, PlaylistTrackContract } from "@contracts/playlists";
+import { Toaster } from "@/components/ui/toaster";
 import { UltraBlurContext, type UltraBlurContextValue } from "@/providers/UltraBlurContext";
 import { ThemeProviderContext, type ThemeProviderState } from "@/providers/themeContext";
 import { PlayerContext } from "@/providers/PlayerContext";
 import { api } from "@/services/api";
+import { ACTIVITY_REFRESH_EVENT } from "@/utils/appEvents";
 import { getPlaylistPath } from "@/utils/playlistPath";
 import PlaylistPage from "./PlaylistPage";
 
@@ -41,9 +43,11 @@ function open(path: string) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <FluentProvider theme={webLightTheme}>
+        <Toaster />
         <ThemeProviderContext.Provider value={theme}><UltraBlurContext.Provider value={ultraBlur}><PlayerContext.Provider value={{ playingTrackId: null, toggle }}><MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="/playlists/:provider/:category/:listId" element={<PlaylistPage />} />
+            <Route path="/discover" element={<div data-testid="discover-route">Discover</div>} />
           </Routes>
         </MemoryRouter></PlayerContext.Provider></UltraBlurContext.Provider></ThemeProviderContext.Provider>
       </FluentProvider>
@@ -130,4 +134,168 @@ it("lets you choose what happens to new tracks of a followed playlist", async ()
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Download tracks and monitor new artists" }));
   await waitFor(() => expect(followPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" }, "artists"));
   expect(await screen.findByRole("button", { name: "Auto-download on" })).toBeInTheDocument();
+});
+
+it("keeps artist and status on one compact metadata line for mobile rows", async () => {
+  vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
+  open(getPlaylistPath(mix));
+  const matches = await screen.findAllByText(
+    (_content, element) => element?.tagName === "DIV" && element.textContent === "Bakermat · Artist not in your library",
+  );
+  expect(matches.length).toBeGreaterThanOrEqual(1);
+});
+
+it("derives a 2x2 collage and UltraBlur artwork from track covers when a library mix has no image", async () => {
+  const weekly: PlaylistDetailContract = {
+    ...mix,
+    provider: "discogenius",
+    providerName: "Discogenius",
+    listId: "weekly",
+    image: null,
+    tracks: [1, 2, 3, 4].map((position) =>
+      track(position, `Song ${position}`, { cover: `/media-cover/Albums/a${position}/cover.jpg` }),
+    ),
+  };
+  vi.spyOn(api, "getPlaylist").mockResolvedValue(weekly);
+  open(getPlaylistPath(weekly));
+  await waitFor(() => expect(ultraBlur.setArtwork).toHaveBeenCalledWith("/media-cover/Albums/a1/cover.jpg"));
+  expect(ultraBlur.claimAmbience).toHaveBeenCalled();
+  await waitFor(() => {
+    const collage = document.querySelector("[aria-hidden='true'] img");
+    expect(collage).not.toBeNull();
+    const srcs = Array.from(document.querySelectorAll("div[aria-hidden='true'] > img")).map((img) => img.getAttribute("src"));
+    expect(srcs).toEqual([
+      "/media-cover/Albums/a1/cover-500.jpg",
+      "/media-cover/Albums/a2/cover-500.jpg",
+      "/media-cover/Albums/a3/cover-500.jpg",
+      "/media-cover/Albums/a4/cover-500.jpg",
+    ]);
+  });
+});
+
+it("falls back to the first track cover when fewer than four unique covers exist", async () => {
+  const shortMix: PlaylistDetailContract = {
+    ...mix,
+    provider: "discogenius",
+    providerName: "Discogenius",
+    listId: "new",
+    image: null,
+    tracks: [
+      track(1, "One", { cover: "/media-cover/Albums/only/cover.jpg" }),
+      track(2, "Two", { cover: "/media-cover/Albums/only/cover.jpg" }),
+    ],
+  };
+  vi.spyOn(api, "getPlaylist").mockResolvedValue(shortMix);
+  open(getPlaylistPath(shortMix));
+  await waitFor(() => expect(ultraBlur.setArtwork).toHaveBeenCalledWith("/media-cover/Albums/only/cover.jpg"));
+  expect(document.querySelector("img[src='/media-cover/Albums/only/cover.jpg']")).not.toBeNull();
+});
+
+it("dispatches activity refresh and shows Fluent confirmation toasts on Follow and Refresh even when auto-download is off", async () => {
+  const followed = { ...mix, followed: true, downloadMode: "off" as const, syncedAt: "2026-12-24 08:00:00" };
+  const getPlaylist = vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
+  vi.spyOn(api, "followPlaylist").mockImplementation(async () => {
+    getPlaylist.mockResolvedValue(followed);
+    return followed;
+  });
+  const onActivityRefresh = vi.fn();
+  window.addEventListener(ACTIVITY_REFRESH_EVENT, onActivityRefresh);
+
+  try {
+    open(getPlaylistPath(mix));
+    fireEvent.click(await screen.findByRole("button", { name: "Follow" }));
+    expect(await screen.findByText("Following My mix")).toBeInTheDocument();
+    expect(onActivityRefresh).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("My mix refreshed")).toBeInTheDocument();
+    expect(onActivityRefresh).toHaveBeenCalledTimes(2);
+  } finally {
+    window.removeEventListener(ACTIVITY_REFRESH_EVENT, onActivityRefresh);
+  }
+});
+
+it("filters visible tracks by status, preserves the full playback queue, and restores all tracks via Clear filters", async () => {
+  vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
+  open(getPlaylistPath(mix));
+
+  expect(await screen.findByText("Owned")).toBeInTheDocument();
+  expect(screen.getByText("Known")).toBeInTheDocument();
+  expect(screen.getByText("New")).toBeInTheDocument();
+  expect(screen.getByText("Rare")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "In your library" }));
+
+  expect(screen.getByRole("button", { name: "Filters (1)" })).toBeInTheDocument();
+  expect(screen.getByText("Owned")).toBeInTheDocument();
+  expect(screen.queryByText("Known")).toBeNull();
+  expect(screen.queryByText("New")).toBeNull();
+  expect(screen.queryByText("Rare")).toBeNull();
+
+  // Playing a filtered row still sends the full playlist playback queue.
+  fireEvent.click(screen.getByRole("button", { name: "Play track" }));
+  expect(toggle).toHaveBeenLastCalledWith("track-1", expect.arrayContaining([
+    expect.objectContaining({ id: "track-1" }),
+    expect.objectContaining({ id: "track-2" }),
+    expect.objectContaining({ title: "New" }),
+    expect.objectContaining({ title: "Rare" }),
+  ]));
+  expect(toggle.mock.calls.at(-1)?.[1]).toHaveLength(4);
+
+  // Filtering to a status with no tracks shows the empty state while preserving full-list playback.
+  fireEvent.click(screen.getByRole("button", { name: "Filters (1)" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "In your library" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Wanted" }));
+
+  expect(screen.getByText("No matching tracks")).toBeInTheDocument();
+  expect(screen.queryByText("Owned")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Play" }));
+  expect(toggle.mock.calls.at(-1)?.[1]).toHaveLength(4);
+
+  // 1-click Clear filters restores all tracks.
+  fireEvent.click(screen.getByRole("button", { name: "Filters (1)" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Clear filters" }));
+
+  expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
+  expect(screen.getByText("Owned")).toBeInTheDocument();
+  expect(screen.getByText("Known")).toBeInTheDocument();
+  expect(screen.getByText("New")).toBeInTheDocument();
+  expect(screen.getByText("Rare")).toBeInTheDocument();
+});
+
+it("confirms before unfollowing, aborts on Cancel, and unfollows only after confirmation", async () => {
+  vi.spyOn(api, "getPlaylist").mockResolvedValue({ ...mix, followed: true });
+  let resolveUnfollow!: () => void;
+  const unfollowPlaylist = vi.spyOn(api, "unfollowPlaylist").mockImplementation(
+    () => new Promise<void>((resolve) => { resolveUnfollow = resolve; }),
+  );
+  open(getPlaylistPath(mix));
+
+  fireEvent.click(await screen.findByRole("button", { name: "Unfollow" }));
+  expect(unfollowPlaylist).not.toHaveBeenCalled();
+
+  const dialog = await screen.findByRole("dialog", { hidden: true });
+  expect(dialog).toHaveTextContent("Unfollow My mix?");
+  expect(dialog).toHaveTextContent(/stop refreshing/i);
+  expect(dialog).toHaveTextContent(/media servers/i);
+  expect(dialog).toHaveTextContent(/library/i);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel", hidden: true }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+  expect(unfollowPlaylist).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Unfollow" }));
+  const confirmDialog = await screen.findByRole("dialog", { hidden: true });
+  const confirmButton = within(confirmDialog).getByRole("button", { name: "Unfollow", hidden: true });
+  const cancelButton = within(confirmDialog).getByRole("button", { name: "Cancel", hidden: true });
+  fireEvent.click(confirmButton);
+
+  await waitFor(() => expect(unfollowPlaylist).toHaveBeenCalledTimes(1));
+  expect(unfollowPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" });
+  expect(confirmButton).toBeDisabled();
+  expect(cancelButton).toBeDisabled();
+
+  resolveUnfollow();
+  expect(await screen.findByTestId("discover-route")).toBeInTheDocument();
 });

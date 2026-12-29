@@ -7,7 +7,9 @@ import type { DiscoverAlbumContract, DiscoverArtistContract, SimilarArtistContra
 import type { PlaylistContract, PlaylistKey, PlaylistShelfKind } from "@contracts/playlists";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { useGridStyles } from "@/components/cards/cardStyles";
+import { PlaylistCoverCollage } from "@/components/PlaylistArtwork";
 import { PlaylistTracks } from "@/components/PlaylistTracks";
+import { derivePlaylistCovers } from "@/utils/playlistCovers";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { CardGridSkeleton, TrackListSkeleton } from "@/components/ui/LoadingSkeletons";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -15,6 +17,7 @@ import { useHorizontalScrollRestore } from "@/hooks/useHorizontalScrollRestore";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
 import { getAlbumPath } from "@/utils/albumNavigation";
+import { mediaCoverProxySrc } from "@/utils/artwork";
 import { dispatchActivityRefresh, dispatchLibraryUpdated } from "@/utils/appEvents";
 import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
 import { getPlaylistPath } from "@/utils/playlistPath";
@@ -100,7 +103,7 @@ function AlbumRow(props: RowProps<DiscoverAlbumContract>) {
         <MediaCard
           key={album.mbid}
           to={getAlbumPath(album.mbid)}
-          imageUrl={album.cover}
+          imageUrl={mediaCoverProxySrc({ cover: album.cover })}
           alt={album.title}
           title={album.title}
           subtitle={[album.releaseDate, album.artistName].filter(Boolean).join(" · ")}
@@ -137,24 +140,42 @@ function ArtistRow(props: RowProps<DiscoverArtistContract | SimilarArtistContrac
   );
 }
 
+function PlaylistShelfCard({ playlist }: { playlist: PlaylistContract }) {
+  const explicitImage = providerArtworkThumbnailUrl(playlist.provider, playlist.image, 320) ?? null;
+  const shouldLoadFallback = !explicitImage && playlist.provider === "discogenius";
+  const { data: detail } = useQuery({
+    queryKey: ["playlists", playlist.provider, playlist.category, playlist.listId],
+    queryFn: () => api.getPlaylist(playlist),
+    enabled: shouldLoadFallback,
+    staleTime: 10 * 60 * 1000,
+  });
+  const fallbackCovers = shouldLoadFallback ? derivePlaylistCovers(detail?.tracks) : [];
+  const defaultIcon = playlist.category === "favorite-tracks" ? <Heart24Regular /> : <TextBulletListSquare24Regular />;
+  const imageUrl = explicitImage ?? (fallbackCovers.length > 0 && fallbackCovers.length < 4 ? (mediaCoverProxySrc({ cover: fallbackCovers[0] }, 500) ?? fallbackCovers[0]) : null);
+  const placeholder = !explicitImage && fallbackCovers.length >= 4
+    ? <PlaylistCoverCollage covers={fallbackCovers} fallback={defaultIcon} />
+    : defaultIcon;
+
+  return (
+    <MediaCard
+      to={getPlaylistPath(playlist)}
+      imageUrl={imageUrl}
+      placeholder={placeholder}
+      alt={playlist.title}
+      title={playlist.title}
+      subtitle={[
+        formatSourceProviderLabel(playlist.provider),
+        playlist.trackCount === null ? null : `${playlist.trackCount} ${playlist.trackCount === 1 ? "track" : "tracks"}`,
+      ].filter(Boolean).join(" · ")}
+    />
+  );
+}
+
 function PlaylistRow(props: RowProps<PlaylistContract>) {
   return (
     <Shelf
       {...props}
-      renderCard={(playlist) => (
-        <MediaCard
-          key={getPlaylistPath(playlist)}
-          to={getPlaylistPath(playlist)}
-          imageUrl={providerArtworkThumbnailUrl(playlist.provider, playlist.image, 320) ?? null}
-          placeholder={playlist.category === "favorite-tracks" ? <Heart24Regular /> : <TextBulletListSquare24Regular />}
-          alt={playlist.title}
-          title={playlist.title}
-          subtitle={[
-            formatSourceProviderLabel(playlist.provider),
-            playlist.trackCount === null ? null : `${playlist.trackCount} ${playlist.trackCount === 1 ? "track" : "tracks"}`,
-          ].filter(Boolean).join(" · ")}
-        />
-      )}
+      renderCard={(playlist) => <PlaylistShelfCard key={getPlaylistPath(playlist)} playlist={playlist} />}
     />
   );
 }
@@ -210,7 +231,7 @@ export default function DiscoverPage() {
           actions={<Button onClick={() => { void following.refetch(); void available.refetch(); }}>Retry</Button>}
         />
       ) : null}
-      <PlaylistRow title="Playlists you follow" items={following.data} isLoading={false} />
+      <PlaylistRow title="Playlists you follow" items={following.data} isLoading={following.isLoading} />
       <PlaylistRow title="Mixes from your library" items={shelf("library")} isLoading={available.isLoading} />
       <ArtistRow title="Artists you may like" description="Often played together with the artists you follow." items={similar.data?.artists} isLoading={similar.isLoading} />
       <AlbumRow title="New from your artists" items={followed.data?.recent} isLoading={followed.isLoading} />

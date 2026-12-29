@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { randomFillSync } from "node:crypto";
+import { createHash, randomFillSync } from "node:crypto";
 import { PNG } from "pngjs";
 import test from "node:test";
 
@@ -17,6 +17,7 @@ import {
     compareEmbeddedAudioCover,
     prepareEmbeddedAudioCover,
     EMBEDDED_AUDIO_COVER_MAX_BYTES,
+    EMBEDDED_AUDIO_COVER_PROFILE,
     readImageDimensionsFromBuffer,
     getMetadataRewriteContainerArgs,
     getVideoThumbnailProbeArgs,
@@ -26,6 +27,7 @@ import {
     requiresBrowserCompatibleAudioStream,
     shouldProbeAudioMetrics,
     writeMetadata,
+    writeMetadataWithCover,
 } from "./audioUtils.js";
 
 test("MP4 audio metrics prefer ffprobe over implausible music-metadata values", () => {
@@ -374,8 +376,11 @@ test("a noisy 1200-pixel PNG is converted to a byte-bounded JPEG for MP3 and ori
       assert.equal(bytes[1], 0xd8);
       assert.ok(bytes.length <= EMBEDDED_AUDIO_COVER_MAX_BYTES);
       assert.deepEqual(readImageDimensionsFromBuffer(bytes), { width: 1200, height: 1200 });
-      const repeated = await prepareEmbeddedAudioCover("track.mp3", prepared, directories, resolution);
-      assert.equal(repeated, prepared, "prepared art must not be recompressed during verification");
+      const repeated = await prepareEmbeddedAudioCover("track.mp3", cover, directories, resolution);
+      assert.deepEqual(fs.readFileSync(repeated), bytes, "re-preparing from the archival sidecar must be deterministic");
+      if (resolution === "origin") {
+        assert.equal(await prepareEmbeddedAudioCover("track.mp3", prepared, directories, resolution), prepared);
+      }
     }
     assert.deepEqual(fs.readFileSync(cover), original);
   } finally {
@@ -458,6 +463,103 @@ test("native ordinary E-AC-3 surround is not verified as Atmos", async (t) => {
     } finally { fs.rmSync(folder,{recursive:true,force:true}); }
 });
 
+test("non-divisor cover dimensions round accurately to the configured longest edge", {
+  skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0,
+}, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-cover-round-"));
+  const directories: string[] = [];
+  try {
+    const png = new PNG({ width: 1700, height: 1700 });
+    png.data.fill(180);
+    const cover = path.join(root, "cover.png");
+    fs.writeFileSync(cover, PNG.sync.write(png));
+    const prepared = await prepareEmbeddedAudioCover("track.flac", cover, directories, 1200);
+    assert.deepEqual(readImageDimensionsFromBuffer(fs.readFileSync(prepared)), { width: 1200, height: 1200 });
+  } finally {
+    for (const directory of directories) fs.rmSync(directory, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("writeMetadataWithCover enforces resolution and byte budget across FLAC, MP3, M4A, OGG, and Opus without touching the sidecar", {
+  skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0,
+}, async (t) => {
+  const { Config } = await import("../config/config.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-cover-multiformat-"));
+  const previousMetadata = Config.getMetadataConfig();
+  let configuredResolution: "origin" | number = 1200;
+  t.mock.method(Config, "getMetadataConfig", () => ({
+    ...previousMetadata,
+    album_cover_resolution: configuredResolution,
+  }));
+  const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+  try {
+    const png = new PNG({ width: 2300, height: 2300 });
+    randomFillSync(png.data);
+    for (let i = 3; i < png.data.length; i += 4) png.data[i] = 255;
+    const original = PNG.sync.write(png, { deflateLevel: 0 });
+    assert.ok(original.length > 0xffffff, "fixture must exceed FLAC's 24-bit metadata block limit");
+    const cover = path.join(root, "cover.png");
+    fs.writeFileSync(cover, original);
+    const originalHash = sha256(original);
+
+    const containers: Array<{ ext: string; codecArgs: string[] }> = [
+      { ext: ".flac", codecArgs: ["-c:a", "flac"] },
+      { ext: ".mp3", codecArgs: ["-c:a", "libmp3lame", "-b:a", "192k"] },
+      { ext: ".m4a", codecArgs: ["-c:a", "aac", "-b:a", "192k"] },
+      { ext: ".ogg", codecArgs: ["-c:a", "libvorbis", "-q:a", "4"] },
+      { ext: ".opus", codecArgs: ["-c:a", "libopus", "-b:a", "128k"] },
+    ];
+    const audioHash = (mediaPath: string) => {
+      const decoded = spawnSync("ffmpeg", [
+        "-v", "error", "-i", mediaPath, "-map", "0:a:0", "-f", "hash", "-hash", "sha256", "-",
+      ], { windowsHide: true, encoding: "utf8" });
+      assert.equal(decoded.status, 0, decoded.stderr);
+      return decoded.stdout;
+    };
+
+    for (const container of containers) {
+      const mediaPath = path.join(root, `sample${container.ext}`);
+      const generated = spawnSync("ffmpeg", [
+        "-v", "error", "-y",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+        "-t", "0.5", ...container.codecArgs, mediaPath,
+      ], { windowsHide: true, encoding: "utf8" });
+      assert.equal(generated.status, 0, `${container.ext}: ${generated.stderr}`);
+      const beforeAudio = audioHash(mediaPath);
+
+      const write = await writeMetadataWithCover(mediaPath, { title: "Budget Track" }, [], cover);
+      assert.equal(write.success, true, `${container.ext}: ${write.error || "write failed"}`);
+      assert.equal(write.coverEmbedded, true, `${container.ext}: expected coverEmbedded=true`);
+
+      const compared = await compareEmbeddedAudioCover(mediaPath, cover);
+      assert.equal(compared.matches, true, `${container.ext}: embedded cover must match prepared derivative`);
+      assert.deepEqual(
+        { width: compared.current?.width, height: compared.current?.height },
+        { width: 1200, height: 1200 },
+        `${container.ext}: embedded cover must respect 1200px cap`,
+      );
+      assert.ok((compared.current?.bytes ?? 0) > 0 && (compared.current?.bytes ?? 0) <= EMBEDDED_AUDIO_COVER_MAX_BYTES,
+        `${container.ext}: embedded cover must fit byte budget`);
+      assert.equal(audioHash(mediaPath), beforeAudio, `${container.ext}: decoded audio must stay intact`);
+      assert.equal(sha256(fs.readFileSync(cover)), originalHash, `${container.ext}: sidecar must stay byte-identical`);
+    }
+
+    const flacPath = path.join(root, "sample.flac");
+    configuredResolution = 600;
+    assert.equal((await compareEmbeddedAudioCover(flacPath, cover)).matches, false,
+      "changing album_cover_resolution must invalidate the previous embedded derivative");
+    assert.equal(await embedAudioCover(flacPath, cover), true);
+    const updated = await compareEmbeddedAudioCover(flacPath, cover);
+    assert.equal(updated.matches, true);
+    assert.deepEqual({ width: updated.current?.width, height: updated.current?.height }, { width: 600, height: 600 });
+    assert.ok((updated.current?.bytes ?? 0) <= EMBEDDED_AUDIO_COVER_MAX_BYTES);
+    assert.equal(sha256(fs.readFileSync(cover)), originalHash, "original sidecar must stay byte-identical after resize");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("parseAudioFile probes ffprobe format bitrate for Opus files", async (t) => {
     if (spawnSync("ffmpeg", ["-version"]).status !== 0) { t.skip("ffmpeg not installed"); return; }
     assert.equal(
@@ -487,4 +589,102 @@ test("parseAudioFile probes ffprobe format bitrate for Opus files", async (t) =>
     } finally {
         fs.rmSync(folder, { recursive: true, force: true });
     }
+});
+
+test("numeric cap always derives deterministic yuvj420p -q:v 4 JPEGs while origin <= 2 MiB passes through", {
+  skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0,
+}, async (t) => {
+  assert.equal(EMBEDDED_AUDIO_COVER_PROFILE, "jpeg-420-q4-v1");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-cover-profile-"));
+  const directories: string[] = [];
+  const createdTempDirs: string[] = [];
+  const realMkdtempSync = fs.mkdtempSync.bind(fs);
+  t.mock.method(fs, "mkdtempSync", (prefix: string, options?: fs.EncodingOption) => {
+    const dir = realMkdtempSync(prefix, options);
+    if (String(prefix).includes("discogenius-embedded-cover-")) createdTempDirs.push(dir);
+    return dir;
+  });
+
+  try {
+    // High-detail 1200x1200 JPEG > 512 KiB and <= 2 MiB (simulates q:v 1/2 yuvj444p provider/legacy art).
+    const largeJpeg = path.join(root, "large-1200.jpg");
+    const madeLarge = spawnSync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "testsrc2=s=1200x1200,noise=alls=35:allf=t",
+      "-frames:v", "1", "-c:v", "mjpeg", "-pix_fmt", "yuvj444p", "-q:v", "1",
+      largeJpeg,
+    ], { windowsHide: true, encoding: "utf8" });
+    assert.equal(madeLarge.status, 0, madeLarge.stderr);
+    const largeBytes = fs.readFileSync(largeJpeg);
+    assert.ok(
+      largeBytes.length > 512 * 1024 && largeBytes.length <= EMBEDDED_AUDIO_COVER_MAX_BYTES,
+      `fixture must sit between 512 KiB and 2 MiB, got ${largeBytes.length}`,
+    );
+
+    // Small 1200x1200 JPEG < 512 KiB must still be deterministically derived at numeric cap 1200.
+    const smallJpeg = path.join(root, "small-1200.jpg");
+    const madeSmall = spawnSync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "color=c=navy:s=1200x1200",
+      "-frames:v", "1", "-c:v", "mjpeg", "-pix_fmt", "yuvj444p", "-q:v", "2",
+      smallJpeg,
+    ], { windowsHide: true, encoding: "utf8" });
+    assert.equal(madeSmall.status, 0, madeSmall.stderr);
+    const smallBytes = fs.readFileSync(smallJpeg);
+    assert.ok(smallBytes.length < 512 * 1024, `fixture must be under 512 KiB, got ${smallBytes.length}`);
+
+    // In "origin" mode, JPEGs up to 2 MiB pass through untouched with 0 encodes.
+    assert.equal(await prepareEmbeddedAudioCover("track.flac", smallJpeg, directories, "origin"), smallJpeg);
+    assert.equal(await prepareEmbeddedAudioCover("track.flac", largeJpeg, directories, "origin"), largeJpeg);
+    assert.equal(createdTempDirs.length, 0, "origin passthrough must not spawn ffmpeg");
+
+    // At numeric cap 1200, even a < 512 KiB JPEG is derived to yuvj420p deterministically.
+    const smallPrepared = await prepareEmbeddedAudioCover("track.flac", smallJpeg, directories, 1200);
+    assert.notEqual(smallPrepared, smallJpeg, "numeric cap must not pass through archival JPEGs verbatim");
+    assert.equal(createdTempDirs.length, 1, "expected 1 encode for small JPEG");
+    const smallProbe = spawnSync("ffprobe", [
+      "-v", "error", "-select_streams", "v:0",
+      "-show_entries", "stream=pix_fmt,width,height", "-of", "json", smallPrepared,
+    ], { windowsHide: true, encoding: "utf8" });
+    assert.equal(smallProbe.status, 0, smallProbe.stderr);
+    assert.deepEqual(JSON.parse(smallProbe.stdout).streams[0], { pix_fmt: "yuvj420p", width: 1200, height: 1200 });
+    const smallRepeated = await prepareEmbeddedAudioCover("track.flac", smallJpeg, directories, 1200);
+    assert.deepEqual(fs.readFileSync(smallRepeated), fs.readFileSync(smallPrepared), "derivative must be byte-deterministic");
+    assert.equal(createdTempDirs.length, 2);
+
+    // At numeric cap 1200, JPEG > 512 KiB is re-encoded once to yuvj420p and shrunk markedly.
+    const prepared = await prepareEmbeddedAudioCover("track.flac", largeJpeg, directories, 1200);
+    assert.notEqual(prepared, largeJpeg, "1200x1200 JPEG > 512 KiB must be re-encoded");
+    assert.equal(createdTempDirs.length, 3, "expected exactly 1 encode for large JPEG");
+    const encodedBytes = fs.readFileSync(prepared);
+    assert.ok(encodedBytes.length < largeBytes.length * 0.5, `expected substantial shrink: ${encodedBytes.length} vs ${largeBytes.length}`);
+    assert.deepEqual(readImageDimensionsFromBuffer(encodedBytes), { width: 1200, height: 1200 });
+    const probe = spawnSync("ffprobe", [
+      "-v", "error", "-select_streams", "v:0",
+      "-show_entries", "stream=pix_fmt,width,height", "-of", "json", prepared,
+    ], { windowsHide: true, encoding: "utf8" });
+    assert.equal(probe.status, 0, probe.stderr);
+    const stream = JSON.parse(probe.stdout).streams[0];
+    assert.equal(stream.pix_fmt, "yuvj420p");
+    assert.equal(stream.width, 1200);
+    assert.equal(stream.height, 1200);
+    assert.deepEqual(fs.readFileSync(largeJpeg), largeBytes, "archival sidecar must stay untouched");
+
+    // coverPrepared: true avoids re-encoding in compareEmbeddedAudioCover and writeMetadataWithCover.
+    const flac = path.join(root, "prepared-reuse.flac");
+    const madeFlac = spawnSync("ffmpeg", [
+      "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "0.2", "-c:a", "flac", flac,
+    ], { windowsHide: true, encoding: "utf8" });
+    assert.equal(madeFlac.status, 0, madeFlac.stderr);
+    const beforeReuse = createdTempDirs.length;
+    const wrote = await writeMetadataWithCover(flac, { title: "Prepared" }, [], prepared, { coverPrepared: true });
+    assert.equal(wrote.success, true, wrote.error);
+    assert.equal(wrote.coverEmbedded, true);
+    const compared = await compareEmbeddedAudioCover(flac, prepared, undefined, { coverPrepared: true });
+    assert.equal(compared.matches, true);
+    assert.equal(createdTempDirs.length, beforeReuse, "coverPrepared must skip prepareEmbeddedAudioCover");
+  } finally {
+    for (const dir of directories) fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

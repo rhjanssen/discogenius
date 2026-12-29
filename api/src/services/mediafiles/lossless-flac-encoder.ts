@@ -51,6 +51,65 @@ export function flacBinary(): string {
   return process.env.FLAC_PATH || "flac";
 }
 
+const FFPROBE_TIMEOUT_MS = 30_000;
+const FFPROBE_RETRY_DELAY_MS = 500;
+const FFPROBE_MAX_ATTEMPTS = 2;
+
+const TRANSIENT_FS_ERROR_CODES = new Set(["ETIMEDOUT", "EAGAIN", "EBUSY", "EMFILE", "ENFILE", "EIO"]);
+const PERMANENT_FS_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM", "EISDIR", "ENOTDIR"]);
+
+type FfprobeRunner = (filePath: string) => Promise<{ stdout: string; stderr?: string }>;
+
+export function isTransientFfprobeError(error: unknown): boolean {
+  if (error instanceof SyntaxError) return true;
+  if (!error || typeof error !== "object") return false;
+  const err = error as {
+    code?: unknown;
+    signal?: unknown;
+    killed?: unknown;
+    stderr?: unknown;
+  };
+  const code = typeof err.code === "string" ? err.code : null;
+  if (code && PERMANENT_FS_ERROR_CODES.has(code)) return false;
+  if (err.killed === true || err.signal === "SIGTERM" || err.signal === "SIGKILL") return true;
+  if (code && TRANSIENT_FS_ERROR_CODES.has(code)) return true;
+  // A non-zero exit with empty stderr typically means the process was killed
+  // or starved under load rather than reporting a corrupt/unreadable input.
+  const stderr = typeof err.stderr === "string" ? err.stderr.trim() : "";
+  return stderr.length === 0;
+}
+
+function defaultRunFfprobe(filePath: string): Promise<{ stdout: string; stderr: string }> {
+  return execFileAsync(resolveFfprobeBinary(), [
+    "-v", "error",
+    "-select_streams", "a",
+    "-show_entries", "stream=codec_name,channels,sample_rate,bits_per_sample,bits_per_raw_sample",
+    "-of", "json",
+    filePath,
+  ], { windowsHide: true, maxBuffer: 1024 * 1024, timeout: FFPROBE_TIMEOUT_MS });
+}
+
+function formatFfprobeFailure(filePath: string, error: unknown, attempts: number): Error {
+  const baseName = path.basename(filePath);
+  const attemptLabel = attempts === 1 ? "1 attempt" : `${attempts} attempts`;
+  if (error instanceof SyntaxError) {
+    return new Error(`ffprobe returned empty or truncated JSON for ${baseName} after ${attemptLabel}`, { cause: error });
+  }
+  const err = error as { code?: unknown; signal?: unknown; killed?: unknown; stderr?: unknown; message?: unknown };
+  const detail = (typeof err?.stderr === "string" && err.stderr.trim())
+    || (typeof err?.message === "string" && err.message.trim())
+    || String(error);
+  if (err?.killed === true || err?.signal === "SIGTERM" || err?.signal === "SIGKILL" || err?.code === "ETIMEDOUT") {
+    return new Error(`ffprobe timed out probing ${baseName} after ${attemptLabel}: ${detail}`, { cause: error });
+  }
+  return new Error(`ffprobe failed transiently on ${baseName} after ${attemptLabel}: ${detail}`, { cause: error });
+}
+
+function delay(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
  * The audio stream when the file is mono or stereo 16/24-bit integer lossless
  * audio this repack may convert. Lossy codecs, E-AC-3 / TrueHD (Atmos), more
@@ -58,16 +117,30 @@ export function flacBinary(): string {
  */
 export async function probeLosslessSource(
   filePath: string,
-  options: { includeFlac?: boolean } = {},
+  options: { includeFlac?: boolean; runFfprobe?: FfprobeRunner; retryDelayMs?: number } = {},
 ): Promise<LosslessStream | null> {
-  const { stdout } = await execFileAsync(resolveFfprobeBinary(), [
-    "-v", "error",
-    "-select_streams", "a",
-    "-show_entries", "stream=codec_name,channels,sample_rate,bits_per_sample,bits_per_raw_sample",
-    "-of", "json",
-    filePath,
-  ], { windowsHide: true, maxBuffer: 1024 * 1024, timeout: 30_000 });
-  const streams = (JSON.parse(stdout) as { streams?: Array<Record<string, unknown>> }).streams ?? [];
+  const runFfprobe = options.runFfprobe ?? defaultRunFfprobe;
+  const retryDelayMs = options.retryDelayMs ?? FFPROBE_RETRY_DELAY_MS;
+  let parsed: { streams?: Array<Record<string, unknown>> } | null = null;
+  for (let attempt = 1; attempt <= FFPROBE_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      const { stdout } = await runFfprobe(filePath);
+      if (!stdout.trim()) {
+        throw new SyntaxError("Unexpected end of JSON input");
+      }
+      parsed = JSON.parse(stdout) as { streams?: Array<Record<string, unknown>> };
+      break;
+    } catch (error) {
+      if (!isTransientFfprobeError(error)) {
+        throw error;
+      }
+      if (attempt >= FFPROBE_MAX_ATTEMPTS) {
+        throw formatFfprobeFailure(filePath, error, attempt);
+      }
+      await delay(retryDelayMs);
+    }
+  }
+  const streams = parsed?.streams ?? [];
   if (streams.length !== 1) return null;
   const [stream] = streams;
   const codec = String(stream.codec_name ?? "");

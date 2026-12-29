@@ -33,7 +33,12 @@ import {
 import { useMutation } from '@tanstack/react-query';
 import MediaCard from '@/components/cards/MediaCard';
 import { useToast } from '@/hooks/useToast';
-import { api } from '@/services/api';
+import {
+  api,
+  type UnmappedSuggestCandidate,
+  type UnmappedSuggestConfidence,
+  type UnmappedSuggestGroup,
+} from '@/services/api';
 import { mediaCoverProxySrc, mediaCoverSrc, renderableArtworkUrl } from '@/utils/artwork';
 import { formatTrackPositionPrefix, isMultiVolumeTrackList } from '@/utils/trackPosition';
 import { type UnmappedFile } from './UnmappedFilesPage';
@@ -232,6 +237,65 @@ const useStyles = makeStyles({
         display: 'flex',
         flexDirection: 'column',
     },
+    suggestionsSection: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: tokens.spacingVerticalS,
+    },
+    suggestionsStatus: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: tokens.spacingHorizontalS,
+        color: tokens.colorNeutralForeground3,
+    },
+    suggestionGroup: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: tokens.spacingVerticalXS,
+    },
+    suggestionList: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: tokens.spacingVerticalS,
+    },
+    suggestionCard: {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: tokens.spacingHorizontalM,
+        padding: tokens.spacingHorizontalM,
+        borderRadius: tokens.borderRadiusMedium,
+        backgroundColor: materialTokens.fillCard,
+        border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+        '@media (max-width: 639px)': {
+            flexDirection: 'column',
+            alignItems: 'stretch',
+        },
+    },
+    suggestionMeta: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: tokens.spacingVerticalXXS,
+        minWidth: 0,
+        flex: 1,
+    },
+    suggestionHeader: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: tokens.spacingHorizontalS,
+        flexWrap: 'wrap',
+    },
+    suggestionTitle: {
+        color: tokens.colorNeutralForeground1,
+        fontWeight: tokens.fontWeightSemibold,
+    },
+    suggestionAction: {
+        flexShrink: 0,
+        '@media (max-width: 639px)': {
+            width: '100%',
+            justifyContent: 'center',
+        },
+    },
 });
 
 
@@ -278,14 +342,32 @@ const cleanSearchString = (str?: string | null) => {
         .trim();
 };
 
+const SUGGESTION_CONFIDENCE_META: Record<UnmappedSuggestConfidence, { label: string; color: 'success' | 'warning' | 'informative' }> = {
+    high: { label: 'High confidence', color: 'success' },
+    medium: { label: 'Medium confidence', color: 'warning' },
+    low: { label: 'Low confidence', color: 'informative' },
+};
+
+const formatMatchedTrackSummary = (matchedTracks: UnmappedSuggestCandidate['matchedTracks']) => {
+    if (matchedTracks.length === 0) return null;
+    if (matchedTracks.length === 1) return `Matched track: ${matchedTracks[0].trackTitle}`;
+    return `${matchedTracks.length} tracks matched`;
+};
+
 const buildInitialSearchQuery = (file: UnmappedFile, isVideoImport: boolean) => {
     if (!isVideoImport) {
         const cleanAlbum = cleanSearchString(file.detected_album);
         if (cleanAlbum) {
             return cleanAlbum;
         }
-        const cleanArtist = cleanSearchString(file.detected_artist);
-        return cleanArtist || cleanSearchString(file.filename);
+        const artistAndTrack = [
+            cleanSearchString(file.detected_artist),
+            cleanSearchString(file.detected_track),
+        ]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+        return artistAndTrack || cleanSearchString(file.filename);
     }
 
     const baseName = file.filename.replace(/\.[^/.]+$/, '');
@@ -318,6 +400,7 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
     const styles = useStyles();
     const { toast } = useToast();
     const initializedFileIdRef = useRef<number | null>(null);
+    const suggestRequestIdRef = useRef(0);
 
     const isVideoImport = useMemo(() => isVideoCandidate(initialFile), [initialFile]);
 
@@ -343,6 +426,9 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
     const [isSearching, setIsSearching] = useState(false);
     const [searchResults, setSearchResults] = useState<any[]>([]);
     const [hasSearched, setHasSearched] = useState(false);
+    const [suggestionGroups, setSuggestionGroups] = useState<UnmappedSuggestGroup[]>([]);
+    const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
+    const [suggestionsUnavailable, setSuggestionsUnavailable] = useState(false);
     const [selectedMatch, setSelectedMatch] = useState<any | null>(null);
     const [albumTracks, setAlbumTracks] = useState<any[]>([]);
     const [releaseVersions, setReleaseVersions] = useState<any[]>([]);
@@ -354,7 +440,14 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
     const [selectedFiles, setSelectedFiles] = useState<Record<number, boolean>>({});
     const [mappedTracks, setMappedTracks] = useState<Record<number, string>>({});
 
-    const handleSelectMatch = useCallback(async (result: any, releaseMbidOverride?: string) => {
+    const handleSelectMatch = useCallback(async (
+        result: any,
+        options?: {
+            releaseMbidOverride?: string;
+            isVersionSwitch?: boolean;
+            presetTracks?: Array<{ fileId: number; trackId: number }>;
+        },
+    ) => {
         setSelectedMatch(result);
 
         if (isVideoImport) {
@@ -363,6 +456,8 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
             return;
         }
 
+        const releaseMbidOverride = options?.releaseMbidOverride;
+        const shouldFetchVersions = !options?.isVersionSwitch;
         setIsLoadingTracks(true);
         setMappedTracks({});
         setAlbumTracks([]);
@@ -370,14 +465,13 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
 
         try {
             const albumId = getResultId(result);
-            let versions = releaseVersions;
+            let versions = shouldFetchVersions ? [] : releaseVersions;
 
-            if (!isVideoImport && albumId) {
+            if (shouldFetchVersions && albumId) {
                 try {
                     const loadedVersions = await api.request(`/v1/album/${albumId}/versions`) as any[];
                     if (Array.isArray(loadedVersions)) {
                         versions = loadedVersions;
-                        setReleaseVersions(loadedVersions);
                     }
                 } catch {
                     // Ignore versions load failure
@@ -397,7 +491,8 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
             }
             setSelectedReleaseMbid(activeReleaseMbid);
             const canonicalRelease = await api.getCanonicalManualImportRelease(activeReleaseMbid) as any;
-            setSelectedReleaseId(Number(canonicalRelease.id));
+            const releaseId = Number(canonicalRelease.id);
+            setSelectedReleaseId(releaseId);
             const tracks = (Array.isArray(canonicalRelease.tracks) ? canonicalRelease.tracks : []).map((track: any) => ({
                 ...track,
                 providerId: track.mbid,
@@ -408,9 +503,41 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
             }));
             setAlbumTracks(tracks);
 
+            const hasActiveVersion = versions.some((version) => String(version.mbid || version.id || '') === activeReleaseMbid);
+            if (!hasActiveVersion) {
+                versions = [
+                    {
+                        id: releaseId,
+                        mbid: canonicalRelease.mbid || activeReleaseMbid,
+                        title: canonicalRelease.title || getResultTitle(result),
+                        track_count: tracks.length,
+                    },
+                    ...versions,
+                ];
+            }
+            setReleaseVersions(versions);
+
             if (targetFiles.length === 0 || tracks.length === 0) {
                 setMappedTracks({});
                 return;
+            }
+
+            if (options?.presetTracks && options.presetTracks.length > 0) {
+                const validTrackIds = new Set(tracks.map((track: any) => Number(track.id)));
+                const validFileIds = new Set(targetFiles.map((file) => file.id));
+                const applied: Record<number, string> = {};
+                for (const entry of options.presetTracks) {
+                    if (validFileIds.has(entry.fileId) && validTrackIds.has(entry.trackId)) {
+                        applied[entry.fileId] = String(entry.trackId);
+                    }
+                }
+                if (Object.keys(applied).length > 0) {
+                    setMappedTracks(applied);
+                    setSelectedFiles(Object.fromEntries(
+                        targetFiles.map((file) => [file.id, file.id in applied]),
+                    ));
+                    return;
+                }
             }
 
             const { mappedTracks: found } = await api.identifyUnmappedFiles(
@@ -427,16 +554,39 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
         }
     }, [initialFile, isVideoImport, releaseVersions, targetFiles, toast]);
 
+    const handleApplySuggestion = useCallback((suggestion: UnmappedSuggestCandidate) => {
+        const releaseIdentity = suggestion.editionMbid || String(suggestion.editionId);
+        void handleSelectMatch(
+            {
+                id: suggestion.albumMbid || String(suggestion.albumId),
+                name: suggestion.albumTitle,
+                artist_name: suggestion.artistName,
+                release_date: suggestion.releaseDate,
+            },
+            {
+                releaseMbidOverride: releaseIdentity,
+                presetTracks: suggestion.matchedTracks,
+            },
+        );
+    }, [handleSelectMatch]);
+
     const handleSelectReleaseVersion = (releaseMbid: string) => {
         setSelectedReleaseMbid(releaseMbid);
         if (selectedMatch) {
-            void handleSelectMatch(selectedMatch, releaseMbid);
+            void handleSelectMatch(selectedMatch, {
+                releaseMbidOverride: releaseMbid,
+                isVersionSwitch: true,
+            });
         }
     };
 
     useEffect(() => {
         if (!isOpen || !initialFile) {
             initializedFileIdRef.current = null;
+            suggestRequestIdRef.current += 1;
+            setSuggestionGroups([]);
+            setIsLoadingSuggestions(false);
+            setSuggestionsUnavailable(false);
             return;
         }
 
@@ -454,6 +604,9 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
 
         setSearchQuery(nextQuery);
         setSearchResults([]);
+        setSuggestionGroups([]);
+        setIsLoadingSuggestions(false);
+        setSuggestionsUnavailable(false);
         setSelectedMatch(null);
         setAlbumTracks([]);
         setReleaseVersions([]);
@@ -468,6 +621,29 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
             return;
         }
 
+        if (!isVideoImport && targetFiles.length > 0) {
+            const requestId = ++suggestRequestIdRef.current;
+            const folder = getDirname(initialFile.relative_path);
+            setIsLoadingSuggestions(true);
+            api.suggestUnmappedFiles(targetFiles.map((file) => file.id), folder)
+                .then((response) => {
+                    if (suggestRequestIdRef.current !== requestId) return;
+                    const nextGroups = Array.isArray(response?.groups)
+                        ? response.groups.filter((group) => Array.isArray(group.suggestions) && group.suggestions.length > 0)
+                        : [];
+                    setSuggestionGroups(nextGroups);
+                })
+                .catch(() => {
+                    if (suggestRequestIdRef.current !== requestId) return;
+                    setSuggestionGroups([]);
+                    setSuggestionsUnavailable(true);
+                })
+                .finally(() => {
+                    if (suggestRequestIdRef.current !== requestId) return;
+                    setIsLoadingSuggestions(false);
+                });
+        }
+
         if (!nextQuery) {
             return;
         }
@@ -477,7 +653,7 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
         const searchOptions = !isVideoImport && initialFile?.detected_artist
             ? { artist: cleanSearchString(initialFile.detected_artist) }
             : undefined;
-                api.search(nextQuery, searchTypes, 10, undefined, searchOptions)
+        api.search(nextQuery, searchTypes, 10, undefined, searchOptions)
             .then((response: any) => {
                 const nextResults = isVideoImport
                     ? response?.results?.videos || []
@@ -671,6 +847,76 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
                                     </div>
                                 )}
 
+                                {!isVideoImport && (isLoadingSuggestions || suggestionGroups.length > 0 || suggestionsUnavailable) && (
+                                    <div className={styles.suggestionsSection}>
+                                        <Text size={300} weight="semibold">Suggested matches</Text>
+                                        {isLoadingSuggestions ? (
+                                            <div className={styles.suggestionsStatus}>
+                                                <Spinner size="tiny" />
+                                                <Text size={200}>Checking catalog for likely matches...</Text>
+                                            </div>
+                                        ) : suggestionsUnavailable ? (
+                                            <Text size={200} className={styles.secondaryText}>
+                                                Suggestions are unavailable. Use search below to match manually.
+                                            </Text>
+                                        ) : (
+                                            suggestionGroups.map((group) => {
+                                                const groupLabel = [group.inferredArtist, group.inferredAlbum].filter(Boolean).join(' · ');
+                                                return (
+                                                    <div key={group.groupKey} className={styles.suggestionGroup}>
+                                                        {suggestionGroups.length > 1 && (
+                                                            <Text size={200} className={styles.secondaryText}>
+                                                                {groupLabel || `${group.fileIds.length} files`}
+                                                            </Text>
+                                                        )}
+                                                        <div className={styles.suggestionList}>
+                                                            {group.suggestions.map((suggestion) => {
+                                                                const confidence = SUGGESTION_CONFIDENCE_META[suggestion.confidence];
+                                                                const year = suggestion.releaseDate?.slice(0, 4);
+                                                                const matchedSummary = formatMatchedTrackSummary(suggestion.matchedTracks);
+                                                                return (
+                                                                    <div
+                                                                        key={`${group.groupKey}:${suggestion.editionId}`}
+                                                                        className={styles.suggestionCard}
+                                                                    >
+                                                                        <div className={styles.suggestionMeta}>
+                                                                            <div className={styles.suggestionHeader}>
+                                                                                <Text className={styles.suggestionTitle}>{suggestion.albumTitle}</Text>
+                                                                                <Badge appearance="tint" size="small" color={confidence.color}>
+                                                                                    {confidence.label}
+                                                                                </Badge>
+                                                                                <Text size={200} className={styles.secondaryText}>
+                                                                                    {Math.round(suggestion.score)}% match
+                                                                                </Text>
+                                                                            </div>
+                                                                            <Text size={200} className={styles.secondaryText}>
+                                                                                {[suggestion.artistName, year].filter(Boolean).join(' · ')}
+                                                                            </Text>
+                                                                            <Text size={200}>{suggestion.reason}</Text>
+                                                                            {matchedSummary ? (
+                                                                                <Text size={200} className={styles.secondaryText}>{matchedSummary}</Text>
+                                                                            ) : null}
+                                                                        </div>
+                                                                        <Button
+                                                                            className={styles.suggestionAction}
+                                                                            appearance="primary"
+                                                                            size="small"
+                                                                            aria-label={`Apply match ${suggestion.albumTitle} by ${suggestion.artistName}`}
+                                                                            onClick={() => handleApplySuggestion(suggestion)}
+                                                                        >
+                                                                            Apply match
+                                                                        </Button>
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+                                )}
+
                                 {isSearching ? (
                                     <div className={styles.emptyState}>
                                         <Spinner size="large" />
@@ -725,6 +971,7 @@ const ManualImportModal: React.FC<Props> = ({ isOpen, onClose, initialFile, init
                                             setSelectedMatch(null);
                                             setAlbumTracks([]);
                                             setMappedTracks({});
+                                            setSelectedFiles(Object.fromEntries(targetFiles.map((file) => [file.id, true])));
                                         }}
                                     >
                                         Change match

@@ -14,6 +14,7 @@ import {
   createCatalogSchema,
 } from "./database/schema/catalog.js";
 import {
+  ensureExtraFileLookupIndexes,
   ensureTrackFileForeignKeyTriggers,
   createMetadataIdentitySchema,
   createExtraFileSchema,
@@ -38,13 +39,13 @@ import {
 import { migrateFileWorkRestartResume } from "./database/schema/file-work-restart-resume.js";
 import { migrateRetagAlbumScheduling } from "./database/schema/retag-album-scheduling.js";
 import { migrateDeliveredQuality } from "./database/schema/delivered-quality.js";
+import { migrateDeferredEditionRefresh } from "./database/schema/deferred-edition-refresh.js";
 import { migrateReleaseTagFields } from "./database/schema/release-tag-fields.js";
 import { migrateRelationshipCredits } from "./database/schema/relationship-credits.js";
 import { createPlaylistSchema } from "./database/schema/playlists.js";
 import { createProviderSearchSchema } from "./database/schema/provider-searches.js";
 import { migrateLibraryUserDecisions } from "./database/schema/library-user-decisions.js";
 import { migrateDownloadQueueEditionIdentity } from "./database/schema/download-queue-edition-identity.js";
-import { migrateDropDownconvertSetting } from "./database/schema/drop-downconvert-setting.js";
 import { ensurePlannerStatistics } from "./database/schema/planner-statistics.js";
 import { migrateTrackFileSource } from "./database/schema/track-file-source.js";
 import { migrateTrackFileByteFacts } from "./database/schema/track-file-byte-facts.js";
@@ -485,7 +486,6 @@ export function initDatabase() {
   // is not reset. Existing plans stay plan_complete = 1 and resume at cursor.
   migrateRetagAlbumScheduling(db);
   migrateDeliveredQuality(db);
-  migrateDropDownconvertSetting(db);
   migrateTrackFileSource(db);
   migrateTrackFileByteFacts(db);
   migrateUnmappedFileMtime(db);
@@ -497,6 +497,8 @@ export function initDatabase() {
   // Nullable AlbumEditions columns for Picard catalog number, ASIN, script,
   // and language. user_version stays 46.
   migrateReleaseTagFields(db);
+  // Nullable AlbumEditions columns for deferred catalog refreshes. user_version stays 46.
+  migrateDeferredEditionRefresh(db);
   // Relationship-credit tables only. user_version stays 46 so a queued
   // RetagArtist is not reset.
   migrateRelationshipCredits(db);
@@ -537,8 +539,21 @@ const RETIRED_INDEXES = [
   "idx_provider_items_type", "idx_provider_release_members_release", "idx_track_files_path",
   "idx_provider_audio_variants_item", "idx_provider_track_matches_item", "idx_tracks_album_release_mbid",
   "idx_library_releases_library", "idx_acquisition_tracks_plan", "idx_download_queue_album_id",
-  "idx_track_files_canonical_artist",
+  "idx_track_files_canonical_artist", "idx_track_files_root_labels",
 ];
+
+function ensureIndexDefinition(name: string, createSql: string): void {
+  const normalize = (sql: string) => sql.replace(/\s+/g, " ").replace(/;$/, "").trim();
+  const existing = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+  ).get(name) as { sql: string | null } | undefined;
+  if (existing?.sql && normalize(existing.sql) === normalize(createSql)) {
+    return;
+  }
+  db.transaction(() => {
+    db.exec(`DROP INDEX IF EXISTS ${name};\n${createSql};`);
+  })();
+}
 
 /**
  * Additive indexes for existing schema-43 catalogs. Fresh databases already
@@ -553,8 +568,6 @@ function ensureLibraryLookupIndexes(): void {
       ON TrackFiles(canonical_artist_mbid, file_type, file_size);
     CREATE INDEX IF NOT EXISTS idx_track_files_videos
       ON TrackFiles(recording_id, id) WHERE file_type = 'video';
-    CREATE INDEX IF NOT EXISTS idx_track_files_root_labels
-      ON TrackFiles(id) WHERE library_root IN ('music', 'spatial', 'videos');
     CREATE INDEX IF NOT EXISTS idx_recordings_isrcs
       ON Recordings(id, isrcs) WHERE isrcs IS NOT NULL AND isrcs <> '[]';
     CREATE INDEX IF NOT EXISTS idx_recordings_artist_title
@@ -608,8 +621,6 @@ function ensureLibraryLookupIndexes(): void {
       ON ArtistTopTracks(recording_id);
     CREATE INDEX IF NOT EXISTS idx_artist_top_tracks_track
       ON ArtistTopTracks(track_id);
-    CREATE INDEX IF NOT EXISTS idx_lyric_files_canonical_track
-      ON LyricFiles(canonical_track_mbid);
     CREATE INDEX IF NOT EXISTS idx_library_videos_inline_track_fk
       ON LibraryVideos(inline_track_id);
     CREATE INDEX IF NOT EXISTS idx_provider_items_checked_artists
@@ -617,6 +628,9 @@ function ensureLibraryLookupIndexes(): void {
       WHERE entity_type = 'artist' AND (checked_at IS NOT NULL OR availability != 'unknown');
     CREATE INDEX IF NOT EXISTS idx_track_files_artist_metadata
       ON TrackFiles(artist_metadata_id);
+    CREATE INDEX IF NOT EXISTS idx_track_files_artist_audio
+      ON TrackFiles(artist_metadata_id)
+      WHERE file_class = 'audio' OR file_type = 'track';
     CREATE INDEX IF NOT EXISTS idx_tracks_edition_recording
       ON Tracks(album_edition_id, recording_id);
     CREATE INDEX IF NOT EXISTS idx_tracks_title
@@ -635,6 +649,9 @@ function ensureLibraryLookupIndexes(): void {
       ON DownloadQueue(edition_id, library_id);
     CREATE INDEX IF NOT EXISTS idx_download_queue_unclaimed_provider
       ON DownloadQueue(LOWER(COALESCE(provider, ''))) WHERE command_id IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_queue_upgrades
+      ON DownloadQueue(command_id, queue_order)
+      WHERE json_valid(payload) AND json_extract(payload, '$.reason') = 'upgrade';
     CREATE INDEX IF NOT EXISTS idx_commands_download_history
       ON commands(REPLACE(SUBSTR(COALESCE(completed_at, updated_at, started_at, created_at), 1, 19), 'T', ' ') DESC, id DESC)
       WHERE name IN ('DownloadAlbum', 'DownloadTrack', 'DownloadVideo', 'ImportDownload')
@@ -648,13 +665,6 @@ function ensureLibraryLookupIndexes(): void {
     CREATE INDEX IF NOT EXISTS idx_commands_active_monitoring
       ON commands(name)
       WHERE status IN ('queued', 'started') AND json_valid(payload) AND json_extract(payload, '$.monitoringCycle') IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS idx_commands_failed
-      ON commands(name, completed_at, updated_at, ref_id, json_extract(payload, '$.downloadState.state'))
-      WHERE status = 'failed' AND json_valid(payload);
-    CREATE INDEX IF NOT EXISTS idx_commands_album_outcome
-      ON commands(status, completed_at, updated_at,
-        json_extract(payload, '$.releaseGroupMbid'), json_extract(payload, '$.albumId'), json_extract(payload, '$.libraryId'))
-      WHERE name = 'DownloadAlbum' AND json_valid(payload);
     CREATE INDEX IF NOT EXISTS idx_file_mutation_journal_recovery_error
       ON FileMutationJournal(id) WHERE recovery_error IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_library_cleanup_journal_recovery_error
@@ -662,6 +672,22 @@ function ensureLibraryLookupIndexes(): void {
     CREATE INDEX IF NOT EXISTS idx_artwork_mutation_journal_recovery_error
       ON ArtworkMutationJournal(id) WHERE recovery_error IS NOT NULL;
   `);
+  // Partial-index predicates (`name`, `status`, `json_valid(payload)`) must also
+  // appear in the index key so SQLite proves COVERING INDEX without SeekRowid
+  // into multi-MB commands.payload overflow blobs.
+  ensureIndexDefinition(
+    "idx_commands_failed",
+    `CREATE INDEX idx_commands_failed
+      ON commands(status, name, completed_at, updated_at, json_valid(payload), ref_id, json_extract(payload, '$.downloadState.state'))
+      WHERE status = 'failed' AND json_valid(payload)`,
+  );
+  ensureIndexDefinition(
+    "idx_commands_album_outcome",
+    `CREATE INDEX idx_commands_album_outcome
+      ON commands(name, status, completed_at, updated_at, json_valid(payload), json_extract(payload, '$.releaseGroupMbid'), json_extract(payload, '$.albumId'), json_extract(payload, '$.libraryId'))
+      WHERE name = 'DownloadAlbum' AND json_valid(payload)`,
+  );
+  ensureExtraFileLookupIndexes(db);
   ensureLibraryFileCounters(db);
 }
 

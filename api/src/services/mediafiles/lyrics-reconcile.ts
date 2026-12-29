@@ -1,7 +1,6 @@
 import path from "node:path";
 
-import { db } from "../../database.js";
-import { queueBatchedWrite } from "../../database/write-batcher.js";
+import { db, runGatedChunkedWrite } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
 import { lrclibEnabled } from "../extras/lyrics/lrclib.js";
 import type { DiskAdmissionMeta } from "../commands/disk-admission.js";
@@ -19,18 +18,78 @@ export function lyricsStateKey(): string {
   return `save=${Number(save)};embed=${Number(embed)}${lrclibEnabled() ? ";lrclib" : ""}`;
 }
 
-/** Track files not yet reconciled under `state`, in id order. Reads idx_track_files_lyrics_state. */
-export function listPendingLyricsFileIds(afterId: number, limit: number, state = lyricsStateKey()): number[] {
-  return (db.prepare(`
-    SELECT id FROM TrackFiles
-    WHERE file_type = 'track' AND (lyrics_state IS NULL OR lyrics_state <> ?) AND id > ?
-    ORDER BY id LIMIT ?
-  `).all(state, afterId, limit) as Array<{ id: number }>).map((row) => row.id);
-}
+export type PendingLyricsCursor = {
+  phase: "null" | "lt" | "gt";
+  lyricsState: string | null;
+  id: number;
+};
 
-export function countPendingLyricsFiles(state = lyricsStateKey()): number {
-  return (db.prepare(`SELECT COUNT(*) AS count FROM TrackFiles
-    WHERE file_type = 'track' AND (lyrics_state IS NULL OR lyrics_state <> ?)`).get(state) as { count: number }).count;
+/**
+ * Track files not yet reconciled under `state`, in `idx_track_files_lyrics_state`
+ * order (`NULL`, then `< state`, then `> state`, ordered by `(lyrics_state, id)`).
+ * Reads only the partial covering index without opening the TrackFiles heap.
+ */
+export function listPendingLyricsFilePage(
+  cursor: PendingLyricsCursor | null,
+  limit: number,
+  state = lyricsStateKey(),
+): { ids: number[]; nextCursor: PendingLyricsCursor | null } {
+  const ids: number[] = [];
+  let remaining = Math.max(0, limit);
+  let phase: PendingLyricsCursor["phase"] = cursor?.phase ?? "null";
+  let lastState: string | null = cursor?.lyricsState ?? null;
+  let lastId = cursor?.id ?? 0;
+
+  if (remaining > 0 && phase === "null") {
+    const rows = db.prepare(`
+      SELECT id FROM TrackFiles INDEXED BY idx_track_files_lyrics_state
+      WHERE file_type = 'track' AND lyrics_state IS NULL AND id > ?
+      ORDER BY id ASC LIMIT ?
+    `).all(lastId, remaining) as Array<{ id: number }>;
+    for (const row of rows) {
+      ids.push(row.id);
+      lastId = row.id;
+    }
+    remaining -= rows.length;
+    if (remaining > 0) {
+      phase = "lt";
+      lastState = null;
+      lastId = 0;
+    }
+  }
+
+  for (const bound of ["lt", "gt"] as const) {
+    if (remaining <= 0) break;
+    if (phase !== bound) continue;
+    const op = bound === "lt" ? "<" : ">";
+    const rows = (lastState === null
+      ? db.prepare(`
+          SELECT id, lyrics_state FROM TrackFiles INDEXED BY idx_track_files_lyrics_state
+          WHERE file_type = 'track' AND lyrics_state ${op} ?
+          ORDER BY lyrics_state ASC, id ASC LIMIT ?
+        `).all(state, remaining)
+      : db.prepare(`
+          SELECT id, lyrics_state FROM TrackFiles INDEXED BY idx_track_files_lyrics_state
+          WHERE file_type = 'track' AND lyrics_state ${op} ? AND (lyrics_state, id) > (?, ?)
+          ORDER BY lyrics_state ASC, id ASC LIMIT ?
+        `).all(state, lastState, lastId, remaining)) as Array<{ id: number; lyrics_state: string }>;
+    for (const row of rows) {
+      ids.push(row.id);
+      lastState = row.lyrics_state;
+      lastId = row.id;
+    }
+    remaining -= rows.length;
+    if (remaining > 0 && bound === "lt") {
+      phase = "gt";
+      lastState = null;
+      lastId = 0;
+    }
+  }
+
+  const nextCursor = ids.length > 0 && ids.length >= limit
+    ? { phase, lyricsState: lastState, id: lastId }
+    : null;
+  return { ids, nextCursor };
 }
 
 export type LyricsReconcileCounts = { files: number; written: number; removed: number; embedded: number; failed: number };
@@ -41,15 +100,31 @@ export type LyricsReconcileCounts = { files: number; written: number; removed: n
  * lyrics embedded per album folder (embed on), then the batch is stamped so a
  * restart continues after it. Re-running a stamped batch changes nothing.
  */
-export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMeta): Promise<LyricsReconcileCounts> {
+const LYRICS_RECONCILE_CHUNK_SIZE = 25;
+
+export type LyricsReconcileOptions = {
+  isCancelled?: () => boolean;
+  onBeforeFile?: () => Promise<unknown>;
+};
+
+export async function reconcileLyricsBatch(
+  ids: number[],
+  meta: DiskAdmissionMeta,
+  options?: LyricsReconcileOptions,
+): Promise<LyricsReconcileCounts> {
   const state = lyricsStateKey();
   const counts: LyricsReconcileCounts = { files: ids.length, written: 0, removed: 0, embedded: 0, failed: 0 };
   if (ids.length === 0) return counts;
   // A library-wide pass must not walk provider lyric endpoints: the file's tag,
   // its sidecar, lyrics already indexed in the database and LRCLIB are the sources.
-  const materialized = await TrackLyricsMaterializer.materializeForFileIds(ids, { network: false });
+  const materialized = await TrackLyricsMaterializer.materializeForFileIds(ids, {
+    network: false,
+    isCancelled: options?.isCancelled,
+    onBeforeFile: options?.onBeforeFile,
+  });
   counts.written = materialized.saved;
   counts.removed = materialized.removed;
+  if (options?.isCancelled?.()) return counts;
 
   const done = new Set(ids.filter((id) => !materialized.unanswered.has(id)));
   if (getConfigSection("quality").embed_lyrics) {
@@ -63,6 +138,8 @@ export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMet
       byFolder.set(folder, [...(byFolder.get(folder) ?? []), row.id]);
     }
     for (const [folder, folderIds] of byFolder) {
+      await options?.onBeforeFile?.();
+      if (options?.isCancelled?.()) return counts;
       const result = await retagUnderDiskAdmission(folder, folderIds, meta, {
         onlyTagKeys: LYRICS_TAG_KEYS,
         lyricsByFileId: materialized.lyricsByFileId,
@@ -75,9 +152,14 @@ export async function reconcileLyricsBatch(ids: number[], meta: DiskAdmissionMet
     }
   }
 
-  await queueBatchedWrite("lyrics:reconciled", () => {
+  if (done.size > 0) {
     const stamp = db.prepare("UPDATE TrackFiles SET lyrics_state = ? WHERE id = ?");
-    for (const id of done) stamp.run(state, id);
-  });
+    await runGatedChunkedWrite(
+      [...done],
+      (id) => { stamp.run(state, id); },
+      LYRICS_RECONCILE_CHUNK_SIZE,
+      "lyrics:reconciled",
+    );
+  }
   return counts;
 }

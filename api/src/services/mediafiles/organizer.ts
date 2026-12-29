@@ -1,5 +1,11 @@
 import { isSpatialAudioQuality } from '../../utils/spatial-audio.js';
-import { captureLinkedExtras, releaseExtrasOfReplacedTrackFiles } from "../extras/files/extra-file-deletion.js";
+import {
+  captureLinkedExtras,
+  emptyExtraDeletionResult,
+  type ExtraDeletionResult,
+  type LinkedExtraSnapshot,
+} from "../extras/files/extra-file-deletion.js";
+import { ExtraFileService } from "../extras/files/extra-file-service.js";
 import { validateExecutionManifest } from '../download/execution-manifest.js';
 import fs from "fs";
 import path from "path";
@@ -14,10 +20,11 @@ import { resolveArtistFolderForIdentityUpdate, resolveArtistFolderForImport, res
 import { parseAudioFile, deriveQuality, deriveVideoQuality, convertToMp4, embedVideoThumbnail } from "./audioUtils.js";
 import { copyFileAtomicVerified } from "./media-file-rewrite.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat, removeEmptyParents, resolveVideoTypeSuffix, type LibraryFileStat } from "./library-files.js";
+import { type DeletionScope } from "./library-deletion-scope.js";
 import { AudioTagService, type StagedAudioTagResult } from "./audio-tag-service.js";
 import { measureReplayGain, replayGainBackfillEnabled } from "./replaygain-backfill.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
-import { isCaseInsensitivePath, renameToCanonicalCase, sameDirectoryEntry } from "./path-utils.js";
+import { isCaseInsensitivePath, normalizeResolvedPath, renameToCanonicalCase, sameDirectoryEntry } from "./path-utils.js";
 import { getDefaultStreamingSource, getDownloadWorkspacePath, validateDownloadWorkspacePath } from "../download/download-routing.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { MoveArtistService } from "./move-artist-service.js";
@@ -69,7 +76,8 @@ import {
   resolveOrganizeVideoTitle,
 } from "./video-organize.js";
 import { removeLibraryFile } from "./recycle-bin.js";
-import { libraryFoldersChanged } from "../media-servers/library-changes.js";
+import { libraryFoldersChanged, libraryVideoArtistChanged } from "../media-servers/library-changes.js";
+import { parseJsonStringList } from "../../utils/json.js";
 
 export {
   loadBundledVideoTrackCandidates,
@@ -79,37 +87,26 @@ export {
   resolveOrganizeVideoTitle,
 } from "./video-organize.js";
 
-export function parseJsonObject(value: unknown): Record<string, any> {
-  if (!value) {
-    return {};
-  }
-  if (typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, any>;
-  }
-  try {
-    const parsed = JSON.parse(String(value));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
 // ArtistMetadata.genres / Albums.genres store a JSON array of strings.
 // Naming tokens use the primary (first) genre, matching the
 // `Genres?.FirstOrDefault()` convention.
 export function firstGenre(genresJson: string | null | undefined): string | null {
-  if (!genresJson) return null;
-  try {
-    const parsed = JSON.parse(genresJson);
-    return Array.isArray(parsed) && typeof parsed[0] === "string" && parsed[0].trim() ? parsed[0] : null;
-  } catch {
-    return null;
-  }
+  return parseJsonStringList(genresJson)[0] ?? null;
 }
 
 export function getAlbumVideoCoverName(albumCoverName: string): string {
   const parsedName = path.parse(albumCoverName);
   return `${parsedName.name}.mp4`;
+}
+
+export function providerSupportsAlbumVideoCovers(providerId: string | null | undefined): boolean {
+  const normalized = String(providerId || "").trim();
+  if (!normalized) return false;
+  try {
+    return streamingProviderManager.getStreamingProvider(normalized).capabilities?.albumVideoCovers === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -136,7 +133,7 @@ export async function resolveAlbumVideoCoverForLibrary(options: {
 
   try {
     const provider = streamingProviderManager.getStreamingProvider(providerId);
-    if (typeof provider.getAlbum !== "function") {
+    if (provider.capabilities?.albumVideoCovers !== true || typeof provider.getAlbum !== "function") {
       return null;
     }
     const album = await provider.getAlbum(providerAlbumId);
@@ -860,13 +857,33 @@ export class OrganizerService {
     derivedVideoQuality = deriveVideoQuality(metrics) ?? row.quality ?? null;
     albumIdForFile = params.releaseGroupMbid || row.release_group_mbid || null;
 
-    const fileStat = await readLibraryFileStat(dest);
+    const mediaWriteParams = {
+      artistId: params.artistId,
+      albumId: albumIdForFile,
+      mediaId: params.providerTrackId,
+      filePath: dest,
+      libraryRoot: organizedVideoRoot,
+      fileType: "video" as const,
+      sourceProvider: params.provider,
+      quality: derivedVideoQuality,
+      namingTemplate: videoNamingTemplate,
+      expectedPath: dest,
+      bitDepth: metrics.bitDepth,
+      sampleRate: metrics.sampleRate,
+      bitrate: metrics.bitrate,
+      codec: metrics.codec,
+      videoCodec: metrics.videoCodec,
+      channels: metrics.channels,
+      width: metrics.width,
+      height: metrics.height,
+    };
+    const prepared = await this.prepareMediaFileWrite(mediaWriteParams);
     await withSqliteWriteGate(() => db.transaction(() => {
       // Refresh ONLY the provider VIDEO offer's own facts (never canonical ids,
       // never INSERT OR REPLACE). Match authority belongs to the matcher: the
       // organizer reads the accepted ProviderVideoMatches edge above and fails
       // closed without one, but never writes, re-affirms or re-scores it.
-      new ProviderCatalogRepository(db).upsertItem({
+      const upsertedProviderItemId = new ProviderCatalogRepository(db).upsertItem({
         provider: params.provider,
         entityType: "video",
         providerId: params.providerTrackId,
@@ -877,26 +894,15 @@ export class OrganizerService {
         videoQuality: derivedVideoQuality,
       });
 
+      const resolvedForCommit = prepared.preResolved.canonicalIdentity.providerEntityType === "video"
+        && prepared.preResolved.canonicalIdentity.providerId === params.providerTrackId
+        ? { ...prepared.preResolved, sourceProviderItemId: upsertedProviderItemId, sourceProviderItemIdResolved: true }
+        : prepared.preResolved;
+
       libraryFileId = this.persistLibraryFile({
-        artistId: params.artistId,
-        albumId: albumIdForFile,
-        mediaId: params.providerTrackId,
-        filePath: dest,
-        fileStat,
-        libraryRoot: organizedVideoRoot,
-        fileType: "video",
-        sourceProvider: params.provider,
-        quality: derivedVideoQuality,
-        namingTemplate: videoNamingTemplate,
-        expectedPath: dest,
-        bitDepth: metrics.bitDepth,
-        sampleRate: metrics.sampleRate,
-        bitrate: metrics.bitrate,
-        codec: metrics.codec,
-        videoCodec: metrics.videoCodec,
-        channels: metrics.channels,
-        width: metrics.width,
-        height: metrics.height,
+        ...mediaWriteParams,
+        ...prepared,
+        preResolved: resolvedForCommit,
       });
 
       try {
@@ -914,6 +920,11 @@ export class OrganizerService {
         console.warn(`[Organizer] Failed to record bundled-video import history for ${params.providerTrackId}:`, historyError);
       }
     })(), "import:media-commit");
+    });
+
+    libraryVideoArtistChanged({
+      name: params.artistName,
+      mbid: params.artistMbId || row.artist_mbid || null,
     });
 
     await this.ensureVideoThumbnailSidecar({
@@ -1156,12 +1167,14 @@ export class OrganizerService {
       if (!embedded) {
         console.warn(`[Organizer] Failed to embed video thumbnail for ${params.providerId}`);
       } else if (params.libraryFileId != null) {
-        const stat = fs.statSync(params.mediaPath);
-        await withSqliteWriteGate(() => db.prepare(`
-          UPDATE TrackFiles
-          SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP
-          WHERE id = ?
-        `).run(stat.size, stat.mtime.toISOString(), params.libraryFileId), "import:sidecar-facts");
+        const stat = await readLibraryFileStat(params.mediaPath);
+        if (stat) {
+          await withSqliteWriteGate(() => db.prepare(`
+            UPDATE TrackFiles
+            SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(stat.size, stat.modifiedAt, params.libraryFileId), "import:sidecar-facts");
+        }
       }
     }
 
@@ -1942,10 +1955,169 @@ export class OrganizerService {
 
     return { stagedCoverPath, replayGainByPath, tagResults };
   }
-  private static async upsertLibraryFile(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat">): Promise<number> {
+  private static sidecarStem(filePath: string): string {
+    const normalized = path.normalize(filePath);
+    return path.join(path.dirname(normalized), path.basename(normalized, path.extname(normalized)));
+  }
+
+  /**
+   * Release linked extras (lyrics, per-track metadata) of track files an
+   * upgrade replaced, keeping all physical disk I/O outside `withSqliteWriteGate`
+   * under lock order `albumFolderLock -> hddIoPermit -> sqliteWriteGate`.
+   */
+  static async releaseReplacedTrackExtrasAsync(input: {
+    scope: DeletionScope;
+    replacedTrackFileIds: readonly number[];
+    linkedExtras: LinkedExtraSnapshot;
+    replacementPath: string;
+  }): Promise<ExtraDeletionResult> {
+    const result = emptyExtraDeletionResult();
+    const replaced = new Set(input.replacedTrackFileIds);
+    if (replaced.size === 0 || input.linkedExtras.length === 0) {
+      return result;
+    }
+
+    const keptStem = this.sidecarStem(input.replacementPath);
+    type PlannedReplacedExtra = {
+      table: LinkedExtraSnapshot[number]["table"];
+      row: LinkedExtraSnapshot[number]["row"];
+      resolvedPath: string;
+      directory: string;
+    };
+
+    const byFolder = new Map<string, { directory: string; items: PlannedReplacedExtra[] }>();
+    for (const { table, row } of input.linkedExtras) {
+      if (row.track_file_id == null || !replaced.has(row.track_file_id)) continue;
+      const { resolvedPath } = await LibraryFilesService.resolveStoredLibraryPathAsync({
+        filePath: row.file_path,
+        libraryRoot: row.library_root,
+      });
+      if (this.sidecarStem(resolvedPath) === keptStem) continue;
+      const directory = path.dirname(resolvedPath);
+      const folderKey = normalizeResolvedPath(directory);
+      const group = byFolder.get(folderKey) ?? { directory, items: [] };
+      group.items.push({ table, row, resolvedPath, directory });
+      byFolder.set(folderKey, group);
+    }
+
+    if (byFolder.size === 0) {
+      return result;
+    }
+
+    const diskMeta = this.importDiskMeta();
+    for (const { directory, items } of byFolder.values()) {
+      await withAlbumFolder(directory, diskMeta, async () => {
+        const toReleaseOnly: PlannedReplacedExtra[] = [];
+        const toDeleteFromDb: PlannedReplacedExtra[] = [];
+
+        await withHddIoPermit(diskMeta, async () => {
+          for (const item of items) {
+            // On a case-insensitive dataset (live: HDDs/Music) a name differing
+            // only in case is the replacement's own sidecar.
+            if (this.isSameFile(item.resolvedPath, keptStem + path.extname(item.resolvedPath))) {
+              continue;
+            }
+
+            const associations = ExtraFileService.libraryIds(item.table, item.row.id);
+            if (input.scope.kind === "library") {
+              const scopedLibraryId = input.scope.libraryId;
+              if (!associations.includes(scopedLibraryId)) {
+                if (associations.length > 0) {
+                  result.retained += 1;
+                  continue;
+                }
+              } else if (associations.some((libraryId) => libraryId !== scopedLibraryId)) {
+                toReleaseOnly.push(item);
+                continue;
+              }
+            }
+
+            if (fs.existsSync(item.resolvedPath)) {
+              try {
+                removeLibraryFile(item.resolvedPath);
+                result.deleted += 1;
+                toDeleteFromDb.push(item);
+              } catch (error) {
+                console.warn(`[LibraryDelete] Failed to delete extra ${item.resolvedPath}:`, error);
+                result.errors += 1;
+              }
+            } else {
+              result.missing += 1;
+              toDeleteFromDb.push(item);
+            }
+          }
+        });
+
+        if (toReleaseOnly.length > 0 || toDeleteFromDb.length > 0) {
+          await withSqliteWriteGate(() => db.transaction(() => {
+            for (const item of toReleaseOnly) {
+              if (input.scope.kind === "library") {
+                const current = ExtraFileService.libraryIds(item.table, item.row.id);
+                if (current.includes(input.scope.libraryId)) {
+                  ExtraFileService.releaseLibrary(item.table, item.row.id, input.scope.libraryId);
+                  result.released += 1;
+                }
+              }
+              result.retained += 1;
+            }
+
+            for (const item of toDeleteFromDb) {
+              const current = ExtraFileService.libraryIds(item.table, item.row.id);
+              let remaining: number[];
+              if (input.scope.kind === "all-libraries") {
+                for (const libraryId of current) {
+                  ExtraFileService.releaseLibrary(item.table, item.row.id, libraryId);
+                }
+                result.released += current.length;
+                remaining = [];
+              } else if (current.includes(input.scope.libraryId)) {
+                remaining = ExtraFileService.releaseLibrary(
+                  item.table,
+                  item.row.id,
+                  input.scope.libraryId,
+                ).remainingLibraryIds;
+                result.released += 1;
+              } else {
+                remaining = current;
+              }
+
+              if (remaining.length === 0) {
+                db.prepare(`DELETE FROM ${item.table} WHERE id = ?`).run(item.row.id);
+              } else {
+                result.retained += 1;
+              }
+            }
+          })(), "import:replaced-track-extras");
+        }
+      });
+    }
+
+    return result;
+  }
+
+  private static async upsertLibraryFile(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">): Promise<number> {
     return withAlbumFolder(path.dirname(params.filePath), this.importDiskMeta(), async () => {
-      const fileStat = await readLibraryFileStat(params.filePath);
-      return withSqliteWriteGate(() => this.persistLibraryFile({ ...params, fileStat }), "import:file-record");
+      const existingId = LibraryFilesService.findUnchangedTrackedAssetId(params);
+      if (
+        existingId != null
+        && !db.prepare("SELECT 1 FROM UnmappedFiles WHERE file_path = ? LIMIT 1").get(params.filePath)
+      ) {
+        return existingId;
+      }
+      const prepared = await LibraryFilesService.prepareTrackedAssetWrite(params);
+      return withSqliteWriteGate(
+        () => db.transaction(() => this.persistLibraryFile({ ...params, ...prepared }))(),
+        "import:file-record",
+      );
+    });
+  }
+
+  private static async prepareMediaFileWrite(params: Omit<Parameters<typeof OrganizerService.persistLibraryFile>[0], "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">) {
+    const isMediaFile = params.fileType === "track" || params.fileType === "video";
+    return LibraryFilesService.prepareLibraryFileUpsertAsync({
+      ...params,
+      sourceProvider: params.sourceProvider ?? (isMediaFile ? params.provider ?? null : null),
+      removeFromUnmapped: true,
     });
   }
 
@@ -1983,6 +2155,11 @@ export class OrganizerService {
     canonicalTrackMbid?: string | null;
     canonicalRecordingMbid?: string | null;
     fileStat: LibraryFileStat | null;
+    preloadedCoverLinks?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["preloadedCoverLinks"];
+    existingPaths?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["existingPaths"];
+    resolvedPaths?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["resolvedPaths"];
+    expectedPaths?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["expectedPaths"];
+    preResolved?: Parameters<typeof LibraryFilesService.upsertLibraryFile>[0]["preResolved"];
     fileHash?: string | null;
     managedTagFingerprint?: string | null;
     replaygainTrackGain?: number | null;
@@ -2643,6 +2820,8 @@ export class OrganizerService {
         const repackedFlac = raw.repackedFlacTrackKeys?.has(String(trackId)) === true ? 1 : null;
 
         let importedTrackFileId: number | null = null;
+        let retiredReleaseTrackIds: number[] = [];
+        let retiredExtras: LinkedExtraSnapshot = [];
         await this.holdImportFolders([
           srcFile,
           destFile,
@@ -2667,48 +2846,52 @@ export class OrganizerService {
           }),
         );
         // Read before the TrackFiles rows go: the extras' link is ON DELETE SET NULL.
-        const retiredExtras = captureLinkedExtras(retiredReleaseTracks.map((row) => row.id));
+        retiredReleaseTrackIds = retiredReleaseTracks.map((row) => row.id);
+        retiredExtras = captureLinkedExtras(retiredReleaseTrackIds);
 
         // Batch all per-track DB writes in a single transaction.
         // This reduces ~5-6 auto-commits per track to 1 committed batch.
         const mediaIdStr = trackRow?.id ? String(trackRow.id) : trackId;
-        const fileStat = await readLibraryFileStat(destFile);
+        const mediaWriteParams = {
+          artistId,
+          libraryId: raw.libraryId,
+          albumId: libraryAlbumId,
+          mediaId: mediaIdStr,
+          filePath: destFile,
+          fileHash,
+          managedTagFingerprint: stagedTagResult?.managedTagFingerprint ?? null,
+          replaygainTrackGain: stagedReplayGain?.trackGain ?? null,
+          replaygainTrackPeak: stagedReplayGain?.trackPeak ?? null,
+          replaygainAlbumGain: stagedReplayGain?.albumGain ?? null,
+          replaygainAlbumPeak: stagedReplayGain?.albumPeak ?? null,
+          flacLevel8Checked: repackedFlac,
+          libraryRoot: targetRoot,
+          fileType: "track" as const,
+          quality: derivedQuality,
+          namingTemplate: albumTrackNamingTemplate,
+          expectedPath: destFile,
+          bitDepth: metrics.bitDepth,
+          sampleRate: metrics.sampleRate,
+          bitrate: metrics.bitrate,
+          codec: metrics.codec,
+          channels: metrics.channels,
+          duration: metrics.duration,
+          fingerprint: fileFingerprint,
+          provider: canonicalIdentity.provider,
+          providerEntityType: canonicalIdentity.providerEntityType,
+          providerId: canonicalIdentity.providerId,
+          librarySlot: canonicalIdentity.librarySlot,
+          canonicalArtistMbid: canonicalIdentity.canonicalArtistMbid,
+          canonicalReleaseGroupMbid: canonicalIdentity.canonicalReleaseGroupMbid,
+          canonicalReleaseMbid: canonicalIdentity.canonicalReleaseMbid,
+          canonicalTrackMbid: canonicalIdentity.canonicalTrackMbid,
+          canonicalRecordingMbid: canonicalIdentity.canonicalRecordingMbid,
+        };
+        const prepared = await this.prepareMediaFileWrite(mediaWriteParams);
         await withSqliteWriteGate(() => db.transaction(() => {
           const libraryFileId = this.persistLibraryFile({
-            artistId,
-            libraryId: raw.libraryId,
-            albumId: libraryAlbumId,
-            mediaId: mediaIdStr,
-            filePath: destFile,
-            fileStat,
-            fileHash,
-            managedTagFingerprint: stagedTagResult?.managedTagFingerprint ?? null,
-            replaygainTrackGain: stagedReplayGain?.trackGain ?? null,
-            replaygainTrackPeak: stagedReplayGain?.trackPeak ?? null,
-            replaygainAlbumGain: stagedReplayGain?.albumGain ?? null,
-            replaygainAlbumPeak: stagedReplayGain?.albumPeak ?? null,
-            flacLevel8Checked: repackedFlac,
-            libraryRoot: targetRoot,
-            fileType: "track",
-            quality: derivedQuality,
-            namingTemplate: albumTrackNamingTemplate,
-            expectedPath: destFile,
-            bitDepth: metrics.bitDepth,
-            sampleRate: metrics.sampleRate,
-            bitrate: metrics.bitrate,
-            codec: metrics.codec,
-            channels: metrics.channels,
-            duration: metrics.duration,
-            fingerprint: fileFingerprint,
-            provider: canonicalIdentity.provider,
-            providerEntityType: canonicalIdentity.providerEntityType,
-            providerId: canonicalIdentity.providerId,
-            librarySlot: canonicalIdentity.librarySlot,
-            canonicalArtistMbid: canonicalIdentity.canonicalArtistMbid,
-            canonicalReleaseGroupMbid: canonicalIdentity.canonicalReleaseGroupMbid,
-            canonicalReleaseMbid: canonicalIdentity.canonicalReleaseMbid,
-            canonicalTrackMbid: canonicalIdentity.canonicalTrackMbid,
-            canonicalRecordingMbid: canonicalIdentity.canonicalRecordingMbid,
+            ...mediaWriteParams,
+            ...prepared,
           });
           importedTrackFileId = libraryFileId;
 
@@ -2732,16 +2915,15 @@ export class OrganizerService {
           forgetRetiredLibraryFileRows(retiredReleaseTracks, destFile, "track");
           this.forgetSiblingMediaVariantRows(removedSiblings, destFile, "track");
         })(), "import:media-commit");
+        });
         if (retiredExtras.length > 0 && raw.libraryId != null) {
-          const libraryId = raw.libraryId;
-          await withSqliteWriteGate(() => releaseExtrasOfReplacedTrackFiles({
-            scope: { kind: "library", libraryId },
-            replacedTrackFileIds: retiredReleaseTracks.map((row) => row.id),
+          await this.releaseReplacedTrackExtrasAsync({
+            scope: { kind: "library", libraryId: raw.libraryId },
+            replacedTrackFileIds: retiredReleaseTrackIds,
             linkedExtras: retiredExtras,
             replacementPath: destFile,
-          }), "import:replaced-track-extras");
+          });
         }
-        });
 
         if (metadataConfig.save_lyrics && trackId) {
           try {
@@ -2912,18 +3094,22 @@ export class OrganizerService {
         }
       }
 
-      const albumVideoCover: AlbumVideoCoverRequest | undefined = metadataConfig.save_album_cover ? {
-        artistId,
-        libraryId: raw.libraryId ?? null,
-        albumId: albumIds[0],
-        albumDir: targetAlbumDir,
-        libraryRoot: targetRoot,
-        storedVideoCover: canonicalAlbumForNaming?.videoCover || null,
-        provider: streamingProviderId,
-        providerAlbumId: albumIds[0],
-        releaseGroupMbid: jobReleaseGroupMbid || canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
-        releaseMbid: jobReleaseMbid || canonicalContext?.releaseMbid || null,
-      } : undefined;
+      const storedVideoCover = String(canonicalAlbumForNaming?.videoCover || "").trim() || null;
+      const albumVideoCover: AlbumVideoCoverRequest | undefined =
+        metadataConfig.save_album_cover && (Boolean(storedVideoCover) || providerSupportsAlbumVideoCovers(streamingProviderId))
+          ? {
+            artistId,
+            libraryId: raw.libraryId ?? null,
+            albumId: albumIds[0],
+            albumDir: targetAlbumDir,
+            libraryRoot: targetRoot,
+            storedVideoCover,
+            provider: streamingProviderId,
+            providerAlbumId: albumIds[0],
+            releaseGroupMbid: jobReleaseGroupMbid || canonicalContext?.releaseGroupMbid || album.mb_release_group_id || null,
+            releaseMbid: jobReleaseMbid || canonicalContext?.releaseMbid || null,
+          }
+          : undefined;
 
       if (metadataConfig.save_nfo) {
         const artistNfoPath = path.join(artistDir, "artist.nfo");
@@ -3264,7 +3450,6 @@ export class OrganizerService {
       // album numbering (trackData.track_number) — that mis-numbers Softly/etc.
       const trackTitle = canonicalPosition?.title
         || trackRow.title
-        || trackData.title
         || path.basename(src, ext);
       const trackNumber = canonicalPosition?.trackNumber
         ?? jobTrackNumber
@@ -3402,43 +3587,46 @@ export class OrganizerService {
         }),
       );
       // Batch all per-track DB writes in a single transaction.
-      const fileStat = await readLibraryFileStat(dest);
+      const mediaWriteParams = {
+        artistId,
+        libraryId: raw.libraryId,
+        albumId: libraryAlbumId,
+        mediaId: providerId,
+        filePath: dest,
+        fileHash,
+        managedTagFingerprint: stagedTagResult?.managedTagFingerprint ?? null,
+        replaygainTrackGain: stagedReplayGain?.trackGain ?? null,
+        replaygainTrackPeak: stagedReplayGain?.trackPeak ?? null,
+        replaygainAlbumGain: stagedReplayGain?.albumGain ?? null,
+        replaygainAlbumPeak: stagedReplayGain?.albumPeak ?? null,
+        flacLevel8Checked: repackedFlac,
+        libraryRoot: targetRoot,
+        fileType: "track" as const,
+        quality: derivedQuality,
+        namingTemplate: trackNamingTemplate,
+        expectedPath: dest,
+        bitDepth: metrics.bitDepth,
+        sampleRate: metrics.sampleRate,
+        bitrate: metrics.bitrate,
+        codec: metrics.codec,
+        channels: metrics.channels,
+        duration: metrics.duration,
+        provider: trackIdentity.provider,
+        providerEntityType: trackIdentity.providerEntityType,
+        providerId: trackIdentity.providerId,
+        librarySlot: trackIdentity.librarySlot,
+        canonicalArtistMbid: trackIdentity.canonicalArtistMbid,
+        canonicalReleaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid,
+        canonicalReleaseMbid: trackIdentity.canonicalReleaseMbid,
+        canonicalTrackMbid: trackIdentity.canonicalTrackMbid,
+        canonicalRecordingMbid: trackIdentity.canonicalRecordingMbid,
+        fingerprint: fileFingerprint,
+      };
+      const prepared = await this.prepareMediaFileWrite(mediaWriteParams);
       await withSqliteWriteGate(() => db.transaction(() => {
         const libraryFileId = this.persistLibraryFile({
-          artistId,
-          libraryId: raw.libraryId,
-          albumId: libraryAlbumId,
-          mediaId: providerId,
-          filePath: dest,
-          fileStat,
-          fileHash,
-          managedTagFingerprint: stagedTagResult?.managedTagFingerprint ?? null,
-          replaygainTrackGain: stagedReplayGain?.trackGain ?? null,
-          replaygainTrackPeak: stagedReplayGain?.trackPeak ?? null,
-          replaygainAlbumGain: stagedReplayGain?.albumGain ?? null,
-          replaygainAlbumPeak: stagedReplayGain?.albumPeak ?? null,
-          flacLevel8Checked: repackedFlac,
-          libraryRoot: targetRoot,
-          fileType: "track",
-          quality: derivedQuality,
-          namingTemplate: trackNamingTemplate,
-          expectedPath: dest,
-          bitDepth: metrics.bitDepth,
-          sampleRate: metrics.sampleRate,
-          bitrate: metrics.bitrate,
-          codec: metrics.codec,
-          channels: metrics.channels,
-          duration: metrics.duration,
-          provider: trackIdentity.provider,
-          providerEntityType: trackIdentity.providerEntityType,
-          providerId: trackIdentity.providerId,
-          librarySlot: trackIdentity.librarySlot,
-          canonicalArtistMbid: trackIdentity.canonicalArtistMbid,
-          canonicalReleaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid,
-          canonicalReleaseMbid: trackIdentity.canonicalReleaseMbid,
-          canonicalTrackMbid: trackIdentity.canonicalTrackMbid,
-          canonicalRecordingMbid: trackIdentity.canonicalRecordingMbid,
-          fingerprint: fileFingerprint
+          ...mediaWriteParams,
+          ...prepared,
         });
         importedTrackFileId = libraryFileId;
 
@@ -3576,18 +3764,22 @@ export class OrganizerService {
         }
       }
 
-      const albumVideoCover: AlbumVideoCoverRequest | undefined = metadataConfig.save_album_cover ? {
-        artistId,
-        libraryId: raw.libraryId ?? null,
-        albumId: libraryAlbumId,
-        albumDir: targetAlbumDir,
-        libraryRoot: targetRoot,
-        storedVideoCover: canonicalAlbum?.videoCover || null,
-        provider: streamingProviderId,
-        providerAlbumId: albumId,
-        releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
-        releaseMbid: trackIdentity.canonicalReleaseMbid || null,
-      } : undefined;
+      const storedVideoCover = String(canonicalAlbum?.videoCover || "").trim() || null;
+      const albumVideoCover: AlbumVideoCoverRequest | undefined =
+        metadataConfig.save_album_cover && (Boolean(storedVideoCover) || providerSupportsAlbumVideoCovers(streamingProviderId))
+          ? {
+            artistId,
+            libraryId: raw.libraryId ?? null,
+            albumId: libraryAlbumId,
+            albumDir: targetAlbumDir,
+            libraryRoot: targetRoot,
+            storedVideoCover,
+            provider: streamingProviderId,
+            providerAlbumId: albumId,
+            releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || album.mb_release_group_id || null,
+            releaseMbid: trackIdentity.canonicalReleaseMbid || null,
+          }
+          : undefined;
 
       if (metadataConfig.save_nfo) {
         const artistNfoPath = path.join(artistDir, "artist.nfo");
@@ -3920,37 +4112,40 @@ export class OrganizerService {
       );
 
       // Batch all per-video DB writes in a single transaction.
-      const fileStat = await readLibraryFileStat(dest);
+      const mediaWriteParams = {
+        artistId,
+        libraryId: raw.libraryId,
+        albumId: video.album_id ? String(video.album_id) : null,
+        mediaId: providerId,
+        filePath: dest,
+        libraryRoot: organizedVideoRoot,
+        fileType: "video" as const,
+        quality: derivedVideoQuality,
+        namingTemplate: videoNamingTemplate,
+        expectedPath: dest,
+        bitDepth: metrics.bitDepth,
+        sampleRate: metrics.sampleRate,
+        bitrate: metrics.bitrate,
+        codec: metrics.codec,
+        videoCodec: metrics.videoCodec,
+        channels: metrics.channels,
+        width: metrics.width,
+        height: metrics.height,
+        provider: videoIdentity.provider,
+        providerEntityType: videoIdentity.providerEntityType,
+        providerId: videoIdentity.providerId,
+        librarySlot: videoIdentity.librarySlot,
+        canonicalArtistMbid: videoIdentity.canonicalArtistMbid,
+        canonicalReleaseGroupMbid: videoIdentity.canonicalReleaseGroupMbid,
+        canonicalReleaseMbid: videoIdentity.canonicalReleaseMbid,
+        canonicalTrackMbid: videoIdentity.canonicalTrackMbid,
+        canonicalRecordingMbid: videoIdentity.canonicalRecordingMbid,
+      };
+      const prepared = await this.prepareMediaFileWrite(mediaWriteParams);
       await withSqliteWriteGate(() => db.transaction(() => {
         libraryFileId = this.persistLibraryFile({
-          artistId,
-          libraryId: raw.libraryId,
-          albumId: video.album_id ? String(video.album_id) : null,
-          mediaId: providerId,
-          filePath: dest,
-          fileStat,
-          libraryRoot: organizedVideoRoot,
-          fileType: "video",
-          quality: derivedVideoQuality,
-          namingTemplate: videoNamingTemplate,
-          expectedPath: dest,
-          bitDepth: metrics.bitDepth,
-          sampleRate: metrics.sampleRate,
-          bitrate: metrics.bitrate,
-          codec: metrics.codec,
-          videoCodec: metrics.videoCodec,
-          channels: metrics.channels,
-          width: metrics.width,
-          height: metrics.height,
-          provider: videoIdentity.provider,
-          providerEntityType: videoIdentity.providerEntityType,
-          providerId: videoIdentity.providerId,
-          librarySlot: videoIdentity.librarySlot,
-          canonicalArtistMbid: videoIdentity.canonicalArtistMbid,
-          canonicalReleaseGroupMbid: videoIdentity.canonicalReleaseGroupMbid,
-          canonicalReleaseMbid: videoIdentity.canonicalReleaseMbid,
-          canonicalTrackMbid: videoIdentity.canonicalTrackMbid,
-          canonicalRecordingMbid: videoIdentity.canonicalRecordingMbid,
+          ...mediaWriteParams,
+          ...prepared,
         });
 
         try {
@@ -3973,6 +4168,11 @@ export class OrganizerService {
         forgetRetiredLibraryFileRows(retiredVideos, dest, "video");
         this.forgetSiblingMediaVariantRows(removedSiblings, dest, "video");
       })(), "import:media-commit");
+      });
+
+      libraryVideoArtistChanged({
+        name: resolvedArtistName,
+        mbid: artistMbId || null,
       });
 
       await this.ensureVideoThumbnailSidecar({

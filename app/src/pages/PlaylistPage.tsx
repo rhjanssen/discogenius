@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   Button,
   Menu,
@@ -26,10 +27,15 @@ import {
 } from "@fluentui/react-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
-import type { PlaylistDownloadMode, PlaylistKey } from "@contracts/playlists";
+import type { PlaylistDownloadMode, PlaylistKey, PlaylistTrackState } from "@contracts/playlists";
+import FilterMenu from "@/components/FilterMenu";
+import { PlaylistCoverCollage } from "@/components/PlaylistArtwork";
 import { PlaylistTracks } from "@/components/PlaylistTracks";
-import { DetailActions, useDetailActionButtonClass } from "@/components/media/DetailActions";
+import { derivePlaylistCovers } from "@/utils/playlistCovers";
+import { DetailActions } from "@/components/media/DetailActions";
+import { useDetailActionButtonClass } from "@/components/media/detailStyles";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorState } from "@/components/ui/ContentState";
 import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
 import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
@@ -45,10 +51,18 @@ import { providerArtworkThumbnailUrl } from "@/utils/providerArtworkThumbnail";
 
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 
+const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: PlaylistTrackState; label: string }> = [
+  { value: "downloaded", label: "In your library" },
+  { value: "wanted", label: "Wanted" },
+  { value: "available", label: "Not monitored" },
+  { value: "unknown", label: "Not in library" },
+];
+
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalL, minWidth: 0 },
   muted: { color: tokens.colorNeutralForeground2 },
   title: { overflowWrap: "anywhere", textAlign: "center", "@media (min-width: 768px)": { textAlign: "left" } },
+  toolbar: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: tokens.spacingHorizontalM },
 });
 
 export default function PlaylistPage() {
@@ -58,19 +72,33 @@ export default function PlaylistPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const key = useParams() as unknown as PlaylistKey;
+  const [statusFilter, setStatusFilter] = useState<PlaylistTrackState[]>([]);
+  const [confirmUnfollowOpen, setConfirmUnfollowOpen] = useState(false);
+  useEffect(() => {
+    setStatusFilter([]);
+    setConfirmUnfollowOpen(false);
+  }, [key.provider, key.category, key.listId]);
   const queryKey = ["playlists", key.provider, key.category, key.listId];
   const { data: playlist, isLoading, isError, error, refetch } = useQuery({ queryKey, queryFn: () => api.getPlaylist(key) });
   const showSkeleton = useDelayedVisible(isLoading);
   const { playingTrackId, toggle } = usePlayer();
-  const image = providerArtworkThumbnailUrl(key.provider, playlist?.image, 640) ?? null;
-  useArtworkBrandColor({ artworkUrl: playlist && image, deriveBrandFromArtwork: true });
-  const { heroProps } = useUltraBlurHero(image);
+  const explicitImage = providerArtworkThumbnailUrl(key.provider, playlist?.image, 640) ?? null;
+  const fallbackCovers = explicitImage ? [] : derivePlaylistCovers(playlist?.tracks);
+  const useCollage = !explicitImage && fallbackCovers.length >= 4;
+  const primaryImage = explicitImage ?? fallbackCovers[0] ?? null;
+  useArtworkBrandColor({ artworkUrl: playlist && primaryImage, deriveBrandFromArtwork: true });
+  const { heroProps } = useUltraBlurHero(useCollage ? null : primaryImage);
   const failed = (title: string) => (reason: Error) => toast({ title, description: reason.message, variant: "destructive" });
   const follow = useMutation({
     mutationFn: (downloadMode?: PlaylistDownloadMode) => api.followPlaylist(key, downloadMode),
-    onSuccess: (data) => {
+    onMutate: () => ({ wasFollowed: Boolean(playlist?.followed) }),
+    onSuccess: (data, _downloadMode, context) => {
       queryClient.setQueryData(queryKey, data);
-      if (data.downloadMode !== "off") dispatchActivityRefresh();
+      dispatchActivityRefresh();
+      toast({
+        title: context?.wasFollowed ? `${data.title} refreshed` : `Following ${data.title}`,
+        variant: "info",
+      });
       return queryClient.invalidateQueries({ queryKey: ["playlists"] });
     },
     onError: failed("The playlist could not be read"),
@@ -78,11 +106,15 @@ export default function PlaylistPage() {
   const unfollow = useMutation({
     mutationFn: () => api.unfollowPlaylist(key),
     onSuccess: async () => {
+      setConfirmUnfollowOpen(false);
       toast({ title: `${playlist?.title} is no longer followed` });
       navigate("/discover");
       await queryClient.invalidateQueries({ queryKey: ["playlists"] });
     },
-    onError: failed("The playlist could not be removed"),
+    onError: (reason: Error) => {
+      setConfirmUnfollowOpen(false);
+      failed("The playlist could not be removed")(reason);
+    },
   });
   if (isError) {
     return (
@@ -118,9 +150,20 @@ export default function PlaylistPage() {
   const queue = playlistQueue(playlist);
   const playing = queue.find(({ id }) => id === playingTrackId);
   const owned = playlist.tracks.filter(({ state }) => state === "downloaded").length;
+  const visibleCount = statusFilter.length > 0
+    ? playlist.tracks.filter(({ state }) => statusFilter.includes(state)).length
+    : playlist.tracks.length;
+  const defaultIcon = playlist.category === "favorite-tracks" ? <Heart24Regular /> : <TextBulletListSquare24Regular />;
   return (
     <div className={styles.page}>
-      <DetailHeader artwork={<DetailArtwork image={image ? { src: image, ...heroProps } : null} fallback={playlist.category === "favorite-tracks" ? <Heart24Regular /> : <TextBulletListSquare24Regular />} />}>
+      <DetailHeader
+        artwork={
+          <DetailArtwork
+            image={!useCollage && primaryImage ? { src: primaryImage, ...heroProps } : null}
+            fallback={useCollage ? <PlaylistCoverCollage covers={fallbackCovers} fallback={defaultIcon} /> : defaultIcon}
+          />
+        }
+      >
         <Text className={styles.muted}>{playlist.provider === "discogenius" ? "Made by Discogenius" : `Playlist on ${playlist.providerName}`}</Text>
         <Title1 as="h1" className={styles.title}>{playlist.title}</Title1>
         <Text className={styles.muted}>
@@ -143,7 +186,7 @@ export default function PlaylistPage() {
             ...(playlist.provider === "discogenius" ? [] : [
               { key: "auto-download", label: "Auto-download", control: autoDownload, onClick: () => follow.mutate(playlist.downloadMode === "off" ? "tracks" : "off") },
             ]),
-            { key: "unfollow", label: "Unfollow", tooltip: "Keeps your music", icon: <Dismiss24Regular />, disabled: unfollow.isPending, onClick: () => unfollow.mutate() },
+            { key: "unfollow", label: "Unfollow", tooltip: "Keeps your music", icon: <Dismiss24Regular />, disabled: unfollow.isPending, onClick: () => setConfirmUnfollowOpen(true) },
             ] : [
               { key: "follow", label: "Follow", icon: <Add24Regular />, disabled: follow.isPending, onClick: () => follow.mutate(undefined) },
             ]),
@@ -155,7 +198,35 @@ export default function PlaylistPage() {
           <MessageBarBody>The last refresh failed, so this can be an older list: {playlist.syncError}</MessageBarBody>
         </MessageBar>
       ) : null}
-      <PlaylistTracks playlist={playlist} virtualized />
+      {playlist.tracks.length > 0 || statusFilter.length > 0 ? (
+        <div className={styles.toolbar}>
+          <Text size={200} className={styles.muted}>
+            {statusFilter.length > 0
+              ? `Showing ${visibleCount} of ${playlist.tracks.length} ${playlist.tracks.length === 1 ? "track" : "tracks"}`
+              : `${playlist.tracks.length} ${playlist.tracks.length === 1 ? "track" : "tracks"}`}
+          </Text>
+          <FilterMenu
+            groups={[{
+              name: "status",
+              label: "Status",
+              options: STATUS_FILTER_OPTIONS,
+              checked: statusFilter,
+              onChange: (checked) => setStatusFilter(checked as PlaylistTrackState[]),
+            }]}
+          />
+        </div>
+      ) : null}
+      <PlaylistTracks playlist={playlist} statusFilter={statusFilter} virtualized />
+      <ConfirmDialog
+        open={confirmUnfollowOpen}
+        busy={unfollow.isPending}
+        title={`Unfollow ${playlist.title}?`}
+        confirm={{ children: "Unfollow" }}
+        onCancel={() => setConfirmUnfollowOpen(false)}
+        onConfirm={() => unfollow.mutate()}
+      >
+        Discogenius will stop refreshing this playlist and remove it from synced media servers. Downloaded music stays in your library.
+      </ConfirmDialog>
     </div>
   );
 }

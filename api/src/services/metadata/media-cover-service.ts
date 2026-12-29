@@ -3,7 +3,7 @@ import { decodeImage, decodeArtworkImage, extensionForImageUrl, fetchArtworkWith
 import { commitArtworkProxies, hasCurrentArtworkProxies } from "./media-cover-proxy-storage.js";
 import { artworkFileIdentity, artworkStatMatchesIdentity } from "./artwork-mutation-journal.js";
 import { commitArtworkSidecar } from "./artwork-sidecar-commit.js";
-import { findLibraryCoverMaster, linkLibraryCoverSidecar } from "./media-cover-library-storage.js";
+import { artworkLinkOwnsTrackedPath, findLibraryCoverMaster, linkLibraryCoverSidecar } from "./media-cover-library-storage.js";
 import { readArtworkSource, type ArtworkSource } from "./media-cover-state.js";
 import { CONFIG_DIR, getConfigSection } from "../config/config.js";
 import { db } from "../../database.js";
@@ -21,6 +21,7 @@ import {
   type MediaCoverSourceKind,
 } from "./media-cover-selection-repository.js";
 import { parseYouTubeWatchId } from "../music/video-recording-catalog.js";
+import { parseJsonObject } from "../../utils/json.js";
 
 export type ServarrMetadataImage = {
   Url?: string | null;
@@ -57,7 +58,7 @@ const MEDIA_COVER_DEFAULT_HEIGHTS = [500, 250] as const;
 const MEDIA_COVER_VIDEO_HEIGHTS = [250] as const;
 
 /** Resolve at call time so test suites that override DISCOGENIUS_CONFIG_DIR work. */
-function mediaCoverRoot(): string {
+export function mediaCoverRoot(): string {
   const override = process.env.DISCOGENIUS_CONFIG_DIR?.trim() || process.env.DISCOGENIUS_APP_DATA?.trim();
   if (override) {
     const resolved = path.isAbsolute(override) ? override : path.resolve(override);
@@ -66,7 +67,7 @@ function mediaCoverRoot(): string {
   return path.join(CONFIG_DIR, "media-cover");
 }
 
-type MediaCoverEntity = "Artist" | "Album" | "Edition" | "Video";
+export type MediaCoverEntity = "Artist" | "Album" | "Edition" | "Video";
 
 export function normalizeMediaCoverEntityId(entityId: string | number | null | undefined): string | null {
   const raw = String(entityId ?? "").trim();
@@ -260,17 +261,125 @@ export function getCachedMediaCoverOriginalFilePath(
   return existingOriginalMediaCover(entityId, coverEntity, coverType)?.path ?? null;
 }
 
+export type PreloadedMediaCoverSidecarEntry = {
+  source: "db" | "legacy";
+  sidecars: Array<{ path: string; hash: string; metadataFileId?: number }>;
+};
+
+export type PreloadedMediaCoverSidecarLinks = Map<string, PreloadedMediaCoverSidecarEntry>;
+
+function preloadedSidecarKey(coverEntity: MediaCoverEntity, entityId: string, coverType: string): string {
+  return `${coverEntity}:${entityId}:${coverType}`;
+}
+
+/**
+ * Preload artwork library links (and any legacy `.library.json` manifest) via
+ * `fs.promises.readFile` before entering `withSqliteWriteGate`, so linking a
+ * tracked sidecar never performs synchronous disk I/O while holding the lock.
+ */
+export async function prepareMediaCoverSidecarLinks(targets: Array<{
+  entityId: string | number | null | undefined;
+  coverEntity: MediaCoverEntity;
+  coverTypes?: string[];
+}>): Promise<PreloadedMediaCoverSidecarLinks> {
+  const preloaded: PreloadedMediaCoverSidecarLinks = new Map();
+  const selectLinks = db.prepare(`
+    SELECT file_path AS path, content_hash AS hash, metadata_file_id AS metadataFileId
+    FROM ArtworkLibraryLinks
+    WHERE cover_entity = ? AND entity_id = ? AND cover_type = ?
+  `);
+
+  for (const target of targets) {
+    const entityId = normalizeMediaCoverEntityId(target.entityId);
+    if (!entityId) continue;
+    const folder = getMediaCoverFolder(entityId, target.coverEntity);
+    for (const rawCoverType of target.coverTypes ?? ["cover"]) {
+      const coverType = normalizeMediaCoverType(rawCoverType);
+      const key = preloadedSidecarKey(target.coverEntity, entityId, coverType);
+      if (preloaded.has(key)) continue;
+      const stored = selectLinks.all(target.coverEntity, entityId, coverType) as Array<{
+        path: string;
+        hash: string;
+        metadataFileId?: number | null;
+      }>;
+      if (stored.length > 0) {
+        preloaded.set(key, {
+          source: "db",
+          sidecars: stored.map((row) => ({
+            path: row.path,
+            hash: row.hash,
+            metadataFileId: row.metadataFileId ?? undefined,
+          })),
+        });
+        continue;
+      }
+      const manifestFile = path.join(folder, `.${coverType}.library.json`);
+      let legacySidecars: Array<{ path: string; hash: string; metadataFileId?: number }> = [];
+      try {
+        const raw = await fs.promises.readFile(manifestFile, "utf8");
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.sidecars)) {
+          legacySidecars = parsed.sidecars.filter((item: any) =>
+            typeof item?.path === "string"
+            && typeof item?.hash === "string"
+            && /^[a-f0-9]{64}$/.test(item.hash),
+          );
+        }
+      } catch {
+        legacySidecars = [];
+      }
+      preloaded.set(key, { source: "legacy", sidecars: legacySidecars });
+    }
+  }
+
+  return preloaded;
+}
+
 /** Link the sidecar by exact row ID so album/artist renames preserve access. */
 export function linkCachedMediaCoverSidecar(options: {
   entityId: string | number | null | undefined; coverEntity: MediaCoverEntity;
   outputPath: string; metadataFileId: number;
   coverTypes?: string[];
+  preloadedLinks?: PreloadedMediaCoverSidecarLinks;
 }): void {
   const entityId = normalizeMediaCoverEntityId(options.entityId);
   if (!entityId) return;
   const folder = getMediaCoverFolder(entityId, options.coverEntity);
-  for (const coverType of options.coverTypes ?? ["cover"]) {
-    linkLibraryCoverSidecar({ entityId, coverEntity: options.coverEntity, coverType: normalizeMediaCoverType(coverType) }, folder, options.outputPath, options.metadataFileId);
+  for (const rawCoverType of options.coverTypes ?? ["cover"]) {
+    const coverType = normalizeMediaCoverType(rawCoverType);
+    if (options.preloadedLinks) {
+      const entry = options.preloadedLinks.get(preloadedSidecarKey(options.coverEntity, entityId, coverType));
+      if (entry) {
+        const current = entry.sidecars.find((item) => item.path === options.outputPath);
+        if (!current || current.metadataFileId === options.metadataFileId) {
+          continue;
+        }
+        const identity = { entityId, coverEntity: options.coverEntity, coverType };
+        if (!artworkLinkOwnsTrackedPath(identity, options.outputPath, options.metadataFileId)) {
+          throw new Error("Artwork link does not match its exact MetadataFiles owner and path");
+        }
+        db.transaction(() => {
+          const insertSql = `INSERT INTO ArtworkLibraryLinks
+            (cover_entity, entity_id, cover_type, file_path, content_hash, metadata_file_id)
+            VALUES (?, ?, ?, ?, ?, ?)`;
+          if (entry.source === "legacy") {
+            const importLegacy = db.prepare(`${insertSql} ON CONFLICT DO NOTHING`);
+            for (const sidecar of entry.sidecars) {
+              if (sidecar.metadataFileId && !artworkLinkOwnsTrackedPath(identity, sidecar.path, sidecar.metadataFileId)) continue;
+              importLegacy.run(options.coverEntity, entityId, coverType, sidecar.path, sidecar.hash, sidecar.metadataFileId ?? null);
+            }
+          }
+          db.prepare(`DELETE FROM ArtworkLibraryLinks WHERE cover_entity = ? AND entity_id = ?
+            AND cover_type = ? AND metadata_file_id = ? AND file_path <> ?`)
+            .run(options.coverEntity, entityId, coverType, options.metadataFileId, options.outputPath);
+          db.prepare(`${insertSql} ON CONFLICT(cover_entity, entity_id, cover_type, file_path)
+            DO UPDATE SET content_hash = excluded.content_hash, metadata_file_id = excluded.metadata_file_id`)
+            .run(options.coverEntity, entityId, coverType, current.path, current.hash, options.metadataFileId);
+        })();
+        continue;
+      }
+    }
+    linkLibraryCoverSidecar({ entityId, coverEntity: options.coverEntity, coverType }, folder, options.outputPath, options.metadataFileId);
   }
 }
 
@@ -789,6 +898,7 @@ export function mapAlbumArtworkToLocalUrl(options: {
   servarrMetadataData?: ServarrMetadataImageContainer | null;
   providerCandidates?: ProviderArtworkCandidate[];
   includeExpectedProviderFallback?: boolean;
+  artworkPreference?: "canonical" | "provider";
 }): string | null {
   const coverTypes = preferredTypes("Cover", ["Cover"]);
   const allImages = getServarrMetadataImages(options.servarrMetadataData);
@@ -808,7 +918,7 @@ export function mapAlbumArtworkToLocalUrl(options: {
     : currentProviderSource || storedProviderFallback;
   const canonicalUrl = expectedMediaCoverUrl(options.albumMbid, "Album", "Cover", canonicalSource);
   const providerUrl = expectedMediaCoverUrl(options.albumMbid, "Album", "Cover", providerSource);
-  const preference = configuredArtworkPreference();
+  const preference = options.artworkPreference ?? configuredArtworkPreference();
   const selected = preference === "provider"
     ? (providerUrl ? { url: providerUrl, source: providerSource } : { url: canonicalUrl, source: canonicalSource })
     : (canonicalUrl ? { url: canonicalUrl, source: canonicalSource } : { url: providerUrl, source: providerSource });
@@ -887,28 +997,28 @@ export function mapArtistArtworkToLocalUrl(options: {
  * the whole raw `data` blob just so the artwork resolver could read its images.
  */
 export function imageContainerFromImagesColumn(imagesJson: unknown): ServarrMetadataImageContainer | null {
-  const parsed = parseJsonObject(imagesJson);
-  if (Array.isArray(parsed)) {
-    return { images: parsed as ServarrMetadataImage[] };
+  if (!imagesJson) return null;
+  if (Array.isArray(imagesJson)) {
+    return { images: imagesJson as ServarrMetadataImage[] };
   }
-  return parsed as ServarrMetadataImageContainer | null;
-}
-
-export function parseJsonObject(value: unknown): Record<string, any> | null {
-  if (!value) {
-    return null;
+  if (typeof imagesJson === "string") {
+    const trimmed = imagesJson.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return Array.isArray(parsed) ? { images: parsed as ServarrMetadataImage[] } : null;
+      } catch {
+        return null;
+      }
+    }
+    const obj = parseJsonObject(trimmed);
+    return Object.keys(obj).length > 0 ? (obj as ServarrMetadataImageContainer) : null;
   }
-
-  if (typeof value === "object") {
-    return value as Record<string, any>;
+  if (typeof imagesJson === "object") {
+    return imagesJson as ServarrMetadataImageContainer;
   }
-
-  try {
-    const parsed = JSON.parse(String(value));
-    return parsed && typeof parsed === "object" ? parsed as Record<string, any> : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 function textOrNull(...values: unknown[]): string | null {
@@ -1249,6 +1359,7 @@ export function albumCoverLocalUrl(options: {
   images?: ServarrMetadataImageContainer | null;
   providerCandidates?: ProviderArtworkCandidate[];
   skipStoredImageLookup?: boolean;
+  artworkPreference?: "canonical" | "provider";
 }): string | null {
   let images = options.images;
   if (!images && options.albumMbid && options.skipStoredImageLookup !== true) {
@@ -1264,6 +1375,7 @@ export function albumCoverLocalUrl(options: {
     albumMbid: options.albumMbid,
     servarrMetadataData: images,
     providerCandidates: options.providerCandidates,
+    artworkPreference: options.artworkPreference,
   });
 }
 
@@ -2356,7 +2468,6 @@ export class MediaCoverService {
   static videoCoverLocalUrl = videoCoverLocalUrl;
   static albumProviderArtworkCandidatesFromRow = albumProviderArtworkCandidatesFromRow;
   static videoProviderArtworkCandidatesFromRow = videoProviderArtworkCandidatesFromRow;
-  static parseJsonObject = parseJsonObject;
   static normalizeArtworkUrl = normalizeArtworkUrl;
   static proxyUrl = mediaCoverProxyUrl;
   static resolveProxyUrl = resolveMediaCoverProxyUrl;

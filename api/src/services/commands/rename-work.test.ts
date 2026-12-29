@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import Database from "better-sqlite3";
 import { prepareActiveSchemaEnv, openActiveSchemaDb, closeActiveSchemaDb } from "../../test-support/active-schema-fixture.js";
 
 const { tempDir } = prepareActiveSchemaEnv("rename-work");
@@ -86,4 +87,106 @@ test("changed catalogue identity is refused and recorded without abandoning the 
         assert.match(result.errors[0].error, /changed catalogue identity/);
         assert.equal((database.db.prepare("SELECT cursor FROM CommandRenamePlans WHERE command_id = ?").get(job.id) as { cursor: number }).cursor, 26);
     } finally { database.db.prepare("UPDATE TrackFiles SET canonical_recording_mbid = NULL WHERE id = ?").run(ids[25]); }
+});
+
+test("multi-album rename avoids reloading CommandRenameWork per album and preserves restart and identity semantics", async (t) => {
+    const insert = database.db.prepare(`INSERT INTO TrackFiles
+        (file_path, filename, relative_path, library_root, extension, file_type, library_slot)
+        VALUES (?, ?, ?, ?, 'flac', 'track', 'stereo')`);
+    const multiIds: number[] = [];
+    for (let albumIndex = 1; albumIndex <= 5; albumIndex += 1) {
+        const folder = `rename-scale-album-${String(albumIndex).padStart(2, "0")}`;
+        for (let trackIndex = 1; trackIndex <= 3; trackIndex += 1) {
+            const name = `0${trackIndex}.flac`;
+            const filePath = path.join(tempDir, folder, name);
+            multiIds.push(Number(insert.run(filePath, name, `${folder}/${name}`, tempDir).lastInsertRowid));
+        }
+    }
+
+    const capturePrepareSql = () => {
+        const prepared: string[] = [];
+        const origPrepare = Database.prototype.prepare;
+        Database.prototype.prepare = (function patchedPrepare(this: Database.Database, sql: string) {
+            prepared.push(sql);
+            return origPrepare.call(this, sql);
+        }) as typeof Database.prototype.prepare;
+        return {
+            prepared,
+            restore: () => { Database.prototype.prepare = origPrepare; },
+        };
+    };
+
+    try {
+        // Fresh 5-album run: must never reload all CommandRenameWork rows or query TrackFiles one id at a time for folder grouping.
+        const cmd1 = queue.CommandQueueManager.push(queue.CommandNames.RenameFiles, { ids: multiIds });
+        const job1 = queue.CommandQueueManager.claimForExecution(cmd1, "rename-scale-1", 60_000)!;
+        const cap1 = capturePrepareSql();
+        let res1: Awaited<ReturnType<typeof work.runRenameWorkUnit>>;
+        try {
+            res1 = await work.runRenameWorkUnit(job1, context.buildHandlerContext(), () => multiIds, false);
+        } finally {
+            cap1.restore();
+        }
+        assert.equal(res1.missing, 15);
+        assert.deepEqual(res1.errors, []);
+        const fullWorkReloads1 = cap1.prepared.filter(sql => /SELECT file_id FROM CommandRenameWork/i.test(sql));
+        assert.equal(fullWorkReloads1.length, 0, `expected 0 CommandRenameWork reloads on fresh run, got ${fullWorkReloads1.length}`);
+        const singleRowFolderLookups1 = cap1.prepared.filter(sql => /^SELECT file_path FROM TrackFiles WHERE id = \?$/i.test(sql.trim()));
+        assert.equal(singleRowFolderLookups1.length, 0, `expected 0 per-file TrackFiles folder queries, got ${singleRowFolderLookups1.length}`);
+        const planned1 = (database.db.prepare(
+            "SELECT file_id FROM CommandRenameWork WHERE command_id = ? ORDER BY ordinal",
+        ).all(cmd1) as Array<{ file_id: number }>).map(row => row.file_id);
+        assert.deepEqual(planned1, multiIds);
+
+        // Interrupted after 2 albums (cursor = 6, album 3 appended, plan_complete = 0), reopen DB, drift identity on album 3, and resume.
+        const cmd2 = queue.CommandQueueManager.push(queue.CommandNames.RenameFiles, { ids: multiIds });
+        const job2 = queue.CommandQueueManager.claimForExecution(cmd2, "rename-restart-1", 60_000)!;
+        const abortCtx = context.buildHandlerContext();
+        abortCtx.yieldToEventLoop = async () => {
+            const p = database.db.prepare("SELECT cursor FROM CommandRenamePlans WHERE command_id = ?").get(cmd2) as { cursor: number } | undefined;
+            if (p && p.cursor >= 6) throw new Error("simulated rename crash after 2 albums");
+        };
+        await assert.rejects(
+            work.runRenameWorkUnit(job2, abortCtx, () => multiIds, false),
+            /simulated rename crash after 2 albums/,
+        );
+        const midPlan = database.db.prepare("SELECT cursor, total, plan_complete FROM CommandRenamePlans WHERE command_id = ?")
+            .get(cmd2) as { cursor: number; total: number; plan_complete: number };
+        assert.equal(midPlan.cursor, 6);
+        assert.equal(midPlan.total, 9);
+        assert.equal(midPlan.plan_complete, 0);
+        assert.equal(queue.CommandQueueManager.recoverOwnedCommand({
+            id: cmd2, workerId: job2.worker_id!, reason: "process interrupted", maxAttempts: 5, retryDelayMs: 0,
+        }).outcome, "requeued");
+        database.dbModule.closeDatabase();
+        database.dbModule.initDatabase();
+
+        // Drift identity on the first track of album 3 (already planned before restart).
+        database.db.prepare("UPDATE TrackFiles SET canonical_recording_mbid = 'drifted-after-restart' WHERE id = ?").run(multiIds[6]);
+        const resumedJob = queue.CommandQueueManager.claimForExecution(cmd2, "rename-restart-2", 60_000)!;
+        const cap2 = capturePrepareSql();
+        let res2: Awaited<ReturnType<typeof work.runRenameWorkUnit>>;
+        try {
+            res2 = await work.runRenameWorkUnit(resumedJob, context.buildHandlerContext(), () => multiIds, false);
+        } finally {
+            cap2.restore();
+        }
+        const fullWorkReloads2 = cap2.prepared.filter(sql => /SELECT file_id FROM CommandRenameWork/i.test(sql));
+        assert.ok(fullWorkReloads2.length <= 1, `expected at most 1 CommandRenameWork load on resume, got ${fullWorkReloads2.length}`);
+        const singleRowFolderLookups2 = cap2.prepared.filter(sql => /^SELECT file_path FROM TrackFiles WHERE id = \?$/i.test(sql.trim()));
+        assert.equal(singleRowFolderLookups2.length, 0, `expected 0 per-file TrackFiles folder queries on resume, got ${singleRowFolderLookups2.length}`);
+        assert.equal(res2.missing, 14);
+        assert.equal(res2.errors.length, 1);
+        assert.equal(res2.errors[0].id, multiIds[6]);
+        assert.match(res2.errors[0].error, /changed catalogue identity/);
+        const finalPlan = database.db.prepare("SELECT cursor, total, plan_complete FROM CommandRenamePlans WHERE command_id = ?")
+            .get(cmd2) as { cursor: number; total: number; plan_complete: number };
+        assert.deepEqual(finalPlan, { cursor: 15, total: 15, plan_complete: 1 });
+        const planned2 = (database.db.prepare(
+            "SELECT file_id FROM CommandRenameWork WHERE command_id = ? ORDER BY ordinal",
+        ).all(cmd2) as Array<{ file_id: number }>).map(row => row.file_id);
+        assert.deepEqual(planned2, multiIds);
+    } finally {
+        database.db.prepare("DELETE FROM TrackFiles WHERE id IN (SELECT value FROM json_each(?))").run(JSON.stringify(multiIds));
+    }
 });

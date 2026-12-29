@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type MouseEvent } from "react";
+import { Fragment, useCallback, useMemo, useState, type MouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Text,
@@ -6,6 +6,7 @@ import {
   mergeClasses,
   tokens,
   createFocusOutlineStyle,
+  typographyStyles,
 } from "@fluentui/react-components";
 import {
   CheckmarkCircle16Regular,
@@ -135,11 +136,12 @@ const useStyles = makeStyles({
   videoGlyphIcon: {
     fontSize: "16px",
   },
+  // One line, so every row is as high as the next.
   mobileMeta: {
-    display: "flex",
-    flexWrap: "wrap",
-    columnGap: tokens.spacingHorizontalXS,
-    rowGap: tokens.spacingVerticalXXS,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    ...typographyStyles.caption1,
     color: tokens.colorNeutralForeground3,
     "@media (min-width: 768px)": {
       display: "none",
@@ -176,6 +178,7 @@ const useStyles = makeStyles({
   // live here so the Available column can hide and titles keep horizontal room.
   mobileQuality: {
     display: "flex",
+    columnGap: tokens.spacingHorizontalXXS,
     minWidth: 0,
     maxWidth: "100%",
     "@media (min-width: 768px)": {
@@ -187,16 +190,10 @@ const useStyles = makeStyles({
     justifyContent: "flex-end",
   },
   artistContainer: {
-    display: "inline-flex",
-    alignItems: "center",
-    flexWrap: "wrap",
-    minWidth: 0,
     color: tokens.colorNeutralForeground3,
     fontSize: "inherit",
   },
   artistCreditButton: {
-    display: "inline-flex",
-    alignItems: "center",
     padding: 0,
     border: 0,
     backgroundColor: "transparent",
@@ -361,6 +358,37 @@ const shouldShowAlbum = (
 
   return !contextAlbumTitle || albumTitle !== contextAlbumTitle;
 };
+
+/** The quality of each file a track has, with the service it came from. */
+function FileQualities({ files, tags }: { files: TrackFiles; tags: string[] }) {
+  return tags.map((quality) => {
+    const file = getFileForQualityTag(files, quality);
+    const sourceLabel = formatSourceProviderLabel(file?.source_provider);
+    return (
+      <span
+        key={quality}
+        style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+      >
+        <QualityBadge
+          quality={quality}
+          size="small"
+          tooltip={localFileQualityTooltip(file)}
+        />
+        {file?.source_provider && isProviderMarkSupported(file.source_provider) ? (
+          <AppTooltip content={`Source: ${sourceLabel}`} relationship="label">
+            <span style={{ display: "inline-flex", alignItems: "center" }}>
+              <ProviderMark provider={file.source_provider} size={14} />
+            </span>
+          </AppTooltip>
+        ) : sourceLabel && file?.source_provider === "external" ? (
+          <Text size={100} style={{ opacity: 0.75 }}>
+            External
+          </Text>
+        ) : null}
+      </span>
+    );
+  });
+}
 
 const TrackList = <T extends TrackListItem>({
   tracks,
@@ -537,6 +565,8 @@ const TrackList = <T extends TrackListItem>({
       artistCredits,
       showAlbum ? displayAlbum : null,
     ].filter(Boolean);
+    const files = getTrackFiles(track);
+    const fileQualityTags = showLocalQuality ? getFileQualityTags(files) : [];
     const mobileOffers = showQuality ? getRemoteProviderQualityOffers(track) : [];
     const associatedVideoId = String(track.associated_video_id || "").trim() || null;
 
@@ -569,14 +599,18 @@ const TrackList = <T extends TrackListItem>({
           {mobileMeta.length > 0 ? (
             <div className={styles.mobileMeta}>
               {mobileMeta.map((item, index) => (
-                <Text key={`${track.id}-mobile-meta-${index}`} size={200} truncate wrap={false} as="span">
-                  {index > 0 ? <span className={styles.metaSeparator}>/ </span> : null}
+                <Fragment key={index}>
+                  {index > 0 ? <span className={styles.metaSeparator}> / </span> : null}
                   {item}
-                </Text>
+                </Fragment>
               ))}
             </div>
           ) : null}
-          {mobileOffers.length > 0 ? (
+          {fileQualityTags.length > 0 ? (
+            <div className={styles.mobileQuality} aria-label="Library file quality">
+              <FileQualities files={files} tags={fileQualityTags} />
+            </div>
+          ) : mobileOffers.length > 0 ? (
             <div className={styles.mobileQuality} aria-label="Quality on the service">
               <ProviderQualityRow size="small" offers={mobileOffers} />
             </div>
@@ -586,10 +620,12 @@ const TrackList = <T extends TrackListItem>({
     );
   }, [
     contextAlbumTitle,
+    getTrackFiles,
     onAssociatedVideoClick,
     renderArtistCredits,
     showAlbum,
     showArtist,
+    showLocalQuality,
     showQuality,
     styles.metaSeparator,
     styles.mobileMeta,
@@ -742,33 +778,7 @@ const TrackList = <T extends TrackListItem>({
           return (
             <div className={styles.qualityContent} aria-label="Library file quality">
               {fileQualityTags.length > 0
-                ? fileQualityTags.map((quality) => {
-                  const file = getFileForQualityTag(trackFiles, quality);
-                  const sourceLabel = formatSourceProviderLabel(file?.source_provider);
-                  return (
-                    <span
-                      key={quality}
-                      style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
-                    >
-                      <QualityBadge
-                        quality={quality}
-                        size="small"
-                        tooltip={localFileQualityTooltip(file)}
-                      />
-                      {file?.source_provider && isProviderMarkSupported(file.source_provider) ? (
-                        <AppTooltip content={`Source: ${sourceLabel}`} relationship="label">
-                          <span style={{ display: "inline-flex", alignItems: "center" }}>
-                            <ProviderMark provider={file.source_provider} size={14} />
-                          </span>
-                        </AppTooltip>
-                      ) : sourceLabel && file?.source_provider === "external" ? (
-                        <Text size={100} style={{ opacity: 0.75 }}>
-                          External
-                        </Text>
-                      ) : null}
-                    </span>
-                  );
-                })
+                ? <FileQualities files={trackFiles} tags={fileQualityTags} />
                 : <span className={styles.emptyValue}>—</span>}
             </div>
           );

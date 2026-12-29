@@ -7,6 +7,7 @@ import { streamingProviderManager } from "../../services/providers/index.js";
 import { getAppReleaseInfo } from "../../services/config/app-release.js";
 import {
   parseAccountConfigUpdate,
+  parseBackupConfigUpdate,
   parseCatalogConfigUpdate,
   parseFilteringConfigUpdate,
   parseMetadataConfigUpdate,
@@ -28,7 +29,8 @@ import { syncLibrariesFromSettings } from "../../services/music/library-curation
 
 const { Client: PgClient } = pg;
 import { sendPushMessage } from "../../services/notifications/push-messages.js";
-import { checkMediaServer, lastComparison } from "../../services/media-servers/media-server-check.js";
+import { checkMediaServer, lastComparison, lastPlaylistSync } from "../../services/media-servers/media-server-check.js";
+import { queueMediaServerPlaylistSync } from "../../services/media-servers/playlist-sync.js";
 import { MEDIA_SERVERS } from "../../contracts/config.js";
 import type { LibraryPathKey, MediaServersConfigContract, NotificationsConfigContract, PathSettingsContract, PublicAppConfigContract } from "../../contracts/config.js";
 import { previewNamingConfig, validateNamingConfig } from "../../services/config/naming.js";
@@ -141,6 +143,24 @@ router.post("/app", async (req, res) => {
       acoustid_api_key: getConfigSection("app").acoustid_api_key,
     });
     await runConfigUserWrite(() => updateConfig("app", updates));
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(configMutationHttpStatus(error)).json({ detail: error.message });
+  }
+});
+
+router.get("/backup", (_, res) => {
+  try {
+    res.json(getConfigSection("backup"));
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
+});
+
+router.post("/backup", async (req, res) => {
+  try {
+    const updates = parseBackupConfigUpdate(getObjectBody(req.body), getConfigSection("backup"));
+    await runConfigUserWrite(() => updateConfig("backup", updates));
     res.json({ success: true });
   } catch (error: any) {
     res.status(configMutationHttpStatus(error)).json({ detail: error.message });
@@ -509,6 +529,23 @@ router.post("/media-servers/:server/comparison", async (req, res) => {
       CommandNames.ReconcileMediaServers, { server, fix }, server, CommandPriority.Interactive, CommandTrigger.Manual,
     ));
     res.status(202).json(lastComparison(server));
+  } catch (error: any) {
+    res.status(configMutationHttpStatus(error)).json({ detail: error.message });
+  }
+});
+
+router.get("/media-servers/:server/playlists-sync", (req, res) => {
+  const server = MEDIA_SERVERS.find((name) => name === req.params.server);
+  if (!server) return res.status(404).json({ detail: "Unknown media server" });
+  res.json(lastPlaylistSync(server));
+});
+
+router.post("/media-servers/:server/playlists-sync", async (req, res) => {
+  const server = MEDIA_SERVERS.find((name) => name === req.params.server);
+  if (!server) return res.status(404).json({ detail: "Unknown media server" });
+  try {
+    await queueMediaServerPlaylistSync(server);
+    res.status(202).json(lastPlaylistSync(server));
   } catch (error: any) {
     res.status(configMutationHttpStatus(error)).json({ detail: error.message });
   }

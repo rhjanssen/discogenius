@@ -154,3 +154,39 @@ test("root review waits for a competing importer and rechecks ownership before i
   assert.equal(timerFired, true);
   assert.equal(db.prepare("SELECT 1 FROM UnmappedFiles WHERE file_path=?").get(file), undefined);
 });
+
+test("root review ownership checks use indexes without full table scans across sidecar tables", async () => {
+  const { OWNED_FILE_EXACT_SQL, OWNED_FILE_FOLDED_SQL } = await import("./library-scan-root-review.js");
+  for (const [label, sql] of [
+    ["exact", OWNED_FILE_EXACT_SQL],
+    ["folded", OWNED_FILE_FOLDED_SQL],
+  ] as const) {
+    const paramCount = (sql.match(/\?/g) ?? []).length;
+    const params = Array.from({ length: paramCount }, () => path.join(tempDir, "indexed-ownership.flac"));
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>;
+    const fullScans = plan.filter((step) => /\bSCAN\b/.test(step.detail));
+    assert.deepEqual(
+      fullScans,
+      [],
+      `${label} ownership query must not full-scan tables:\n${plan.map((s) => s.detail).join("\n")}`,
+    );
+  }
+});
+
+test("root review skips files already tracked in MetadataFiles, LyricFiles, or ExtraFiles", async () => {
+  const metaFile = path.join(tempDir, "cover.jpg");
+  const lyricFile = path.join(tempDir, "01 - Song.lrc");
+  const extraFile = path.join(tempDir, "booklet.pdf");
+  for (const f of [metaFile, lyricFile, extraFile]) fs.writeFileSync(f, "data");
+  db.prepare(`INSERT INTO MetadataFiles (artist_id, relative_path, file_path, library_root, extension, type, file_type)
+    VALUES ('1', 'cover.jpg', ?, ?, 'jpg', 'artwork', 'cover')`).run(metaFile, tempDir);
+  db.prepare(`INSERT INTO LyricFiles (artist_id, relative_path, file_path, library_root, extension)
+    VALUES ('1', '01 - Song.lrc', ?, ?, 'lrc')`).run(lyricFile, tempDir);
+  db.prepare(`INSERT INTO ExtraFiles (artist_id, relative_path, file_path, library_root, extension, file_type)
+    VALUES ('1', 'booklet.pdf', ?, ?, 'pdf', 'booklet')`).run(extraFile, tempDir);
+
+  for (const f of [metaFile, lyricFile, extraFile]) {
+    assert.equal(await registerUnmappedMedia({ path: f, rootPath: tempDir, libraryRoot: "music" }), false, f);
+  }
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM UnmappedFiles").get() as { n: number }).n, 0);
+});

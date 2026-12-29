@@ -1,6 +1,10 @@
-import { db, withSqliteWriteGate } from "../../database.js";
-import { replanMonitoredEditions } from "./acquisition-planning-service.js";
-import { AcquisitionPlanInUseError } from "./acquisition-plan-ownership.js";
+import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
+import { replanMonitoredEditionsAsync } from "./acquisition-planning-service.js";
+import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
+import {
+    AcquisitionPlanInUseError,
+    assertAcquisitionPlansQuiescent,
+} from "./acquisition-plan-ownership.js";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 import { AlbumRefreshLevel, type RefreshOptions } from "./scan-types.js";
 import { shouldRefreshAlbum as shouldRefreshAlbumPolicy, shouldRefreshTrackSet } from "../config/refresh-policy.js";
@@ -24,7 +28,11 @@ import {
     type ProviderArtistCreditFacts,
     type ProviderAudioVariantInput,
 } from "../providers/provider-catalog-repository.js";
-import { ProviderReleaseIngestionService } from "../providers/provider-release-ingestion-service.js";
+import {
+    prepareProviderReleaseWrites,
+    ProviderReleaseIngestionService,
+    type PreparedProviderReleaseWrites,
+} from "../providers/provider-release-ingestion-service.js";
 import { RefreshVideoService } from "./refresh-video-service.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 
@@ -420,12 +428,10 @@ export class RefreshAlbumService {
         db.prepare(`
             UPDATE Recordings SET
                 copyright = COALESCE(NULLIF(?, ''), copyright),
-                popularity = COALESCE(?, popularity),
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         `).run(
             textOrNull(track?.copyright),
-            positiveNumberOrNull(track?.popularity),
             recordingId,
         );
     }
@@ -891,26 +897,39 @@ export class RefreshAlbumService {
         `).get(providerId, albumId) as { id: number } | undefined;
         if (!releaseRow) return false;
 
-        // Score outside the write gate. The gate below only commits the
-        // decisions and replans the editions those decisions touched.
+        // Score outside the write gate. Commit the match decisions first, then
+        // replan affected editions in a per-edition prepare -> commit loop so
+        // optimizer reads never hold the write gate.
         const service = new ProviderReleaseIngestionService(db);
         const plan = service.prepareStoredReplay(releaseRow.id, {
             canonicalEditionId: canonicalRelease.id,
         });
         if (!plan || service.storedReplayIsCurrent(plan)) return false;
 
+        let committed: ReturnType<ProviderReleaseIngestionService["commitStoredReplay"]>;
         try {
-            return await withSqliteWriteGate(() => db.transaction(() => {
-                const committed = service.commitStoredReplay(plan);
-                replanMonitoredEditions(db, committed.replan);
-                if (committed.retired > 0) {
-                    console.log(
-                        `[RefreshAlbumService] Retired ${committed.retired} track match(es) for ${providerId}:${albumId} `
-                        + `that matcher version ${PROVIDER_TRACK_MATCHER_VERSION} did not reproduce`,
-                    );
+            committed = await withSqliteWriteGate(() => db.transaction(() => {
+                // Verify affected editions' plans are quiescent before mutating
+                // stored matches so an active download defers this release cleanly
+                // without pulling acquisition-plan optimization into the write gate.
+                const affectedEditionIds = [...new Set([
+                    ...plan.decisions.map((decision) => decision.editionId),
+                    ...(db.prepare(`
+                        SELECT DISTINCT edition_id FROM ProviderEditionMatches
+                        WHERE provider_edition_item_id = ?
+                    `).pluck().all(releaseRow.id) as number[]),
+                ])];
+                if (affectedEditionIds.length > 0) {
+                    const ownedPlanIds = db.prepare(`
+                        SELECT id FROM AcquisitionPlans
+                        WHERE edition_id IN ${SQL_JSON_LIST}
+                    `).pluck().all(jsonList(affectedEditionIds)) as number[];
+                    if (ownedPlanIds.length > 0) {
+                        assertAcquisitionPlansQuiescent(db, ownedPlanIds);
+                    }
                 }
-                return true;
-            })(), `rematch-stored-release:${providerId}:${albumId}`);
+                return service.commitStoredReplay(plan);
+            })(), `rematch-stored-release:${providerId}`);
         } catch (error) {
             if (error instanceof AcquisitionPlanInUseError) {
                 // The matches stay stale. The next refresh retries this release
@@ -923,6 +942,18 @@ export class RefreshAlbumService {
             }
             throw error;
         }
+        if (committed.retired > 0) {
+            console.log(
+                `[RefreshAlbumService] Retired ${committed.retired} track match(es) for ${providerId}:${albumId} `
+                + `that matcher version ${PROVIDER_TRACK_MATCHER_VERSION} did not reproduce`,
+            );
+        }
+        await replanMonitoredEditionsAsync(db, committed.replan, {
+            writeGate: withSqliteWriteGate,
+            label: `provider-release-replan:${providerId}`,
+            deferInUse: true,
+        });
+        return true;
     }
 
     /**
@@ -997,6 +1028,74 @@ export class RefreshAlbumService {
                   AND decision_source != 'manual'
             `).run(releaseItem.id);
         })();
+    }
+
+    private static async persistProviderReleaseWrites(
+        catalog: ProviderCatalogRepository,
+        writes: PreparedProviderReleaseWrites,
+        label: string,
+    ): Promise<{ releaseItemId: number; itemIdsByKey: Map<string, number> }> {
+        const artistIdsByProviderId = new Map(writes.existingArtistIds);
+        if (writes.artistsToUpsert.length > 0) {
+            await runGatedChunkedWrite(writes.artistsToUpsert, (artist) => {
+                const id = catalog.upsertItem({
+                    provider: writes.provider,
+                    entityType: "artist",
+                    providerId: artist.providerId,
+                    title: artist.name,
+                    availability: "unknown",
+                });
+                artistIdsByProviderId.set(artist.providerId, id);
+            }, 25, label);
+        }
+
+        let releaseItemId = writes.existingReleaseId;
+        if (releaseItemId == null || writes.releaseItemNeedsUpsert || writes.releaseCreditsChanged || writes.releaseVariantsChanged) {
+            releaseItemId = await withSqliteWriteGate(() => db.transaction(() => {
+                const id = (releaseItemId == null || writes.releaseItemNeedsUpsert)
+                    ? catalog.upsertItem(writes.release)
+                    : releaseItemId!;
+                if (writes.releaseCreditsChanged && writes.releaseCredits) {
+                    catalog.replaceCredits(id, writes.releaseCredits.map((credit) => ({
+                        artistItemId: artistIdsByProviderId.get(credit.providerId)!,
+                        ordinal: credit.ordinal,
+                        creditedName: credit.name,
+                        joinPhrase: credit.joinPhrase || "",
+                        normalizedRole: credit.normalizedRole || "other",
+                        providerRole: credit.providerRole,
+                    })));
+                }
+                if (writes.releaseVariantsChanged && writes.releaseAudioVariants) {
+                    catalog.replaceAudioVariants(id, writes.releaseAudioVariants, { provider: writes.provider });
+                }
+                return id;
+            })(), label);
+        }
+
+        const itemIdsByKey = new Map(writes.existingItemIds);
+        if (writes.memberWritesToPersist.length > 0) {
+            await runGatedChunkedWrite(writes.memberWritesToPersist, (entry) => {
+                const itemId = (entry.existingItemId == null || entry.itemNeedsUpsert)
+                    ? catalog.upsertItem(entry.member.item)
+                    : entry.existingItemId;
+                itemIdsByKey.set(entry.itemKey, itemId);
+                if (entry.creditsChanged && entry.member.credits) {
+                    catalog.replaceCredits(itemId, entry.member.credits.map((credit) => ({
+                        artistItemId: artistIdsByProviderId.get(credit.providerId)!,
+                        ordinal: credit.ordinal,
+                        creditedName: credit.name,
+                        joinPhrase: credit.joinPhrase || "",
+                        normalizedRole: credit.normalizedRole || "other",
+                        providerRole: credit.providerRole,
+                    })));
+                }
+                if (entry.variantsChanged && entry.member.audioVariants) {
+                    catalog.replaceAudioVariants(itemId, entry.member.audioVariants, writes.memberVariantContext);
+                }
+            }, 25, label);
+        }
+
+        return { releaseItemId, itemIdsByKey };
     }
 
     static async storeProviderTrackOffers(
@@ -1100,7 +1199,6 @@ export class RefreshAlbumService {
                         peak: finiteNumberOrNull(currentTrack.peak),
                         bpm: finiteNumberOrNull(currentTrack.bpm),
                         musicalKey: textOrNull(currentTrack.musical_key),
-                        popularity: positiveNumberOrNull(currentTrack.popularity),
                         copyright: textOrNull(currentTrack.copyright),
                     },
                     mediumPosition: numbered ? Number(currentTrack.volume_number || 1) : 1,
@@ -1147,17 +1245,38 @@ export class RefreshAlbumService {
             `).get(providerId, albumId) as { id: number; mbid: string; release_group_mbid: string } | undefined;
 
         if (canonicalRelease) {
-            // Keep edition persistence atomic. Counterpart repair releases the
-            // writer between independent batches after this section commits.
-            let counterpartInput: Parameters<typeof RefreshVideoService.upsertAlbumTrackCounterpartVideos>[0] | undefined;
-            await withSqliteWriteGate(() => db.transaction(() => {
-            const ingested = new ProviderReleaseIngestionService(db).ingest({
+            // Prepare diffs and match scoring outside the write gate, flush
+            // changed items/credits/variants in bounded chunks, and hold the
+            // write gate only for the atomic membership + match commit.
+            const service = new ProviderReleaseIngestionService(db);
+            const prepared = service.prepareIngest({
                 canonicalReleaseId: canonicalRelease.id,
                 matcherVersion: PROVIDER_TRACK_MATCHER_VERSION,
                 release,
                 members,
             });
-            if (ingested.releaseMatchId != null) {
+            const { releaseItemId, itemIdsByKey } = await this.persistProviderReleaseWrites(
+                catalog,
+                prepared.writes,
+                `provider-release-ingest:${providerId}`,
+            );
+            let releaseMatchId: number | null;
+            if (prepared.skipMatchCommit && prepared.storedResult) {
+                releaseMatchId = prepared.storedResult.releaseMatchId;
+            } else {
+                const ingested = await withSqliteWriteGate(
+                    () => service.commitIngestMatch(prepared, releaseItemId, itemIdsByKey),
+                    `provider-release-ingest:${providerId}`,
+                );
+                releaseMatchId = ingested.releaseMatchId;
+                await replanMonitoredEditionsAsync(db, ingested.droppedEditions, {
+                    writeGate: withSqliteWriteGate,
+                    label: `provider-release-replan:${providerId}`,
+                    deferInUse: true,
+                });
+            }
+
+            if (releaseMatchId != null) {
                 const accepted = db.prepare(`
                     SELECT item.provider_id, match.recording_id
                     FROM ProviderTrackMatches match
@@ -1166,18 +1285,31 @@ export class RefreshAlbumService {
                     JOIN ProviderItems item ON item.id = member.member_item_id
                     WHERE match.provider_edition_match_id = ?
                       AND match.match_state = 'accepted'
-                `).all(ingested.releaseMatchId) as Array<{
+                `).all(releaseMatchId) as Array<{
                     provider_id: string;
                     recording_id: number;
                 }>;
                 const trackByProviderId = new Map(
                     tracks.map((track) => [String(track.provider_id), track] as const),
                 );
+                const incomingCopyrightByRecording = new Map<number, string>();
                 for (const match of accepted) {
-                    this.storeCanonicalTrackSupplements(
-                        match.recording_id,
-                        trackByProviderId.get(String(match.provider_id)),
+                    const copyright = textOrNull(trackByProviderId.get(String(match.provider_id))?.copyright);
+                    if (copyright) incomingCopyrightByRecording.set(match.recording_id, copyright);
+                }
+                if (incomingCopyrightByRecording.size > 0) {
+                    const storedCopyrights = new Map(
+                        (db.prepare(`SELECT id, copyright FROM Recordings WHERE id IN ${SQL_JSON_LIST}`)
+                            .all(jsonList(Array.from(incomingCopyrightByRecording.keys()))) as Array<{ id: number; copyright: string | null }>)
+                            .map((row) => [row.id, row.copyright] as const),
                     );
+                    const copyrightUpdates = [...incomingCopyrightByRecording.entries()]
+                        .filter(([recordingId, copyright]) => storedCopyrights.has(recordingId) && storedCopyrights.get(recordingId) !== copyright);
+                    if (copyrightUpdates.length > 0) {
+                        await runGatedChunkedWrite(copyrightUpdates, ([recordingId, copyright]) => {
+                            this.storeCanonicalTrackSupplements(recordingId, { copyright });
+                        }, 50, `provider-release-supplements:${providerId}`);
+                    }
                 }
                 const recordingByProviderTrack = new Map(
                     accepted.map((match) => [String(match.provider_id), Number(match.recording_id)] as const),
@@ -1212,60 +1344,41 @@ export class RefreshAlbumService {
                     }];
                 });
                 if (counterparts.length > 0 && fallbackArtistId) {
-                    counterpartInput = {
+                    await RefreshVideoService.upsertAlbumTrackCounterpartVideos({
                         artistId: fallbackArtistId,
                         provider: providerId,
                         albumId: String(albumId),
                         releaseGroupMbid: canonicalRelease.release_group_mbid,
                         releaseMbid: canonicalRelease.mbid,
                         counterparts,
-                    };
+                    });
                 }
             }
-            })(), `provider-release-ingest:${providerId}`);
-            if (counterpartInput) await RefreshVideoService.upsertAlbumTrackCounterpartVideos(counterpartInput);
             return;
         }
 
-        await withSqliteWriteGate(() => db.transaction(() => {
-            const releaseItemId = catalog.upsertItem(release);
-            const materializeCredits = (
-                itemId: number,
-                credits: ProviderArtistCreditFacts[] | undefined,
-            ) => {
-                if (!credits) return;
-                catalog.replaceCredits(itemId, credits.map((credit) => ({
-                    artistItemId: catalog.upsertItem({
-                        provider: providerId,
-                        entityType: "artist",
-                        providerId: credit.providerId,
-                        title: credit.name,
-                        availability: "unknown",
-                    }),
-                    ordinal: credit.ordinal,
-                    creditedName: credit.name,
-                    joinPhrase: credit.joinPhrase || "",
-                    normalizedRole: credit.normalizedRole || "other",
-                    providerRole: credit.providerRole,
-                })));
-            };
-            const memberRows = members.map((member) => {
-                const itemId = catalog.upsertItem(member.item);
-                materializeCredits(itemId, member.credits);
-                if (member.audioVariants) {
-                    catalog.replaceAudioVariants(itemId, member.audioVariants, { provider: providerId });
-                }
-                return {
-                    memberItemId: itemId,
-                    mediumPosition: member.mediumPosition,
-                    position: member.position,
-                    number: member.number,
-                    contextualTitle: member.contextualTitle,
-                    contextualDurationMs: member.contextualDurationMs,
-                };
-            });
-            catalog.replaceReleaseMembers(releaseItemId, memberRows);
-        })(), `provider-release-unmatched:${providerId}`);
+        const unmatchedWrites = prepareProviderReleaseWrites(db, release, members, {
+            memberVariantContext: { provider: providerId },
+        });
+        const { releaseItemId, itemIdsByKey } = await this.persistProviderReleaseWrites(
+            catalog,
+            unmatchedWrites,
+            `provider-release-unmatched:${providerId}`,
+        );
+        if (unmatchedWrites.membersChanged) {
+            const memberRows = members.map((member) => ({
+                memberItemId: itemIdsByKey.get(`${member.item.entityType}:${member.item.providerId}`)!,
+                mediumPosition: member.mediumPosition,
+                position: member.position,
+                number: member.number,
+                contextualTitle: member.contextualTitle,
+                contextualDurationMs: member.contextualDurationMs,
+            }));
+            await withSqliteWriteGate(
+                () => catalog.replaceReleaseMembers(releaseItemId, memberRows),
+                `provider-release-unmatched:${providerId}`,
+            );
+        }
     }
 
     static async upsertArtistAlbum(

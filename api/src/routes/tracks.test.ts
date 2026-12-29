@@ -292,7 +292,7 @@ test("GET tracks filters selected offers and keeps remote quality separate from 
   assert.equal(wrongProvider.body.items.length, 0);
 });
 
-test("GET monitored tracks pages popularity from the library index using the selected offer's popularity", async () => {
+test("GET monitored tracks pages popularity from the library index, searched or not", async () => {
   insertCanonicalTrackFixture();
   const { db } = dbModule;
   insertTidalPlan();
@@ -304,14 +304,15 @@ test("GET monitored tracks pages popularity from the library index using the sel
     INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, number, title, length_ms)
     VALUES ('track-catalog-popular', 'release-mbid', 'recording-catalog-popular', 1, 2, '2', 'Catalog Popular Track', 180000)
   `).run();
+  db.prepare("UPDATE Recordings SET popularity = 90 WHERE id = (SELECT recording_id FROM Tracks WHERE mbid = 'track-mbid')").run();
   const { refreshTrackLibraryPopularity } = await import("../services/music/track-library-index-service.js");
   await refreshTrackLibraryPopularity('artist-mbid');
 
   try {
-    const pageIds = async (dir: string, offset: string) => {
+    const pageIds = async (dir: string, offset: string, search?: string) => {
       const res = createMockResponse();
       await getRouteHandler("/", "get")({
-        query: { monitored: "true", sort: "popularity", dir, limit: "1", offset },
+        query: { monitored: "true", sort: "popularity", dir, limit: "1", offset, search },
       }, res);
       assert.equal(res.statusCode, 200);
       return res.body.items.map((track: { id: string; popularity: number }) => [track.id, track.popularity]);
@@ -325,6 +326,9 @@ test("GET monitored tracks pages popularity from the library index using the sel
       [...await pageIds("asc", "0"), ...await pageIds("asc", "1")],
       [["track-catalog-popular", 50], ["track-mbid", 90]],
     );
+    assert.deepEqual(await pageIds("desc", "0", "catalog pop"), [["track-catalog-popular", 50]]);
+    assert.deepEqual(await pageIds("desc", "1", "track"), [["track-catalog-popular", 50]], "a word both have");
+    assert.deepEqual(await pageIds("desc", "0", "nothing"), []);
   } finally {
     db.prepare("DELETE FROM TrackLibraryIndex").run();
   }

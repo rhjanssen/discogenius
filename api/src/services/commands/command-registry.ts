@@ -27,6 +27,7 @@ import {
 } from "./scheduler.js";
 import { getConfigSection } from "../config/config.js";
 import { readIntEnv } from "../../utils/env.js";
+import { sqliteWritePressure } from "../../database/sqlite-write-mutex.js";
 
 /**
  * Local-MB Postgres is not public-API rate-limited, so two RefreshArtist
@@ -51,6 +52,20 @@ export function resolveRefreshArtistMaxConcurrent(): number {
   } catch {
     return 1;
   }
+}
+
+/**
+ * Effective RefreshArtist concurrency: auto-serializes to 1 when SQLite write
+ * pressure is elevated (slow-DB hosts), while SSD-DB hosts run up to
+ * `resolveRefreshArtistMaxConcurrent()`.
+ */
+export function resolveEffectiveRefreshArtistMaxConcurrent(
+  options: { dbWritePressure?: boolean } = {},
+): number {
+  const configured = resolveRefreshArtistMaxConcurrent();
+  if (configured <= 1) return 1;
+  const pressured = options.dbWritePressure ?? sqliteWritePressure();
+  return pressured ? 1 : configured;
 }
 
 export interface CommandDefinition {
@@ -84,6 +99,12 @@ export interface CommandDefinition {
    * Omitted means `global` when `requiresDiskAccess` is set, otherwise `none`.
    */
   diskScope?: "global" | "folder" | "none";
+  /**
+   * The handler asks `CommandQueueManager.stopRequested` between units of work,
+   * so a cancel or a pause waits for it. This holds for every command with disk
+   * admission too; any other one is stopped together with its worker.
+   */
+  stopsAtSafePoint?: true;
 }
 
 export type CommandDiskScope = "global" | "folder" | "none";
@@ -96,6 +117,11 @@ export function commandDiskScope(definition: Pick<CommandDefinition, "requiresDi
 /** True for both the global disk slot and per-album folder work. */
 export function commandWritesLibraryFiles(definition: Pick<CommandDefinition, "requiresDiskAccess" | "diskScope">): boolean {
   return commandDiskScope(definition) !== "none";
+}
+
+export function commandStopsAtSafePoint(jobType: string): boolean {
+  const definition = getCommandDefinition(jobType);
+  return definition.stopsAtSafePoint === true || commandWritesLibraryFiles(definition);
 }
 
 export interface SystemTaskDefinition {
@@ -284,7 +310,7 @@ export const COMMAND_DEFINITIONS = {
     isLongRunning: true,
     isPerRefExclusive: true,
     maxConcurrent: 1,
-    resolveMaxConcurrent: resolveRefreshArtistMaxConcurrent,
+    resolveMaxConcurrent: resolveEffectiveRefreshArtistMaxConcurrent,
   },
   [CommandNames.RefreshMetadata]: {
     type: CommandNames.RefreshMetadata,
@@ -298,6 +324,8 @@ export const COMMAND_DEFINITIONS = {
     type: CommandNames.ApplyCuration,
     name: "Apply curation",
     requiresDiskAccess: false,
+    // Curation settles unmonitored files via RenameTrackFileService -> FileMutationJournal.
+    diskScope: "folder",
     isTypeExclusive: true,
     isExclusive: false,
     isLongRunning: true,
@@ -324,7 +352,10 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.Housekeeping]: {
     type: CommandNames.Housekeeping,
     name: "Housekeeping",
+    stopsAtSafePoint: true,
     requiresDiskAccess: false,
+    // Housekeeping settles unmonitored files via settleFollowedArtists -> FileMutationJournal.
+    diskScope: "folder",
     isTypeExclusive: true,
     isExclusive: false,
     isLongRunning: true,
@@ -332,6 +363,7 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.ConvertLossless]: {
     type: CommandNames.ConvertLossless,
     name: "Store lossless as FLAC",
+    stopsAtSafePoint: true,
     // Disk work is per file: album folder lock and HDD permit only around
     // copy-in and copy-out. Holding a disk class would block global commands for days.
     requiresDiskAccess: false,
@@ -342,6 +374,7 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.ReconcileLyrics]: {
     type: CommandNames.ReconcileLyrics,
     name: "Reconcile lyrics",
+    stopsAtSafePoint: true,
     // Locks per album folder around the tag write only, like ConvertLossless.
     requiresDiskAccess: false,
     isTypeExclusive: true,
@@ -351,6 +384,7 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.BackfillReplayGain]: {
     type: CommandNames.BackfillReplayGain,
     name: "Measure ReplayGain",
+    stopsAtSafePoint: true,
     // Disk work is per file: album folder lock and HDD permit only around
     // copy-in and copy-out. Holding a disk class would block global commands for days.
     requiresDiskAccess: false,
@@ -361,6 +395,7 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.CheckFlacCompression]: {
     type: CommandNames.CheckFlacCompression,
     name: "Check FLAC compression",
+    stopsAtSafePoint: true,
     requiresDiskAccess: false,
     isTypeExclusive: true,
     isExclusive: false,
@@ -374,10 +409,20 @@ export const COMMAND_DEFINITIONS = {
     isExclusive: false,
     isLongRunning: true,
   },
+  [CommandNames.SyncMediaServerPlaylists]: {
+    type: CommandNames.SyncMediaServerPlaylists,
+    name: "Sync media server playlists",
+    requiresDiskAccess: false,
+    isTypeExclusive: true,
+    isExclusive: false,
+    isLongRunning: true,
+  },
   [CommandNames.CurateArtist]: {
     type: CommandNames.CurateArtist,
     name: "Curate artist",
     requiresDiskAccess: false,
+    // Curation settles unmonitored files via RenameTrackFileService -> FileMutationJournal.
+    diskScope: "folder",
     isTypeExclusive: false,
     isExclusive: false,
     isLongRunning: true,

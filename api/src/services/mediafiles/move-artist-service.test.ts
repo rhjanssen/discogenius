@@ -102,6 +102,7 @@ before(async () => {
 beforeEach(() => {
   const { db } = dbModule;
   db.prepare("DELETE FROM commands").run();
+  db.prepare("DELETE FROM MetadataFiles").run();
   db.prepare("DELETE FROM TrackFiles").run();
   db.prepare("DELETE FROM ProviderItems").run();
   db.prepare("DELETE FROM Tracks").run();
@@ -196,7 +197,7 @@ test("moveArtist can rebuild the artist path from the current naming template", 
   assert.ok(result?.commandId);
 });
 
-test("executeMoveArtistJob moves the artist folder and rebases tracked file paths", () => {
+test("executeMoveArtistJob moves the artist folder and rebases tracked file paths", async () => {
   const seeded = seedArtistTrack();
 
   moveArtistServiceModule.MoveArtistService.moveArtist({
@@ -205,7 +206,7 @@ test("executeMoveArtistJob moves the artist folder and rebases tracked file path
     moveFiles: true,
   });
 
-  const result = moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
+  const result = await moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
     artistId: "artist-one-mbid",
     sourcePath: "Old Artist",
     destinationPath: "Artist Prime",
@@ -233,7 +234,7 @@ test("executeMoveArtistJob moves the artist folder and rebases tracked file path
   assert.equal(trackedFile.needsRename, 0);
 });
 
-test("executeMoveArtistJob rolls back the stored artist path when the destination already exists", () => {
+test("executeMoveArtistJob rolls back the stored artist path when the destination already exists", async () => {
   const seeded = seedArtistTrack();
   const conflictingDir = path.join(seeded.musicRoot, "Artist Prime");
 
@@ -246,7 +247,7 @@ test("executeMoveArtistJob rolls back the stored artist path when the destinatio
     moveFiles: true,
   });
 
-  assert.throws(
+  await assert.rejects(
     () => moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
       artistId: "artist-one-mbid",
       sourcePath: "Old Artist",
@@ -259,7 +260,7 @@ test("executeMoveArtistJob rolls back the stored artist path when the destinatio
   assert.equal(fs.existsSync(seeded.trackPath), true);
 });
 
-test("executeMoveArtistJob atomically rolls back every file row when sidecar rebasing fails", () => {
+test("executeMoveArtistJob atomically rolls back every file row when sidecar rebasing fails", async () => {
   const seeded = seedArtistTrack();
   const sourceCoverPath = path.join(seeded.musicRoot, "Old Artist", "Album One", "cover.jpg");
   fs.writeFileSync(sourceCoverPath, "cover");
@@ -286,7 +287,7 @@ test("executeMoveArtistJob atomically rolls back every file row when sidecar reb
   `);
 
   try {
-    assert.throws(
+    await assert.rejects(
       () => moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
         artistId: "artist-one-mbid",
         sourcePath: "Old Artist",
@@ -368,16 +369,16 @@ test("a second artist can't take a folder that differs only by case when the lib
   }
 });
 
-test("moving a stored folder uses its exact name, not a cleaned-up one", () => {
+test("moving a stored folder uses its exact name, not a cleaned-up one", async () => {
   seedArtistTrack({ artistPath: "R.E.M." });
-  const result = moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
+  const result = await moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
     artistId: "artist-one-mbid", sourcePath: "R.E.M.", destinationPath: "REM",
   });
   assert.equal(result.movedRoots, 1);
   assert.equal(fs.existsSync(path.join(configModule.Config.getMusicPath(), "REM", "Album One")), true);
 });
 
-test("executeMoveArtistJob does not copy+delete the source folder when renameSync fails with a non-EXDEV error", (t) => {
+test("executeMoveArtistJob does not copy+delete the source folder when rename fails with a non-EXDEV error", async (t) => {
   const seeded = seedArtistTrack({ artistPath: "Old Artist" });
   moveArtistServiceModule.MoveArtistService.moveArtist({
     artistId: "artist-one-mbid",
@@ -385,13 +386,13 @@ test("executeMoveArtistJob does not copy+delete the source folder when renameSyn
     moveFiles: true,
   });
 
-  t.mock.method(fs, "renameSync", () => {
+  t.mock.method(fs.promises, "rename", async () => {
     const err = new Error("EACCES: permission denied") as NodeJS.ErrnoException;
     err.code = "EACCES";
     throw err;
   });
 
-  assert.throws(
+  await assert.rejects(
     () => moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
       artistId: "artist-one-mbid",
       sourcePath: "Old Artist",
@@ -404,7 +405,7 @@ test("executeMoveArtistJob does not copy+delete the source folder when renameSyn
   assert.equal(fs.existsSync(path.join(seeded.musicRoot, "New Artist")), false, "destination must not be created via fallback copy");
 });
 
-test("executeMoveArtistJob handles case-only artist folder rename cleanly on case-insensitive mounts", (t) => {
+test("executeMoveArtistJob handles case-only artist folder rename cleanly on case-insensitive mounts", async (t) => {
   const seeded = seedArtistTrack({ artistPath: "old artist" });
   const sourceDir = path.join(seeded.musicRoot, "old artist");
   const destinationDir = path.join(seeded.musicRoot, "Old Artist");
@@ -418,7 +419,7 @@ test("executeMoveArtistJob handles case-only artist folder rename cleanly on cas
   // Simulate case-insensitive ZFS: existsSync and lstatSync on destinationDir alias sourceDir.
   const origExists = fs.existsSync.bind(fs);
   const origLstat = fs.lstatSync.bind(fs);
-  const origReaddir = fs.readdirSync.bind(fs);
+  const origReaddir = fs.promises.readdir.bind(fs.promises);
   t.mock.method(fs, "existsSync", (target: fs.PathLike) => {
     if (path.resolve(String(target)) === path.resolve(destinationDir)) {
       return origExists(sourceDir) || origExists(destinationDir);
@@ -431,14 +432,14 @@ test("executeMoveArtistJob handles case-only artist folder rename cleanly on cas
     }
     return origLstat(target, options);
   }) as typeof fs.lstatSync);
-  t.mock.method(fs, "readdirSync", ((target: fs.PathLike, options?: any) => {
+  t.mock.method(fs.promises, "readdir", (async (target: fs.PathLike, options?: any) => {
     if (path.resolve(String(target)) === path.resolve(destinationDir) && !origExists(destinationDir) && origExists(sourceDir)) {
       return origReaddir(sourceDir, options);
     }
     return origReaddir(target, options);
-  }) as typeof fs.readdirSync);
+  }) as typeof fs.promises.readdir);
 
-  const result = moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
+  const result = await moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
     artistId: "artist-one-mbid",
     sourcePath: "old artist",
     destinationPath: "Old Artist",
@@ -447,5 +448,114 @@ test("executeMoveArtistJob handles case-only artist folder rename cleanly on cas
   assert.equal(result.movedRoots, 1);
   assert.equal(result.updatedFiles, 1);
   assert.equal(origExists(path.join(destinationDir, "Album One", "01 - Track One.flac")), true);
+});
+
+test("executeMoveArtistJob rebases files in bounded chunks, yields, stats asynchronously, and rolls back committed chunks on failure", async (t) => {
+  const seeded = seedArtistTrack({ artistPath: "Old Artist" });
+  const albumDir = path.join(seeded.musicRoot, "Old Artist", "Album One");
+  for (let i = 2; i <= 5; i += 1) {
+    const p = path.join(albumDir, `0${i} - Track ${i}.flac`);
+    fs.writeFileSync(p, `audio-${i}`);
+    libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+      fileStat: null,
+      artistId: "artist-one-mbid",
+      provider: "tidal",
+      providerEntityType: "track",
+      providerId: String(100 + i),
+      filePath: p,
+      libraryRoot: seeded.musicRoot,
+      fileType: "track",
+      quality: "LOSSLESS",
+    });
+  }
+  const coverPath = path.join(albumDir, "cover.jpg");
+  fs.writeFileSync(coverPath, "cover");
+  libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+    fileStat: null,
+    artistId: "artist-one-mbid",
+    filePath: coverPath,
+    libraryRoot: seeded.musicRoot,
+    fileType: "cover",
+  });
+
+  moveArtistServiceModule.MoveArtistService.moveArtist({
+    artistId: "artist-one-mbid",
+    path: "Artist Bounded",
+    moveFiles: true,
+  });
+
+  let statSyncCalls = 0;
+  const origStatSync = fs.statSync.bind(fs);
+  const origStatAsync = fs.promises.stat.bind(fs.promises);
+  let statAsyncCalls = 0;
+  t.mock.method(fs, "statSync", ((...args: Parameters<typeof fs.statSync>) => {
+    const p = String(args[0]);
+    if (p.includes("Artist Bounded") && p.endsWith(".flac")) statSyncCalls += 1;
+    return origStatSync(...args);
+  }) as typeof fs.statSync);
+  t.mock.method(fs.promises, "stat", (async (...args: Parameters<typeof fs.promises.stat>) => {
+    const p = String(args[0]);
+    if (p.includes("Artist Bounded") && p.endsWith(".flac")) statAsyncCalls += 1;
+    return origStatAsync(...args);
+  }) as typeof fs.promises.stat);
+
+  let yields = 0;
+  let interleavedWriterRan = false;
+  const result = await moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
+    artistId: "artist-one-mbid",
+    sourcePath: "Old Artist",
+    destinationPath: "Artist Bounded",
+    rebaseChunkSize: 2,
+    yieldToEventLoop: async () => {
+      yields += 1;
+      if (yields === 3) {
+        await dbModule.withSqliteWriteGate(() => {
+          interleavedWriterRan = true;
+        }, "test:interleaved-writer");
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    },
+  });
+
+  assert.equal(result.updatedFiles, 6);
+  assert.equal(statSyncCalls, 0, "rebase must not call fs.statSync inside the write gate");
+  assert.equal(statAsyncCalls, 5, "rebase must stat every moved TrackFile asynchronously");
+  assert.ok(yields >= 4, `expected yields between roots and rebase chunks, got ${yields}`);
+  assert.equal(interleavedWriterRan, true, "peer writer must be able to acquire write gate between chunks");
+
+  dbModule.db.exec(`
+    CREATE TRIGGER fail_move_sidecar_bounded
+    BEFORE UPDATE OF file_path ON MetadataFiles
+    BEGIN
+      SELECT RAISE(ABORT, 'bounded rollback trigger');
+    END;
+  `);
+  moveArtistServiceModule.MoveArtistService.moveArtist({
+    artistId: "artist-one-mbid",
+    path: "Artist RolledBack",
+    moveFiles: true,
+  });
+  try {
+    await assert.rejects(
+      () => moveArtistServiceModule.MoveArtistService.executeMoveArtistJob({
+        artistId: "artist-one-mbid",
+        sourcePath: "Artist Bounded",
+        destinationPath: "Artist RolledBack",
+        rebaseChunkSize: 2,
+      }),
+      /bounded rollback trigger/,
+    );
+  } finally {
+    dbModule.db.exec("DROP TRIGGER IF EXISTS fail_move_sidecar_bounded");
+  }
+
+  const paths = dbModule.db.prepare("SELECT file_path FROM TrackFiles ORDER BY id").pluck().all() as string[];
+  assert.equal(paths.length, 5);
+  for (const p of paths) {
+    assert.ok(p.includes("Artist Bounded"), `expected committed chunks to roll back to Artist Bounded, got ${p}`);
+  }
+  const coverRow = dbModule.db.prepare("SELECT file_path FROM MetadataFiles").pluck().get() as string;
+  assert.ok(coverRow.includes("Artist Bounded"));
+  assert.equal(fs.existsSync(path.join(seeded.musicRoot, "Artist Bounded", "Album One", "01 - Track One.flac")), true);
 });
 

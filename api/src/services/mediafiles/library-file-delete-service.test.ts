@@ -40,6 +40,7 @@ before(async () => {
 
 beforeEach(() => {
   const { db } = dbModule;
+  db.prepare("DELETE FROM FileMutationJournal").run();
   db.prepare("DELETE FROM MetadataFileLibraries").run();
   db.prepare("DELETE FROM LyricFileLibraries").run();
   db.prepare("DELETE FROM ExtraFileLibraries").run();
@@ -612,24 +613,29 @@ test("a failed physical deletion leaves the database row in place", async () => 
     releaseGroupMbid: "rg-fs-failure",
   });
 
-  const realRm = fs.promises.rm;
-  fs.promises.rm = (async (target: fs.PathLike, options?: fs.RmOptions) => {
-    if (String(target) === trackFile.filePath) {
+  const { FileMutationJournal } = await import("./file-mutation-journal.js");
+  const origMove = FileMutationJournal.move.bind(FileMutationJournal);
+  FileMutationJournal.move = (async (intentId: string) => {
+    const row = dbModule.db.prepare("SELECT source_path FROM FileMutationJournal WHERE id = ?").get(intentId) as
+      | { source_path: string }
+      | undefined;
+    if (row?.source_path === trackFile.filePath) {
       throw new Error("EPERM: operation not permitted");
     }
-    return realRm(target, options);
-  }) as typeof fs.promises.rm;
+    return origMove(intentId);
+  }) as typeof FileMutationJournal.move;
 
   try {
     const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-fs-failure", { libraryId });
     assert.equal(result.errors, 1);
     assert.equal(result.deleted, 0);
   } finally {
-    fs.promises.rm = realRm;
+    FileMutationJournal.move = origMove;
   }
 
   assert.equal(fs.existsSync(trackFile.filePath), true);
   assert.equal(countTrackFiles(), 1);
+  assert.equal(FileMutationJournal.hasPending(), false);
 });
 
 test("another writer is served while a file is being deleted from disk", async () => {
@@ -642,19 +648,35 @@ test("another writer is served while a file is being deleted from disk", async (
     releaseGroupMbid: "rg-slow-disk",
   });
 
-  const realRm = fs.promises.rm;
+  // Start the competing writer on an independent async flow (outside the deleter's
+  // hddIoPermit AsyncLocalStorage context) and trigger it while disk deletion is in flight.
+  let diskInFlight!: () => void;
+  const inFlight = new Promise<void>((resolve) => { diskInFlight = resolve; });
+  let writerDone!: () => void;
+  const writerFinished = new Promise<void>((resolve) => { writerDone = resolve; });
   let served = false;
-  fs.promises.rm = (async (target: fs.PathLike, options?: fs.RmOptions) => {
+  const competingWriter = (async () => {
+    await inFlight;
     served = await Promise.race([
       dbModule.withSqliteWriteGate(() => true, "test:other-writer"),
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1_000)),
     ]);
+    writerDone();
+  })();
+
+  const realRm = fs.promises.rm;
+  fs.promises.rm = (async (target: fs.PathLike, options?: fs.RmOptions) => {
+    diskInFlight();
+    await writerFinished;
     return realRm(target, options);
   }) as typeof fs.promises.rm;
   try {
     const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-slow-disk", { libraryId });
+    await competingWriter;
     assert.equal(result.deleted, 1);
   } finally {
+    diskInFlight();
+    writerDone();
     fs.promises.rm = realRm;
   }
   assert.equal(served, true);
@@ -900,21 +922,26 @@ test("a failed physical deletion leaves the linked extras alone too", async () =
     fileType: "lyrics",
   });
 
-  const realRm = fs.promises.rm;
-  fs.promises.rm = (async (target: fs.PathLike, options?: fs.RmOptions) => {
-    if (String(target) === trackFile.filePath) throw new Error("EPERM");
-    return realRm(target, options);
-  }) as typeof fs.promises.rm;
+  const { FileMutationJournal } = await import("./file-mutation-journal.js");
+  const origMove = FileMutationJournal.move.bind(FileMutationJournal);
+  FileMutationJournal.move = (async (intentId: string) => {
+    const row = dbModule.db.prepare("SELECT source_path FROM FileMutationJournal WHERE id = ?").get(intentId) as
+      | { source_path: string }
+      | undefined;
+    if (row?.source_path === trackFile.filePath) throw new Error("EPERM");
+    return origMove(intentId);
+  }) as typeof FileMutationJournal.move;
   try {
     const result = await deleteModule.deleteReleaseGroupLibraryFiles("rg-fs-extras", { libraryId });
     assert.equal(result.errors, 1);
   } finally {
-    fs.promises.rm = realRm;
+    FileMutationJournal.move = origMove;
   }
 
   assert.equal(fs.existsSync(trackFile.filePath), true);
   assert.equal(fs.existsSync(lyrics.filePath), true, "the sidecar follows its file, not the attempt");
   assert.equal(countTrackFiles(), 1);
+  assert.equal(FileMutationJournal.hasPending(), false);
 });
 
 function seedLinkedLyric(relativePath: string, trackFileId: number, libraryId: number): string {
@@ -930,70 +957,6 @@ function seedLinkedLyric(relativePath: string, trackFileId: number, libraryId: n
   db.prepare("INSERT INTO LyricFileLibraries (lyric_file_id, library_id) VALUES (?, ?)").run(row.id, libraryId);
   return filePath;
 }
-
-test("an upgrade to a new file name releases the old lyrics and keeps the new file's", async () => {
-  const { captureLinkedExtras, releaseExtrasOfReplacedTrackFiles } = await import("../extras/files/extra-file-deletion.js");
-  seedArtist();
-  seedAlbum("rg-liverpool");
-  const trackId = seedTrack("track-liverpool-7", "rg-liverpool");
-  const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
-  const folder = path.join("Racoon", "Liverpool Rain (2011)");
-  const replaced = seedTrackFile({
-    libraryId,
-    relativePath: path.join(folder, "07 - Don't Hold Me Down.m4a"),
-    releaseGroupMbid: "rg-liverpool",
-    trackMbid: "track-liverpool-7",
-    trackId,
-  });
-  const oldLyrics = seedLinkedLyric(path.join(folder, "07 - Don't Hold Me Down.lrc"), replaced.id, libraryId);
-  const newLyrics = seedLinkedLyric(path.join(folder, "07 - Don’t Hold Me Down.lrc"), replaced.id, libraryId);
-
-  const linkedExtras = captureLinkedExtras([replaced.id]);
-  dbModule.db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(replaced.id);
-  releaseExtrasOfReplacedTrackFiles({
-    scope: { kind: "library", libraryId },
-    replacedTrackFileIds: [replaced.id],
-    linkedExtras,
-    replacementPath: path.join(musicRoot, folder, "07 - Don’t Hold Me Down.m4a"),
-  });
-
-  assert.equal(fs.existsSync(oldLyrics), false, "the replaced track's lyrics stay behind");
-  assert.equal(fs.existsSync(newLyrics), true, "the replacement's lyrics were deleted");
-  const remaining = dbModule.db.prepare("SELECT file_path FROM LyricFiles ORDER BY id").all() as Array<{ file_path: string }>;
-  assert.deepEqual(remaining.map((row) => row.file_path), [newLyrics]);
-});
-
-test("an old lyric that is the new file's lyric under another spelling stays", async () => {
-  const { captureLinkedExtras, releaseExtrasOfReplacedTrackFiles } = await import("../extras/files/extra-file-deletion.js");
-  seedArtist();
-  seedAlbum("rg-case");
-  const trackId = seedTrack("track-case-12", "rg-case");
-  const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
-  const folder = path.join("Racoon", "Liverpool Rain (2011)");
-  const replaced = seedTrackFile({
-    libraryId,
-    relativePath: path.join(folder, "12 - Save a Prayer.m4a"),
-    releaseGroupMbid: "rg-case",
-    trackMbid: "track-case-12",
-    trackId,
-  });
-  const lyric = seedLinkedLyric(path.join(folder, "12 - Save a Prayer.lrc"), replaced.id, libraryId);
-  // Stand-in for a case-insensitive dataset: a second spelling of the same folder.
-  const alias = path.join(path.dirname(musicRoot), "music-alias");
-  fs.rmSync(alias, { force: true });
-  fs.symlinkSync(musicRoot, alias);
-
-  const linkedExtras = captureLinkedExtras([replaced.id]);
-  dbModule.db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(replaced.id);
-  releaseExtrasOfReplacedTrackFiles({
-    scope: { kind: "library", libraryId },
-    replacedTrackFileIds: [replaced.id],
-    linkedExtras,
-    replacementPath: path.join(alias, folder, "12 - Save a Prayer.m4a"),
-  });
-
-  assert.equal(fs.existsSync(lyric), true, "the replacement's own lyrics were deleted");
-});
 
 test("with a recycle bin a deleted album is moved there with its cover", async () => {
   seedArtist();
@@ -1014,4 +977,295 @@ test("with a recycle bin a deleted album is moved there with its cover", async (
   } finally {
     configModule.writeConfig(before);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Write-gate isolation, lock ordering, statistics, and FileMutationJournal safety
+// ---------------------------------------------------------------------------
+
+test("deleteLibraryFilesByIds runs zero fs.*Sync calls and zero statistics rollups inside any SQLite write-gate grant", async (t) => {
+  const Database = (await import("better-sqlite3")).default;
+  const { writeGateIsHeld } = await import("../commands/disk-admission.js");
+  const { ArtistStatisticsService } = await import("../music/artist-statistics-service.js");
+
+  for (const recycleDays of [0, 7]) {
+    const beforeConfig = configModule.readConfig();
+    configModule.writeConfig({
+      ...beforeConfig,
+      monitoring: { ...beforeConfig.monitoring, recycle_bin_days: recycleDays },
+    });
+
+    const { db } = dbModule;
+    db.prepare("DELETE FROM ArtistStatistics").run();
+    db.prepare("DELETE FROM FileMutationJournal").run();
+  db.prepare("DELETE FROM MetadataFileLibraries").run();
+    db.prepare("DELETE FROM LyricFileLibraries").run();
+    db.prepare("DELETE FROM MetadataFiles").run();
+    db.prepare("DELETE FROM LyricFiles").run();
+    db.prepare("DELETE FROM TrackFiles").run();
+    db.prepare("DELETE FROM LibraryEditions").run();
+    db.prepare("DELETE FROM LibraryAlbums").run();
+    db.prepare("DELETE FROM LibraryArtists").run();
+    db.prepare("DELETE FROM Libraries").run();
+    db.prepare("DELETE FROM Tracks").run();
+    db.prepare("DELETE FROM Recordings").run();
+    db.prepare("DELETE FROM AlbumEditions").run();
+    db.prepare("DELETE FROM Albums").run();
+    fs.rmSync(musicRoot, { recursive: true, force: true });
+    fs.mkdirSync(musicRoot, { recursive: true });
+
+    seedArtist();
+    seedAlbum(`rg-gate-${recycleDays}`);
+    const trackId = seedTrack(`track-gate-${recycleDays}`, `rg-gate-${recycleDays}`);
+    const libraryId = fixtures.seedTestLibrary(db, { name: "Lossless", rootPath: musicRoot });
+    const albumRow = db.prepare("SELECT id FROM Albums WHERE mbid = ?").get(`rg-gate-${recycleDays}`) as { id: number };
+    const editionRow = db.prepare("SELECT id FROM AlbumEditions WHERE release_group_id = ?").get(albumRow.id) as { id: number };
+    db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy) VALUES (?, ?, 'all')").run(libraryId, ARTIST_ID);
+    db.prepare("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, albumRow.id);
+    db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, representative, curation_version) VALUES (?, ?, 'auto', 1, 1)").run(libraryId, editionRow.id);
+
+    const trackFile = seedTrackFile({
+      libraryId,
+      relativePath: path.join("Artist", `Album-${recycleDays}`, "01 Track.flac"),
+      releaseGroupMbid: `rg-gate-${recycleDays}`,
+      trackMbid: `track-gate-${recycleDays}`,
+      trackId,
+    });
+    db.prepare("UPDATE TrackFiles SET file_size = 12345, canonical_artist_mbid = ?, file_class = 'audio' WHERE id = ?")
+      .run(ARTIST_MBID, trackFile.id);
+    const lyricsPath = seedLinkedLyric(
+      path.join("Artist", `Album-${recycleDays}`, "01 Track.lrc"),
+      trackFile.id,
+      libraryId,
+    );
+    const cover = seedExtra({
+      relativePath: path.join("Artist", `Album-${recycleDays}`, "cover.jpg"),
+      libraryIds: [libraryId],
+    });
+    ArtistStatisticsService.refresh([ARTIST_MBID]);
+    const statsBefore = db.prepare(
+      "SELECT track_file_count, size_on_disk FROM ArtistStatistics WHERE artist_metadata_id = ? AND library_id = ?",
+    ).get(ARTIST_ID, libraryId) as { track_file_count: number; size_on_disk: number };
+    assert.equal(statsBefore.track_file_count, 1);
+    assert.equal(statsBefore.size_on_disk, 12345);
+
+    const fsSyncUnderGate: string[] = [];
+    const syncMethods = [
+      "existsSync",
+      "statSync",
+      "lstatSync",
+      "readdirSync",
+      "renameSync",
+      "unlinkSync",
+      "rmSync",
+      "rmdirSync",
+      "mkdirSync",
+      "writeFileSync",
+      "linkSync",
+      "copyFileSync",
+    ] as const;
+    const originals = new Map<string, unknown>();
+    for (const method of syncMethods) {
+      const orig = (fs[method] as (...args: unknown[]) => unknown).bind(fs);
+      originals.set(method, fs[method]);
+      (fs as Record<string, unknown>)[method] = (...args: unknown[]) => {
+        if (writeGateIsHeld()) {
+          fsSyncUnderGate.push(`${method}(${String(args[0])})`);
+        }
+        return orig(...args);
+      };
+    }
+    const origRealpathNative = fs.realpathSync.native;
+    fs.realpathSync.native = ((...args: Parameters<typeof fs.realpathSync.native>) => {
+      if (writeGateIsHeld()) {
+        fsSyncUnderGate.push(`realpathSync.native(${String(args[0])})`);
+      }
+      return origRealpathNative(...args);
+    }) as typeof fs.realpathSync.native;
+
+    const statsRollupUnderGate: string[] = [];
+    const origPrepare = Database.prototype.prepare;
+    Database.prototype.prepare = function (this: InstanceType<typeof Database>, sql: string) {
+      if (/FROM\s+Albums\b|FROM\s+ArtistReleaseGroups\b/i.test(sql) && writeGateIsHeld()) {
+        statsRollupUnderGate.push(sql.trim().slice(0, 80));
+      }
+      return origPrepare.call(this, sql);
+    } as typeof origPrepare;
+
+    try {
+      const result = await deleteModule.deleteLibraryFilesByIds([trackFile.id], { libraryId });
+      assert.equal(result.deleted, 1);
+      assert.equal(result.errors, 0);
+      assert.equal(result.extras.deleted, 2);
+      assert.deepEqual(
+        fsSyncUnderGate,
+        [],
+        `recycle_bin_days=${recycleDays}: zero fs.*Sync calls allowed inside SQLite write gate; got: ${fsSyncUnderGate.join(", ")}`,
+      );
+      assert.deepEqual(
+        statsRollupUnderGate,
+        [],
+        `recycle_bin_days=${recycleDays}: artist statistics rollup must run outside SQLite write gate; got: ${statsRollupUnderGate.join(", ")}`,
+      );
+    } finally {
+      for (const [method, orig] of originals) {
+        (fs as Record<string, unknown>)[method] = orig;
+      }
+      fs.realpathSync.native = origRealpathNative;
+      Database.prototype.prepare = origPrepare;
+      configModule.writeConfig(beforeConfig);
+    }
+
+    assert.equal(fs.existsSync(trackFile.filePath), false);
+    assert.equal(fs.existsSync(lyricsPath), false);
+    assert.equal(fs.existsSync(cover.filePath), false);
+    assert.equal(fs.existsSync(path.dirname(trackFile.filePath)), false, "empty album folder should be pruned");
+    assert.equal(countTrackFiles(), 0);
+    assert.equal((db.prepare("SELECT COUNT(*) AS c FROM LyricFiles").get() as { c: number }).c, 0);
+    assert.equal((db.prepare("SELECT COUNT(*) AS c FROM MetadataFiles").get() as { c: number }).c, 0);
+
+    const statsAfter = db.prepare(
+      "SELECT track_file_count, size_on_disk FROM ArtistStatistics WHERE artist_metadata_id = ? AND library_id = ?",
+    ).get(ARTIST_ID, libraryId) as { track_file_count: number; size_on_disk: number };
+    assert.equal(statsAfter.track_file_count, 0);
+    assert.equal(statsAfter.size_on_disk, 0);
+
+    if (recycleDays > 0) {
+      const day = path.join(musicRoot, ".discogenius-recycle", new Date().toISOString().slice(0, 10));
+      assert.deepEqual(
+        fs.readdirSync(path.join(day, "Artist", `Album-${recycleDays}`)).sort(),
+        ["01 Track.flac", "01 Track.lrc", "cover.jpg"],
+      );
+    }
+  }
+  void t;
+});
+
+test("deleteLibraryFilesByIds holds hddIoPermit during physical deletion and uses FileMutationJournal for crash-safe rollback and post-commit recovery", async (t) => {
+  const { ioPermitIsHeld, writeGateIsHeld } = await import("../commands/disk-admission.js");
+  const { FileMutationJournal } = await import("./file-mutation-journal.js");
+  const { db } = dbModule;
+
+  // Subcase 1: journal intent is created + moved under hddIoPermit, and a pre-commit abort restores the exact file.
+  seedArtist();
+  seedAlbum("rg-fmj-rollback");
+  const libraryId = fixtures.seedTestLibrary(db, { name: "Lossless", rootPath: musicRoot });
+  const track = seedTrackFile({
+    libraryId,
+    relativePath: path.join("Artist", "AlbumRollback", "01 Track.flac"),
+    releaseGroupMbid: "rg-fmj-rollback",
+  });
+  fs.writeFileSync(track.filePath, "precious-audio-bytes");
+
+  let observedAssertPermit = true;
+  let observedAssertWriteGate = false;
+  let preparedIntentId: string | null = null;
+  const origMove = FileMutationJournal.move.bind(FileMutationJournal);
+  t.mock.method(FileMutationJournal, "move", async (intentId: string) => {
+    preparedIntentId = intentId;
+    return origMove(intentId);
+  });
+
+  const origAssert = FileMutationJournal.assertBeforeCommit.bind(FileMutationJournal);
+  t.mock.method(FileMutationJournal, "assertBeforeCommit", (intentId: string) => {
+    observedAssertPermit = ioPermitIsHeld();
+    observedAssertWriteGate = writeGateIsHeld();
+    origAssert(intentId);
+    // Simulate a transient DB commit failure after staging while DB identity is unchanged;
+    // rollback must restore the exact original file and clear the journal intent.
+    throw new Error("simulated DB commit abort");
+  });
+
+  const rollbackResult = await deleteModule.deleteLibraryFilesByIds([track.id], { libraryId });
+  assert.ok(preparedIntentId, "FileMutationJournal must record a delete intent before touching bytes");
+  assert.equal(observedAssertPermit, false, "hddIoPermit must be dropped before entering SQLite write gate");
+  assert.equal(observedAssertWriteGate, true, "assertBeforeCommit must execute inside SQLite write gate");
+  assert.equal(rollbackResult.deleted, 0);
+  assert.equal(rollbackResult.errors, 1);
+  assert.equal(fs.existsSync(track.filePath), true, "rolled-back file must be restored to its original path");
+  assert.equal(fs.readFileSync(track.filePath, "utf8"), "precious-audio-bytes");
+  assert.equal(countTrackFiles(), 1, "TrackFiles row must survive a rolled-back delete");
+  assert.equal(FileMutationJournal.hasPending(), false, "settled rollback leaves no pending journal rows");
+
+  // Subcase 2: crash after DB commit leaves a committed FMJ delete intent that recoverPending() cleans up cleanly.
+  t.mock.restoreAll();
+  const track2 = seedTrackFile({
+    libraryId,
+    relativePath: path.join("Artist", "AlbumPostCommit", "02 Track.flac"),
+    releaseGroupMbid: "rg-fmj-rollback",
+  });
+  let rmPermitHeld = false;
+  let rmWriteGateHeld = true;
+  const origRm = fs.promises.rm;
+  fs.promises.rm = (async (target: fs.PathLike, options?: fs.RmOptions) => {
+    if (String(target).includes(".discogenius-delete-")) {
+      rmPermitHeld = ioPermitIsHeld();
+      rmWriteGateHeld = writeGateIsHeld();
+      throw new Error("simulated crash before post-commit unlink");
+    }
+    return origRm(target, options);
+  }) as typeof fs.promises.rm;
+
+  try {
+    const postCommitResult = await deleteModule.deleteLibraryFilesByIds([track2.id], { libraryId });
+    assert.equal(postCommitResult.deleted, 1);
+    assert.equal(rmPermitHeld, true, "post-commit physical unlink must hold hddIoPermit");
+    assert.equal(rmWriteGateHeld, false, "post-commit physical unlink must never hold SQLite write gate");
+    assert.equal(fs.existsSync(track2.filePath), false);
+    assert.equal(
+      (db.prepare("SELECT COUNT(*) AS c FROM TrackFiles WHERE id = ?").get(track2.id) as { c: number }).c,
+      0,
+    );
+    assert.equal(FileMutationJournal.hasPending(), true, "unfinalized committed delete remains in FileMutationJournal");
+  } finally {
+    fs.promises.rm = origRm;
+  }
+
+  assert.deepEqual(await FileMutationJournal.recoverPending(), []);
+  assert.equal(FileMutationJournal.hasPending(), false);
+  const leftovers = fs.existsSync(path.dirname(track2.filePath))
+    ? fs.readdirSync(path.dirname(track2.filePath)).filter((name) => name.startsWith(".discogenius-"))
+    : [];
+  assert.deepEqual(leftovers, [], "startup recovery must remove any staged delete file left by a post-commit crash");
+});
+
+test("chunked multi-file album deletion bounds FMJ live-owner slots and removes folder cover only after all tracks go", async () => {
+  const { FileMutationJournal } = await import("./file-mutation-journal.js");
+  const { sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+  const { db } = dbModule;
+
+  seedArtist();
+  seedAlbum("rg-chunked");
+  const libraryId = fixtures.seedTestLibrary(db, { name: "Lossless", rootPath: musicRoot });
+
+  // 25 files exceeds DELETE_CHUNK_SIZE (10) so deletion commits in 3 bounded chunks
+  // without exhausting FMJ_OWNER_SLOTS (32).
+  const ids: number[] = [];
+  for (let index = 1; index <= 25; index += 1) {
+    const file = seedTrackFile({
+      libraryId,
+      relativePath: path.join("Artist", "BoxSet", `${String(index).padStart(2, "0")} Track.flac`),
+      releaseGroupMbid: "rg-chunked",
+    });
+    ids.push(file.id);
+  }
+  const cover = seedExtra({
+    relativePath: path.join("Artist", "BoxSet", "cover.jpg"),
+    libraryIds: [libraryId],
+  });
+
+  const beforeGrants = sqliteWriteMutexDiagnostics().byLabel
+    .find((entry) => entry.label === "library-delete:folder")?.grants ?? 0;
+  const result = await deleteModule.deleteLibraryFilesByIds(ids, { libraryId });
+  const afterGrants = sqliteWriteMutexDiagnostics().byLabel
+    .find((entry) => entry.label === "library-delete:folder")?.grants ?? 0;
+
+  assert.equal(result.deleted, 25);
+  assert.equal(result.errors, 0);
+  assert.equal(result.extras.deleted, 1);
+  assert.ok(afterGrants - beforeGrants >= 4, "25 tracks (3 chunks) + cover commit must use multiple bounded grants");
+  assert.equal(fs.existsSync(cover.filePath), false);
+  assert.equal(fs.existsSync(path.dirname(cover.filePath)), false);
+  assert.equal(countTrackFiles(), 0);
+  assert.equal(FileMutationJournal.hasPending(), false);
 });

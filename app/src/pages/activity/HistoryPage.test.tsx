@@ -130,4 +130,32 @@ describe("HistoryPage", () => {
     fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Renamed" }));
     await vi.waitFor(() => expect(files.getFileHistory).toHaveBeenLastCalledWith(expect.objectContaining({ events: ["renamed"] })));
   });
+
+  it("renders completedWithWarning messages with neutral secondary text instead of error red", () => {
+    const warningMessage = "1 bonus track was unavailable on the provider";
+    const completedWithWarning: QueueItemContract = {
+      id: 42289,
+      url: null,
+      type: "album",
+      provider: "tidal",
+      providerId: "999",
+      path: null,
+      status: "completed",
+      outcome: "completedWithWarning",
+      warningMessage,
+      progress: 100,
+      error: null,
+      created_at: "2026-11-21T18:00:00Z",
+      updated_at: "2026-11-21T18:08:00Z",
+      completed_at: "2026-11-21T18:08:00Z",
+      title: "Doom Days",
+      artist: "Bastille",
+    };
+
+    renderPage([completedWithWarning]);
+    const warningEl = screen.getByText(warningMessage);
+    const color = getComputedStyle(warningEl).color;
+    expect(color).not.toBe(webLightTheme.colorPaletteRedForeground1);
+    expect(color).toBe(webLightTheme.colorNeutralForeground2);
+  });
 });

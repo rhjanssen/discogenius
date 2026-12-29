@@ -6,6 +6,10 @@ import {
   AvatarGroup,
   AvatarGroupItem,
   Button,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  MessageBarTitle,
   Text,
   Title1,
   Title2,
@@ -18,9 +22,12 @@ import {
 } from "@fluentui/react-components";
 import { MediaCard } from "@/components/cards/MediaCard";
 import {
+  Album20Regular,
   Album24Filled,
   Album24Regular,
   ArrowDownload24Regular,
+  ArrowSortDownLines20Regular,
+  ArrowSync20Regular,
   Eye24Regular,
   MusicNote224Regular,
   Play24Filled,
@@ -62,8 +69,9 @@ import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import { useToast } from "@/hooks/useToast";
 import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useHorizontalScrollRestore } from "@/hooks/useHorizontalScrollRestore";
+import { useQueuedAction } from "@/hooks/useQueuedAction";
 import { parseWimpLinks } from "@/utils/wimpLinks";
-import { formatMetadataAttribution } from "@/utils/date";
+import { formatDdMonthYyyy, formatMetadataAttribution } from "@/utils/date";
 import { dispatchLibraryUpdated } from "@/utils/appEvents";
 import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
@@ -81,6 +89,7 @@ import { useFileActions } from "@/components/mediafiles/useFileActions";
 import {
   EditionSummary,
 } from "@/pages/album/EditionSummary";
+import { RejectedOffersDisclosure } from "@/pages/album/RejectedOffersDisclosure";
 import {
   ManageEditionsDialog,
 } from "@/pages/album/ManageEditionsDialog";
@@ -109,6 +118,16 @@ const useStyles = makeStyles({
   stateShell: {
     width: "100%",
     alignSelf: "stretch",
+  },
+  deferredRefreshNotice: {
+    width: "100%",
+    maxWidth: "720px",
+    textAlign: "left",
+  },
+  deferredRefreshHint: {
+    display: "block",
+    color: tokens.colorNeutralForeground2,
+    marginTop: tokens.spacingVerticalXXS,
   },
   titleBlock: {
     display: "flex",
@@ -288,6 +307,20 @@ const AlbumPage = () => {
   const { toggleMonitor, isTogglingMonitor } = useMonitoring();
   const { downloadingTracks, handleDownloadTrack } = useTrackQueueActions();
   const { playingTrackId, toggle: togglePlayback } = usePlayer();
+  const refreshDeferredAction = useQueuedAction({
+    queued: {
+      title: "Metadata refresh queued",
+      description: "Retrying deferred metadata refresh for this artist. Manual choices and existing files are kept.",
+    },
+    failed: "Couldn't queue metadata refresh",
+  });
+  const replanDeferredAction = useQueuedAction({
+    queued: {
+      title: "Plan re-evaluation queued",
+      description: "Re-evaluating editions and acquisition plans for this artist. Manual choices and existing files are kept.",
+    },
+    failed: "Couldn't queue plan re-evaluation",
+  });
 
   const { downloadingAlbums, downloadAlbum } = useAlbumDownload();
   const downloadingAlbum = albumId !== undefined && downloadingAlbums.has(albumId);
@@ -1199,6 +1232,86 @@ const AlbumPage = () => {
             decisionLabel={album.decision_label}
             decisionAction={album.decision_action}
             onBackToAutomatic={() => void handleBackToAutomatic()}
+          />
+
+          {pageData?.deferredRefreshes && pageData.deferredRefreshes.length > 0 ? (
+            <MessageBar
+              intent="warning"
+              layout="multiline"
+              className={styles.deferredRefreshNotice}
+              data-testid="deferred-refresh-notice"
+            >
+              <MessageBarBody>
+                <MessageBarTitle>Metadata refresh deferred</MessageBarTitle>
+                {pageData.deferredRefreshes.map((entry) => {
+                  const since = formatDdMonthYyyy(entry.deferredAt);
+                  return (
+                    <div key={entry.editionId}>
+                      {entry.editionTitle}: {entry.reason}
+                      {since ? ` (since ${since})` : ""}
+                    </div>
+                  );
+                })}
+                <Text size={200} className={styles.deferredRefreshHint}>
+                  Manual choices and existing files are kept until the conflict clears.
+                </Text>
+              </MessageBarBody>
+              {album.artist_id || (releaseAvailability?.releases.length ?? 0) > 0 ? (
+                <MessageBarActions>
+                  {album.artist_id ? (
+                    <Button
+                      size="small"
+                      icon={refreshDeferredAction.running ? <Spinner size="tiny" /> : <ArrowSync20Regular />}
+                      disabledFocusable={refreshDeferredAction.running || Boolean(activity?.scanning)}
+                      title="Retries metadata refresh for this artist, keeping manual choices and existing files."
+                      onClick={() => void refreshDeferredAction.run(
+                        () => api.scanArtist(album.artist_id, { forceUpdate: true }),
+                      ).then((queued) => {
+                        if (!queued) return;
+                        void queryClient.invalidateQueries({ queryKey: albumPageQueryKey(albumId) });
+                        void queryClient.invalidateQueries({ queryKey: ['artist-activity', album.artist_id] });
+                      })}
+                    >
+                      Retry refresh
+                    </Button>
+                  ) : null}
+                  {album.artist_id ? (
+                    <Button
+                      size="small"
+                      icon={replanDeferredAction.running ? <Spinner size="tiny" /> : <ArrowSortDownLines20Regular />}
+                      disabledFocusable={replanDeferredAction.running || Boolean(activity?.curating)}
+                      title="Re-evaluates editions and acquisition plans for this artist without changing manual choices or existing files."
+                      onClick={() => void replanDeferredAction.run(
+                        () => api.curateArtist(album.artist_id),
+                      ).then((queued) => {
+                        if (!queued) return;
+                        void queryClient.invalidateQueries({ queryKey: albumPageQueryKey(albumId) });
+                        void queryClient.invalidateQueries({ queryKey: albumReleaseAvailabilityQueryKey(albumId) });
+                        void queryClient.invalidateQueries({ queryKey: ['artist-activity', album.artist_id] });
+                      })}
+                    >
+                      Re-evaluate plan
+                    </Button>
+                  ) : null}
+                  {(releaseAvailability?.releases.length ?? 0) > 0 ? (
+                    <Button
+                      size="small"
+                      icon={<Album20Regular />}
+                      title="Review which editions to keep and where they come from."
+                      onClick={() => setEditionsDialogOpen(true)}
+                    >
+                      Review editions
+                    </Button>
+                  ) : null}
+                </MessageBarActions>
+              ) : null}
+            </MessageBar>
+          ) : null}
+
+          <RejectedOffersDisclosure
+            rejectedOffers={album.rejectedOffers}
+            curationOutcomes={album.curationOutcomes}
+            decisionLabel={album.decision_label}
           />
 
           {/* Album Review Section */}

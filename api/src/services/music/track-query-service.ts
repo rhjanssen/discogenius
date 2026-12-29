@@ -3,6 +3,7 @@ import type { AlbumTrackContract, LibraryFileContract, TrackRemoteOfferContract 
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { getConfigSection } from "../config/config.js";
 import { albumCoverLocalUrl, imageContainerFromImagesColumn } from "../metadata/media-cover-service.js";
+import { MusicBrainzArtistCreditService } from "../metadata/musicbrainz-artist-credit-service.js";
 import { toFtsPrefixQuery } from "../../utils/fts.js";
 import { qualityTierSqlCondition } from "../../utils/quality-tier-sql.js";
 import { buildLibraryArtistMonitoredExistsSql } from "./managed-artists.js";
@@ -10,10 +11,12 @@ import { buildLibraryArtistMonitoredExistsSql } from "./managed-artists.js";
 const canonicalTrackDownloadedPredicate = `
   EXISTS (
     SELECT 1
-    FROM TrackFiles downloaded_file
-    WHERE downloaded_file.track_id = track.id
-      AND downloaded_file.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
-      AND (downloaded_file.file_class = 'audio' OR downloaded_file.file_type = 'track')
+    FROM Libraries downloaded_library
+    CROSS JOIN TrackFiles downloaded_file INDEXED BY idx_track_files_audio_completion
+      ON downloaded_file.library_id = downloaded_library.id
+     AND downloaded_file.track_id = track.id
+     AND downloaded_file.file_class = 'audio'
+    WHERE downloaded_library.enabled = 1
   )
 `;
 
@@ -52,13 +55,14 @@ const canonicalTrackSpatialQualityPredicate = `
     )
     OR EXISTS (
       SELECT 1
-      FROM TrackFiles spatial_file
-      JOIN Libraries spatial_library
-        ON spatial_library.id = spatial_file.library_id
-       AND spatial_library.enabled = 1
+      FROM Libraries spatial_library
       JOIN quality_profiles spatial_profile
         ON spatial_profile.id = spatial_library.quality_profile_id
-      WHERE spatial_file.track_id = track.id
+      CROSS JOIN TrackFiles spatial_file INDEXED BY idx_track_files_audio_completion
+        ON spatial_file.library_id = spatial_library.id
+       AND spatial_file.track_id = track.id
+       AND spatial_file.file_class = 'audio'
+      WHERE spatial_library.enabled = 1
         AND EXISTS (
           SELECT 1
           FROM json_each(COALESCE(spatial_profile.allowed_source_formats, '[]')) allowed
@@ -92,13 +96,14 @@ const canonicalTrackStereoQualityPredicate = `
     )
     OR EXISTS (
       SELECT 1
-      FROM TrackFiles stereo_file
-      JOIN Libraries stereo_library
-        ON stereo_library.id = stereo_file.library_id
-       AND stereo_library.enabled = 1
+      FROM Libraries stereo_library
       JOIN quality_profiles stereo_profile
         ON stereo_profile.id = stereo_library.quality_profile_id
-      WHERE stereo_file.track_id = track.id
+      CROSS JOIN TrackFiles stereo_file INDEXED BY idx_track_files_audio_completion
+        ON stereo_file.library_id = stereo_library.id
+       AND stereo_file.track_id = track.id
+       AND stereo_file.file_class = 'audio'
+      WHERE stereo_library.enabled = 1
         AND NOT EXISTS (
           SELECT 1
           FROM json_each(COALESCE(stereo_profile.allowed_source_formats, '[]')) allowed
@@ -111,6 +116,7 @@ const canonicalTrackStereoQualityPredicate = `
 export interface TrackRow {
   id: number | string;
   track_row_id?: number;
+  recording_row_id?: number | null;
   album_id: number | string | null;
   title: string;
   version?: string | null;
@@ -357,6 +363,7 @@ function getTrackSelectSql(whereClause: string): string {
   return `
     SELECT
       track.id AS track_row_id,
+      track.recording_id AS recording_row_id,
       track.mbid AS id,
       release_group.mbid AS album_id,
       track.title,
@@ -368,7 +375,7 @@ function getTrackSelectSql(whereClause: string): string {
         ELSE NULL
       END AS version,
       COALESCE(
-        ROUND(COALESCE(track.length_ms, recording.length_ms, provider_track.duration_ms, 0) / 1000.0),
+        ROUND(COALESCE(track.length_ms, recording.length_ms, 0) / 1000.0),
         0
       ) AS duration,
       track.position AS track_number,
@@ -513,10 +520,7 @@ function getTrackSelectSql(whereClause: string): string {
         WHERE library_group.release_group_id = release_group.id
       ), 0) AS monitored_lock,
       COALESCE(release.date, release_group.first_release_date) AS release_date,
-      MAX(
-        COALESCE(CAST(recording.popularity AS REAL), 0),
-        COALESCE(CAST(provider_track.popularity AS REAL), 0)
-      ) AS popularity,
+      COALESCE(recording.popularity, 0) AS popularity,
       track.updated_at AS last_scanned,
       track.updated_at AS created_at,
       track.updated_at AS updated_at,
@@ -531,13 +535,7 @@ function getTrackSelectSql(whereClause: string): string {
       track.mbid AS musicbrainz_track_id,
       track.recording_mbid AS musicbrainz_recording_id,
       track.release_mbid AS musicbrainz_release_id,
-      CASE WHEN EXISTS (
-        SELECT 1
-        FROM TrackFiles detail_downloaded_file
-        WHERE detail_downloaded_file.track_id = track.id
-          AND detail_downloaded_file.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
-          AND (detail_downloaded_file.file_class = 'audio' OR detail_downloaded_file.file_type = 'track')
-      ) THEN 1 ELSE 0 END AS is_downloaded
+      CASE WHEN ${canonicalTrackDownloadedPredicate} THEN 1 ELSE 0 END AS is_downloaded
     
     FROM Tracks track
     JOIN AlbumEditions release ON release.id = track.album_edition_id
@@ -743,7 +741,19 @@ export function hydrateTrackRows(tracks: TrackRow[]): AlbumTrackContract[] {
     }
   }
 
-  const hydrated = tracks.map((track) => {
+  const resolvedCredits = MusicBrainzArtistCreditService.resolveTrackArtistCredits(
+    tracks.map((track) => ({
+      trackRowId: track.track_row_id,
+      recordingRowId: track.recording_row_id,
+      recordingCredits: track.recording_credits,
+      fallbackArtist: {
+        id: track.artist_id != null ? String(track.artist_id) : "",
+        name: track.artist_name || "Unknown Artist",
+      },
+    })),
+  );
+
+  const hydrated = tracks.map((track, index) => {
     const trackId = String(track.id);
     const files = filesByTrack.get(trackId) || [];
     const isDownloaded = Boolean(track.is_downloaded) || files.some((file) => file.file_type === "track");
@@ -753,29 +763,7 @@ export function hydrateTrackRows(tracks: TrackRow[]): AlbumTrackContract[] {
       skipStoredImageLookup: true,
     }) ?? track.album_cover ?? null;
 
-    let artist_credits: Array<{ id: string; name: string; join_phrase: string }> = [];
-    if (track.recording_credits) {
-      try {
-        const parsed = JSON.parse(track.recording_credits);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          artist_credits = parsed.map((credit: any) => ({
-            id: credit.id || credit.artist?.id || credit.artistId || "",
-            name: credit.name || credit.artist?.name || "",
-            join_phrase: credit.join_phrase || "",
-          })).filter(credit => credit.name);
-        }
-      } catch {
-        // Ignore malformed recording credits and fall back to the primary artist.
-      }
-    }
-
-    if (artist_credits.length === 0) {
-      artist_credits = [{
-        id: track.artist_id != null ? String(track.artist_id) : "",
-        name: track.artist_name || "Unknown Artist",
-        join_phrase: "",
-      }];
-    }
+    const artist_credits = resolvedCredits[index];
 
     return {
       ...track,
@@ -896,12 +884,12 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
   const where: string[] = [];
   const params: Array<string | number> = [];
 
+  // TrackSearch holds library tracks only.
+  const titleQuery = input.search && input.monitored === true ? toFtsPrefixQuery(input.search) : null;
   if (input.search) {
     const searchParam = `%${input.search}%`;
-    // TrackSearch holds library tracks only.
-    const titleQuery = input.monitored === true ? toFtsPrefixQuery(input.search) : null;
     if (titleQuery) {
-      where.push(`track.id IN (
+      where.push(`library_track.track_id IN (
         SELECT rowid FROM TrackSearch WHERE TrackSearch MATCH ?
         UNION
         SELECT album_track.track_id
@@ -1009,6 +997,10 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
 
   const pageSql = input.monitored === true && !hasFilters
     ? getLibraryPageSql(sort, dir)
+    : titleQuery && where.length === 1 && sort === "popularity"
+    // The library index alone answers this; joining every match took six times the disk reads for "love".
+    ? `SELECT library_track.track_id AS id FROM TrackLibraryIndex library_track ${whereClause}
+       ORDER BY library_track.popularity ${dir}, library_track.track_id ${dir === "ASC" ? "DESC" : "ASC"}`
     : `SELECT track.id ${fromSql} ${whereClause} ${getTrackOrderBy(sort, dir)}`;
   const candidates = db.prepare(`${pageSql} LIMIT ? OFFSET ?`)
     .all(...params, input.limit + 1, input.offset) as Array<{ id: number }>;

@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { threadId } from "node:worker_threads";
 import { CONFIG_DIR } from "../config/bootstrap.js";
-import { withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
+import { currentDiskAdmissionCommandId, withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
 import { fsyncDirectory } from "./media-file-rewrite.js";
 
 /**
@@ -326,11 +326,14 @@ function discardPreparing(id: string, jsonPath: string | null): void {
   fsyncDirectory(spoolRoot());
 }
 
-async function recoverOne(id: string): Promise<void> {
+async function recoverOne(id: string, options: { abandonedOnly?: boolean } = {}): Promise<void> {
   const pointer = indexPath(id);
   const entry = readPointer(pointer);
   if (!entry) {
     fs.rmSync(pointer, { force: true });
+    return;
+  }
+  if (options.abandonedOnly && entry.meta?.active === true && entry.meta.pid === process.pid) {
     return;
   }
   const jsonPath = entry.jsonPath;
@@ -341,7 +344,11 @@ async function recoverOne(id: string): Promise<void> {
     discardPreparing(id, fs.existsSync(jsonPath) ? jsonPath : null);
     return;
   }
-  const meta: DiskAdmissionMeta = { role: "retag", commandId: 0, reason: "recover in-place tag write" };
+  const meta: DiskAdmissionMeta = {
+    role: "retag",
+    commandId: currentDiskAdmissionCommandId(),
+    reason: "recover in-place tag write",
+  };
   await withAlbumFolder(path.dirname(intent.filePath), meta, async () => {
     await withHddIoPermit(meta, async () => {
       if (!fs.existsSync(intent.filePath)) {
@@ -366,14 +373,14 @@ async function recoverOne(id: string): Promise<void> {
   });
 }
 
-export async function recoverInPlaceTagUndos(): Promise<string[]> {
+export async function recoverInPlaceTagUndos(options: { abandonedOnly?: boolean } = {}): Promise<string[]> {
   const root = spoolRoot();
   if (!fs.existsSync(root)) return [];
   const ids = fs.readdirSync(root).sort();
   const errors: string[] = [];
   for (const id of ids) {
     try {
-      await recoverOne(id);
+      await recoverOne(id, options);
     } catch (error) {
       errors.push(`${id}: ${error instanceof Error ? error.message : String(error)}`);
     }

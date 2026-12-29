@@ -156,7 +156,7 @@ export class CanonicalManualImportService {
       trackIds.add(mapping.trackId);
     }
 
-    const getUnmapped = this.db.prepare("SELECT id, file_path FROM UnmappedFiles WHERE id = ?");
+    const getUnmapped = this.db.prepare("SELECT id, file_path, file_size, duration FROM UnmappedFiles WHERE id = ?");
     const getTrack = this.db.prepare(`
       SELECT
         track.id,
@@ -171,7 +171,7 @@ export class CanonicalManualImportService {
         AND recording.is_video = 0
     `);
     const trackById = new Map<number, CanonicalTrackRow>();
-    const unmappedPathById = new Map<number, string>();
+    const unmappedById = new Map<number, { id: number; file_path: string; file_size: number | null; duration: number | null }>();
     // An import is a sequence of file moves, not one atomic act, and the command
     // queue retries. A mapping whose UnmappedFiles row is gone is one this run
     // (or an interrupted earlier attempt) already consumed — the file was moved
@@ -182,7 +182,9 @@ export class CanonicalManualImportService {
     const pending: CanonicalManualImportMapping[] = [];
     let alreadyImported = 0;
     for (const mapping of request.mappings) {
-      const unmappedRow = getUnmapped.get(mapping.unmappedFileId) as { id: number; file_path: string } | undefined;
+      const unmappedRow = getUnmapped.get(mapping.unmappedFileId) as
+        | { id: number; file_path: string; file_size: number | null; duration: number | null }
+        | undefined;
       if (!unmappedRow) {
         alreadyImported += 1;
         continue;
@@ -193,7 +195,7 @@ export class CanonicalManualImportService {
           `Canonical track ${mapping.trackId} is not an audio track on release ${request.editionId}`,
         );
       }
-      unmappedPathById.set(mapping.unmappedFileId, unmappedRow.file_path);
+      unmappedById.set(mapping.unmappedFileId, unmappedRow);
       trackById.set(mapping.trackId, track);
       pending.push(mapping);
     }
@@ -340,8 +342,17 @@ export class CanonicalManualImportService {
     };
     for (const mapping of pending) {
       const track = trackById.get(mapping.trackId)!;
-      const filePath = unmappedPathById.get(mapping.unmappedFileId)!;
-      if (await this.ensurePlayable(filePath)) {
+      const unmappedRow = unmappedById.get(mapping.unmappedFileId)!;
+      const filePath = unmappedRow.file_path;
+      if (unmappedRow.file_size === 0 || (unmappedRow.duration != null && unmappedRow.duration <= 0)) {
+        const why = unmappedRow.file_size === 0 ? "empty file (0 bytes)" : "zero or invalid duration";
+        console.warn(`[Manual Import] Refusing damaged file ${filePath}: ${why}`);
+        await refuse(mapping, DAMAGED_FILE_REASON);
+        continue;
+      }
+      const damage = await this.ensurePlayable(filePath);
+      if (damage) {
+        console.warn(`[Manual Import] Refusing damaged file ${filePath}: ${damage}`);
         await refuse(mapping, DAMAGED_FILE_REASON);
         continue;
       }

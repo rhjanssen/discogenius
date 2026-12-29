@@ -91,6 +91,7 @@ export function isInfrastructureRetrySafe(name: CommandName): boolean {
         case CommandNames.ImportUnmappedFiles:
         case CommandNames.LibraryBulkAction:
         case CommandNames.ConfigPrune:
+        case CommandNames.ReconcileMediaServers:
             return false;
         default:
             return true;

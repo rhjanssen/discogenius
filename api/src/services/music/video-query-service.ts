@@ -175,10 +175,8 @@ function persistedPlacementForDetail(videoRecordingId: string): VideoDetailContr
 }
 
 /**
- * Prefer a real recording/provider title over the "Unknown Video" placeholder.
- * Provider refresh can leave Recordings.title stuck on the placeholder while
- * ProviderItems.title was later filled — artist cards and the video page must
- * agree on the same display title.
+ * Prefer a provider title over the "Unknown Video" placeholder only for
+ * provider-catalog videos that lack a canonical MusicBrainz identity.
  */
 function videoDisplayTitleSql(alias: string, providerAlias = "provider_item"): string {
   return `
@@ -193,32 +191,79 @@ function videoDisplayTitleSql(alias: string, providerAlias = "provider_item"): s
       THEN ${alias}.title || ' (' || TRIM(${alias}.disambiguation) || ')'
       ELSE ${alias}.title
     END
-    ELSE COALESCE(
+    WHEN ${alias}.mbid IS NULL AND ${alias}.metadata_status = 'provider_catalog'
+    THEN COALESCE(
       NULLIF(TRIM(${providerAlias}.title), ''),
       NULLIF(TRIM(${alias}.title), ''),
       'Unknown Video'
     )
+    ELSE COALESCE(NULLIF(TRIM(${alias}.title), ''), 'Unknown Video')
   END
 `;
 }
 
 const VIDEO_DISPLAY_TITLE_SQL = videoDisplayTitleSql("recording");
 
+function videoDownloadedPredicateSql(options: {
+  recordingAlias: string;
+  providerItemAlias?: string;
+}): string {
+  const { recordingAlias, providerItemAlias } = options;
+  const branches: string[] = [
+    `EXISTS (
+      SELECT 1
+      FROM Libraries video_file_library
+      CROSS JOIN TrackFiles video_file INDEXED BY idx_track_files_video_completion
+        ON video_file.library_id = video_file_library.id
+       AND video_file.recording_id = ${recordingAlias}.id
+       AND video_file.file_class = 'video'
+      WHERE video_file_library.enabled = 1
+    )`,
+    `(${recordingAlias}.mbid IS NOT NULL AND EXISTS (
+      SELECT 1
+      FROM TrackFiles video_file INDEXED BY idx_track_files_canonical_recording_type
+      JOIN Libraries video_file_library
+        ON video_file_library.id = video_file.library_id
+       AND video_file_library.enabled = 1
+      WHERE video_file.canonical_recording_mbid = ${recordingAlias}.mbid
+        AND video_file.file_type = 'video'
+    ))`,
+  ];
+  if (providerItemAlias) {
+    branches.push(`(${providerItemAlias}.provider_id IS NOT NULL AND EXISTS (
+      SELECT 1
+      FROM TrackFiles video_file INDEXED BY idx_track_files_provider_resource
+      JOIN Libraries video_file_library
+        ON video_file_library.id = video_file.library_id
+       AND video_file_library.enabled = 1
+      WHERE video_file.provider = ${providerItemAlias}.provider
+        AND video_file.provider_entity_type = 'video'
+        AND video_file.provider_id = ${providerItemAlias}.provider_id
+        AND video_file.file_type = 'video'
+    ))`);
+  }
+  return `(${branches.join(" OR ")})`;
+}
+
 function getCanonicalVideoSelectSql(whereClause: string): string {
   return `
     SELECT
       CAST(recording.id AS TEXT) AS id,
       ${VIDEO_DISPLAY_TITLE_SQL} AS title,
-      COALESCE(
+      CASE
+        WHEN COALESCE(recording.length_ms, 0) > 0
+        THEN CAST(ROUND(recording.length_ms / 1000.0) AS INT)
+        WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+        THEN COALESCE(CAST(ROUND(provider_item.duration_ms / 1000.0) AS INT), 0)
+        ELSE 0
+      END AS duration,
+      CAST(
         CASE
-          WHEN COALESCE(recording.length_ms, 0) > 0
-          THEN CAST(ROUND(recording.length_ms / 1000.0) AS INT)
-          ELSE NULL
-        END,
-        CAST(ROUND(provider_item.duration_ms / 1000.0) AS INT),
-        0
-      ) AS duration,
-      CAST(COALESCE(recording.release_date, provider_item.release_date) AS TEXT) AS release_date,
+          WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+          THEN COALESCE(recording.release_date, provider_item.release_date)
+          ELSE recording.release_date
+        END AS TEXT
+      ) AS release_date,
       provider_item.version AS version,
       recording.video_variant AS video_variant,
       provider_item.explicit AS explicit,
@@ -237,26 +282,8 @@ function getCanonicalVideoSelectSql(whereClause: string): string {
       recording.updated_at AS created_at,
       recording.updated_at AS updated_at,
       recording.updated_at AS last_scanned,
-      MAX(
-        COALESCE(CAST(recording.popularity AS REAL), 0),
-        COALESCE(CAST(provider_item.popularity AS REAL), 0)
-      ) AS popularity,
-      CASE WHEN EXISTS (
-        SELECT 1
-        FROM TrackFiles lf
-        WHERE lf.file_type = 'video'
-          AND lf.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
-          AND (
-            lf.recording_id = recording.id
-            OR
-            (recording.mbid IS NOT NULL AND lf.canonical_recording_mbid = recording.mbid)
-            OR (
-              provider_item.provider_id IS NOT NULL
-              AND lf.provider = provider_item.provider
-              AND lf.provider_id = provider_item.provider_id
-            )
-          )
-      ) THEN 1 ELSE 0 END AS downloaded
+      COALESCE(recording.popularity, 0) AS popularity,
+      CASE WHEN ${videoDownloadedPredicateSql({ recordingAlias: "recording", providerItemAlias: "provider_item" })} THEN 1 ELSE 0 END AS downloaded
     FROM Recordings recording
     LEFT JOIN ArtistMetadata artist
       ON artist.id = recording.artist_metadata_id
@@ -348,19 +375,7 @@ function listCanonicalVideos(input: ListVideosQuery): VideosListResponseContract
   const dir = normalizeSortDirection(input.dir);
   const { whereClause, params } = buildCanonicalVideoWhere(input);
   const downloadedPredicate = input.downloaded === undefined ? "" : `
-    AND ${input.downloaded ? "" : "NOT "}EXISTS (
-      SELECT 1
-      FROM TrackFiles candidate_file
-      WHERE candidate_file.file_type = 'video'
-        AND candidate_file.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
-        AND (
-          candidate_file.recording_id = recording.id
-          OR (
-            recording.mbid IS NOT NULL
-            AND candidate_file.canonical_recording_mbid = recording.mbid
-          )
-        )
-    )
+    AND ${input.downloaded ? "" : "NOT "}${videoDownloadedPredicateSql({ recordingAlias: "recording" })}
   `;
   const baseWhere = `${whereClause} ${downloadedPredicate}`;
   const [orderIndex, orderBy] = {
@@ -658,20 +673,7 @@ function associatedVideoSelectSql(input: {
       pi.video_quality AS quality,
       CAST(pi.provider_id AS TEXT) AS provider_id,
       pi.provider_url AS provider_url,
-      CASE WHEN EXISTS (
-        SELECT 1 FROM TrackFiles lf
-        WHERE lf.file_type = 'video'
-          AND lf.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
-          AND (
-            lf.recording_id = video.id
-            OR (video.mbid IS NOT NULL AND lf.canonical_recording_mbid = video.mbid)
-            OR (
-              pi.provider_id IS NOT NULL
-              AND lf.provider = pi.provider
-              AND lf.provider_id = pi.provider_id
-            )
-          )
-      ) THEN 1 ELSE 0 END AS downloaded,
+      CASE WHEN ${videoDownloadedPredicateSql({ recordingAlias: "video", providerItemAlias: "pi" })} THEN 1 ELSE 0 END AS downloaded,
       (SELECT t.mbid ${trackScope} ${trackPickOrder}) AS track_mbid,
       (SELECT COALESCE(NULLIF(TRIM(t.title), ''), ${input.trackRecordingExpr}.title)
          ${trackScope} ${trackPickOrder}) AS track_title,

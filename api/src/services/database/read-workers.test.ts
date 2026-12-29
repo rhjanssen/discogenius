@@ -55,12 +55,44 @@ test("pages of an artist nobody follows are read without a write", async () => {
 
 test("the status of the queue does not wait for pages", async () => {
   await runRead("queueCounts");
+  await runRead("health");
   const finished: string[] = [];
   const pages = Array.from({ length: 400 }, (_, offset) => runRead("artists", { limit: 50, offset }).then(() => { finished.push("page"); }));
-  await runRead("queueCounts").then(() => { finished.push("status"); });
+  await Promise.all([
+    runRead("queueCounts").then(() => { finished.push("status"); }),
+    runRead("health").then(() => { finished.push("health"); }),
+  ]);
   await Promise.all(pages);
   // In line with the pages it would be answered last. A busy machine may still run its thread late.
-  assert.ok(finished.indexOf("status") < 350, `after ${finished.indexOf("status")} of 400 pages`);
+  assert.ok(finished.indexOf("status") < 350, `status after ${finished.indexOf("status")} of 400 pages`);
+  assert.ok(finished.indexOf("health") < 350, `health after ${finished.indexOf("health")} of 400 pages`);
+});
+
+test("heavy reads do not head-of-line block interactive pages or status reads", async () => {
+  await runRead("derivativeMatches", 0, 1);
+  const finished: string[] = [];
+  const heavy = Array.from({ length: 300 }, (_, index) =>
+    runRead("derivativeMatches", index * 10, index * 10 + 10).then(() => { finished.push("heavy"); }));
+  await Promise.all([
+    runRead("artists", { limit: 25, offset: 0 }).then(() => { finished.push("page"); }),
+    runRead("queueCounts").then(() => { finished.push("status"); }),
+  ]);
+  await Promise.all(heavy);
+  assert.ok(finished.indexOf("page") < 250, `page after ${finished.indexOf("page")} of 300 heavy reads`);
+  assert.ok(finished.indexOf("status") < 250, `status after ${finished.indexOf("status")} of 300 heavy reads`);
+});
+
+test("liveCommands runs on a read worker and returns committed live rows and total", async () => {
+  db.prepare(`
+    INSERT INTO commands (name, ref_id, payload, status, progress)
+    VALUES ('RefreshArtist', 'rw-live', '{"artistId":"rw-live","artistName":"Bastille"}', 'queued', 0),
+           ('RefreshArtist', 'rw-done', '{}', 'completed', 100)
+  `).run();
+  const result = await runRead("liveCommands", 50, 0, { statuses: ["queued", "started"] });
+  assert.equal(result.total, 1);
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].status, "queued");
+  db.prepare("DELETE FROM commands WHERE ref_id IN ('rw-live', 'rw-done')").run();
 });
 
 test("asking the same again and again gives two answers: the running one and one with the changes", async () => {

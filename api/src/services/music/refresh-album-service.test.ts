@@ -294,11 +294,9 @@ test("album track scan stores provider track offers linked to the selected canon
   assert.equal(offer.peak, 0.97);
   assert.equal(offer.provider_url, "https://example.test/tracks/provider-track-1");
 
-  const recording = dbModule.db.prepare("SELECT copyright, popularity, isrcs FROM Recordings WHERE mbid = ?")
-    .get(recordingMbid) as { copyright: string | null; popularity: number | null; isrcs: string | null };
+  const recording = dbModule.db.prepare("SELECT copyright, isrcs FROM Recordings WHERE mbid = ?")
+    .get(recordingMbid) as { copyright: string | null; isrcs: string | null };
   assert.equal(recording.copyright, "(P) 2024 Track");
-  assert.equal(recording.popularity, 56);
-  assert.equal(dbModule.db.prepare("SELECT popularity FROM ProviderItems WHERE entity_type = 'track' AND popularity IS NOT NULL").pluck().get(), 56);
   assert.equal(recording.isrcs, null);
 
   assert.deepEqual(
@@ -1020,4 +1018,246 @@ test("provider track rows carry through qualityTags for audio variants", () => {
   const row = providerTrackToTrackMetadataRow(base as never);
   assert.deepEqual(row.qualityTags, ["dolby-atmos", "lossless", "lossy-stereo"]);
   assert.equal(row.quality, "LOSSLESS");
+});
+
+test("re-ingesting unchanged matched provider offers skips ingest and supplement write gates", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const { db } = dbModule;
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  const rgMbid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const relMbid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const recMbid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const trkMbid = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Bastille')").run(artistMbid);
+  db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, 'Bad Blood')").run(rgMbid, artistMbid);
+  db.prepare("INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title) VALUES (?, ?, ?, 'Bad Blood')").run(relMbid, rgMbid, artistMbid);
+  db.prepare("INSERT INTO Recordings (mbid, title, length_ms, isrcs) VALUES (?, 'Pompeii', 214000, '[\"GBUM71207980\"]')").run(recMbid);
+  db.prepare("INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, title, length_ms) VALUES (?, ?, ?, 1, 1, 'Pompeii', 214000)").run(trkMbid, relMbid, recMbid);
+
+  const track = (copyright: string) => ({
+    provider_id: "tidal-pompeii",
+    title: "Pompeii",
+    duration: 214,
+    volume_number: 1,
+    track_number: 1,
+    isrc: "GBUM71207980",
+    copyright,
+    quality: "LOSSLESS",
+    artists: [{ id: "artist-1", name: "Bastille" }],
+  });
+
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "tidal-bad-blood", [track("(P) 2013 Virgin")], null, relMbid);
+  assert.equal(db.prepare("SELECT copyright FROM Recordings WHERE mbid = ?").pluck().get(recMbid), "(P) 2013 Virgin");
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "tidal-bad-blood", [track("(P) 2013 Virgin")], null, relMbid);
+  const unchangedLabels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+
+  assert.equal(unchangedLabels.filter((label) => label.startsWith("provider-release-ingest:")).length, 0, `unexpected ingest locks: ${unchangedLabels.join(", ")}`);
+  assert.equal(unchangedLabels.filter((label) => label.startsWith("provider-release-supplements:")).length, 0, `unexpected supplement locks: ${unchangedLabels.join(", ")}`);
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "tidal-bad-blood", [track("(P) 2024 Virgin")], null, relMbid);
+  const copyrightLabels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+
+  assert.equal(copyrightLabels.filter((label) => label.startsWith("provider-release-supplements:")).length, 1);
+  assert.equal(db.prepare("SELECT copyright FROM Recordings WHERE mbid = ?").pluck().get(recMbid), "(P) 2024 Virgin");
+});
+
+test("unmatched provider offers chunk large writes and skip write gates when unchanged", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const tracks = Array.from({ length: 60 }, (_, index) => ({
+    provider_id: `unmatched-trk-${index + 1}`,
+    title: `Track ${index + 1}`,
+    duration: 180,
+    volume_number: 1,
+    track_number: index + 1,
+    quality: "LOSSLESS",
+    artists: [{ id: "unmatched-artist-1", name: "Bakermat" }],
+  }));
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "unmatched-boxset", tracks, null, null);
+  const firstLabels = takeSqliteWriteLockLabels();
+
+  const chunkedWrites = firstLabels.filter((label) => label === "provider-release-unmatched:tidal");
+  assert.ok(chunkedWrites.length >= 4, `expected chunked unmatched writes for 60 tracks, got ${chunkedWrites.length}: ${firstLabels.join(", ")}`);
+  assert.equal(
+    Number(dbModule.db.prepare(`
+      SELECT COUNT(*) FROM ProviderEditionMembers member
+      JOIN ProviderItems release ON release.id = member.provider_edition_item_id
+      WHERE release.provider = 'tidal' AND release.provider_id = 'unmatched-boxset'
+    `).pluck().get()),
+    60,
+  );
+
+  takeSqliteWriteLockLabels();
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "unmatched-boxset", tracks, null, null);
+  const secondLabels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+
+  assert.equal(secondLabels.filter((label) => label.startsWith("provider-release-unmatched:")).length, 0, `unexpected unmatched locks on replay: ${secondLabels.join(", ")}`);
+});
+
+test("rematchStoredProviderRelease uses a bounded provider-only write lock label", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const { db } = dbModule;
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  const rgMbid = "12121212-1212-4121-8121-121212121212";
+  const relMbid = "34343434-3434-4343-8343-343434343434";
+  const recMbid = "56565656-5656-4565-8565-565656565656";
+  const trkMbid = "78787878-7878-4787-8787-787878787878";
+
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Bastille')").run(artistMbid);
+  db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, 'Wild World')").run(rgMbid, artistMbid);
+  db.prepare("INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title) VALUES (?, ?, ?, 'Wild World')").run(relMbid, rgMbid, artistMbid);
+  db.prepare("INSERT INTO Recordings (mbid, title, length_ms, isrcs) VALUES (?, 'Good Grief', 206000, '[\"GBUM71602700\"]')").run(recMbid);
+  db.prepare("INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, title, length_ms) VALUES (?, ?, ?, 1, 1, 'Good Grief', 206000)").run(trkMbid, relMbid, recMbid);
+
+  await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "987654321", [
+    {
+      provider_id: "tidal-good-grief",
+      title: "Good Grief",
+      duration: 206,
+      volume_number: 1,
+      track_number: 1,
+      isrc: "GBUM71602700",
+      quality: "LOSSLESS",
+      artists: [{ id: "artist-1", name: "Bastille" }],
+    },
+  ], null, relMbid);
+
+  // Force the stored match out of date so rematchStoredProviderRelease commits under the write lock.
+  db.prepare(`
+    UPDATE ProviderTrackMatches
+    SET matcher_version = 0
+    WHERE provider_edition_match_id IN (
+      SELECT id FROM ProviderEditionMatches
+      WHERE provider_edition_item_id = (
+        SELECT id FROM ProviderItems WHERE provider = 'tidal' AND entity_type = 'release' AND provider_id = '987654321'
+      )
+    )
+  `).run();
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  const changed = await refreshServiceModule.RefreshAlbumService.rematchStoredProviderRelease("tidal", "987654321", relMbid);
+  const labels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+
+  assert.equal(changed, true);
+  assert.deepEqual(
+    labels.filter((label) => label.startsWith("rematch-stored-release:")),
+    ["rematch-stored-release:tidal"],
+  );
+});
+
+test("rematchStoredProviderRelease runs acquisition planning outside withSqliteWriteGate and replans per monitored edition", async () => {
+  const {
+    captureSqliteWriteLockLabels,
+    takeSqliteWriteLockLabels,
+    writeLockDiagnostics,
+  } = await import("../commands/worker/sqlite-write-lock.js");
+  const { AcquisitionPlanningService, ACQUISITION_PLANNER_VERSION } = await import("./acquisition-planning-service.js");
+  const { db } = dbModule;
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  const rgMbid = "21212121-1212-4121-8121-212121212121";
+  const relMbid = "43434343-3434-4343-8343-434343434343";
+  const recMbid = "65656565-5656-4565-8565-656565656565";
+  const trkMbid = "87878787-7878-4787-8787-878787878787";
+
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Bastille')").run(artistMbid);
+  const albumId = Number(db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, 'Wild World')").run(rgMbid, artistMbid).lastInsertRowid);
+  const editionId = Number(db.prepare("INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title) VALUES (?, ?, ?, 'Wild World')").run(relMbid, rgMbid, artistMbid).lastInsertRowid);
+  db.prepare("INSERT INTO Recordings (mbid, title, length_ms, isrcs) VALUES (?, 'Good Grief', 206000, '[\"GBUM71602700\"]')").run(recMbid);
+  db.prepare("INSERT INTO Tracks (mbid, release_mbid, recording_mbid, medium_position, position, title, length_ms) VALUES (?, ?, ?, 1, 1, 'Good Grief', 206000)").run(trkMbid, relMbid, recMbid);
+  const libraryId = Number((db.prepare("SELECT id FROM Libraries WHERE enabled = 1 ORDER BY id LIMIT 1").get() as { id: number }).id);
+  db.prepare("INSERT OR IGNORE INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)").run(libraryId, albumId);
+  db.prepare("INSERT OR IGNORE INTO LibraryEditions (library_id, edition_id, selection_mode, plan_selection_mode, curation_version) VALUES (?, ?, 'auto', 'auto', 1)").run(libraryId, editionId);
+
+  try {
+    await refreshServiceModule.RefreshAlbumService.storeProviderTrackOffers("tidal", "987654322", [
+      {
+        provider_id: "tidal-good-grief-2",
+        title: "Good Grief",
+        duration: 206,
+        volume_number: 1,
+        track_number: 1,
+        isrc: "GBUM71602700",
+        quality: "LOSSLESS",
+        artists: [{ id: "artist-1", name: "Bastille" }],
+      },
+    ], null, relMbid);
+
+    const initialPlanId = new AcquisitionPlanningService(db).compute({
+      libraryId,
+      editionId,
+      providerPriority: ["tidal"],
+      plannerVersion: ACQUISITION_PLANNER_VERSION,
+    });
+    assert.ok(initialPlanId);
+
+    // Force the stored match out of date so rematchStoredProviderRelease commits and replans.
+    db.prepare(`
+      UPDATE ProviderTrackMatches
+      SET matcher_version = 0
+      WHERE provider_edition_match_id IN (
+        SELECT id FROM ProviderEditionMatches
+        WHERE provider_edition_item_id = (
+          SELECT id FROM ProviderItems WHERE provider = 'tidal' AND entity_type = 'release' AND provider_id = '987654322'
+        )
+      )
+    `).run();
+
+    const Database = (await import("better-sqlite3")).default;
+    const lockHeldDuringPlanning: boolean[] = [];
+    const originalPrepare = Database.prototype.prepare;
+    Database.prototype.prepare = function (this: typeof db, source: string) {
+      if (source.includes("WITH target_track AS MATERIALIZED")) {
+        lockHeldDuringPlanning.push(writeLockDiagnostics().held);
+      }
+      return originalPrepare.call(this, source);
+    } as typeof originalPrepare;
+
+    captureSqliteWriteLockLabels(true);
+    takeSqliteWriteLockLabels();
+    let changed: boolean;
+    try {
+      changed = await refreshServiceModule.RefreshAlbumService.rematchStoredProviderRelease("tidal", "987654322", relMbid);
+    } finally {
+      Database.prototype.prepare = originalPrepare;
+    }
+    const labels = takeSqliteWriteLockLabels();
+    captureSqliteWriteLockLabels(false);
+
+    assert.equal(changed, true);
+    assert.ok(lockHeldDuringPlanning.length >= 1, "expected acquisition planning candidate SQL to run during rematch replan");
+    assert.ok(
+      lockHeldDuringPlanning.every((held) => held === false),
+      `acquisition planning must run outside withSqliteWriteGate, observed held=${JSON.stringify(lockHeldDuringPlanning)}`,
+    );
+    assert.deepEqual(
+      labels.filter((label) => label.startsWith("rematch-stored-release:")),
+      ["rematch-stored-release:tidal"],
+    );
+    assert.deepEqual(
+      labels.filter((label) => label.startsWith("provider-release-replan:")),
+      ["provider-release-replan:tidal"],
+    );
+    const planAfter = db.prepare(`
+      SELECT state FROM AcquisitionPlans WHERE library_id = ? AND edition_id = ?
+    `).get(libraryId, editionId) as { state: string } | undefined;
+    assert.equal(planAfter?.state, "current");
+  } finally {
+    captureSqliteWriteLockLabels(false);
+    db.prepare("DELETE FROM LibraryEditions WHERE library_id = ? AND edition_id = ?").run(libraryId, editionId);
+    db.prepare("DELETE FROM LibraryAlbums WHERE library_id = ? AND release_group_id = ?").run(libraryId, albumId);
+    db.prepare("DELETE FROM AcquisitionPlans WHERE library_id = ? AND edition_id = ?").run(libraryId, editionId);
+  }
 });

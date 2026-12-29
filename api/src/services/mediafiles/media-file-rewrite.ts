@@ -65,6 +65,79 @@ async function rewriteMediaCopyUnlocked(
   }
 }
 
+export function fsyncFile(filePath: string): void {
+  const fd = fs.openSync(filePath, "r+");
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Exclusively create filePath, write all bytes, and fsync; removes filePath on failure. */
+export function writeFileSynced(filePath: string, bytes: Uint8Array, mode = 0o666): void {
+  try {
+    const fd = fs.openSync(filePath, "wx", mode);
+    try {
+      let offset = 0;
+      while (offset < bytes.byteLength) {
+        const written = fs.writeSync(fd, bytes, offset, bytes.byteLength - offset);
+        if (written <= 0) {
+          throw new Error("Short write while flushing atomic temporary file");
+        }
+        offset += written;
+      }
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (error) {
+    fs.rmSync(filePath, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Atomically write content to outputPath via a sibling temporary file matching
+ * isMediaRewriteTemporaryName, fsyncing both file and parent directory. On any
+ * failure before rename completes, the temporary file is removed and the
+ * existing outputPath remains intact. Preserves existing file mode when
+ * overwriting a regular file unless options.mode is provided.
+ */
+export function writeFileAtomic(
+  outputPath: string,
+  content: string | Uint8Array,
+  options?: { encoding?: BufferEncoding; mode?: number },
+): void {
+  const dir = path.dirname(outputPath);
+  fs.mkdirSync(dir, { recursive: true });
+  let targetMode = options?.mode;
+  if (targetMode === undefined) {
+    try {
+      const existing = fs.statSync(outputPath);
+      if (existing.isFile()) targetMode = existing.mode;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  const bytes = typeof content === "string"
+    ? Buffer.from(content, options?.encoding ?? "utf8")
+    : content;
+  const tempPath = mediaRewritePath(outputPath, "rewrite");
+  let committed = false;
+  try {
+    writeFileSynced(tempPath, bytes, 0o666);
+    if (targetMode !== undefined) {
+      fs.chmodSync(tempPath, targetMode);
+    }
+    fs.renameSync(tempPath, outputPath);
+    committed = true;
+    fsyncDirectory(dir);
+  } finally {
+    if (!committed) fs.rmSync(tempPath, { force: true });
+  }
+}
+
 /**
  * Atomically copy a file to destinationPath via a sibling temporary file
  * matching isMediaRewriteTemporaryName, verifying byte size and fsyncing
@@ -83,8 +156,7 @@ export function copyFileAtomicVerified(sourcePath: string, destinationPath: stri
         `Cross-device copy size mismatch for ${destinationPath}: expected ${sourceStat.size}, got ${tempStat.size}`,
       );
     }
-    const fd = fs.openSync(tempPath, "r+");
-    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fsyncFile(tempPath);
     fs.renameSync(tempPath, destinationPath);
     fsyncDirectory(destDir);
   } finally {
@@ -105,9 +177,8 @@ export function replaceMediaFile(originalPath: string, preparedPath: string): vo
   if (!source.isFile() || !replacement.isFile() || replacement.size === 0) {
     throw new Error("Media replacement requires an existing original and a nonempty prepared file");
   }
+  fsyncFile(prepared);
   fs.chmodSync(prepared, source.mode);
-  const fd = fs.openSync(prepared, "r+");
-  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(prepared, original);
   fsyncDirectory(path.dirname(original));
   libraryFoldersChanged(path.dirname(original));

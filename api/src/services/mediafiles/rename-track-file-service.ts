@@ -2,7 +2,8 @@ import fs from "fs";
 import path from "path";
 import { createHash } from "node:crypto";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { withAlbumFolders, withHddIoPermit } from "../commands/disk-admission.js";
+import { currentDiskAdmissionCommandId, withAlbumFolders, withHddIoPermit } from "../commands/disk-admission.js";
+import { withMediaFileLocks } from "./media-file-lock.js";
 import { Config } from "../config/config.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { currentRenamePath, renamePathsMatch, resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
@@ -638,7 +639,6 @@ export class RenameTrackFileService {
       let pendingMove: RenamePhysicalMove | null = null;
       let pendingDeletion: StagedRenameDeletion | null = null;
       let pendingIntent: string | null = null;
-      let releaseFileLocks: (() => void) | undefined;
       try {
         const row = rowMap.get(id);
         if (!row) {
@@ -666,90 +666,102 @@ export class RenameTrackFileService {
         const decoded = decodeSyntheticId(id);
         const tableName = decoded.tableName;
         const idCol = tableIdColumn(tableName);
+        const renameMeta = {
+          role: "rename" as const,
+          commandId: currentDiskAdmissionCommandId(),
+          reason: "rename file",
+        };
+        const renameFolders = [path.dirname(resolvedFilePath), path.dirname(expectedPath)];
 
         // Checked before the same-path skip. Windows comparison folds case, so
         // a case-only difference would otherwise be stored and never renamed.
         if (resolvedFilePath !== expectedPath
           && pathsDifferOnlyByCase(resolvedFilePath, expectedPath)
           && sameDirectoryEntry(resolvedFilePath, expectedPath)) {
-          releaseFileLocks = await acquireMediaFileLocks([resolvedFilePath, expectedPath]);
-          // A case-insensitive mount already has one directory entry. A second
-          // row that stores the canonical spelling owns that path. Updating this
-          // row onto it fails the unique index, so drop the stale registration
-          // and keep the file.
-          const occupant = db.prepare(`
-            SELECT ${idCol} AS id
-            FROM ${tableName}
-            WHERE ${idCol} != ? AND file_path = ?
-          `).get(decoded.id, expectedPath) as { id: number } | undefined;
-          renameToCanonicalCase(resolvedFilePath, expectedPath);
-          libraryFoldersChanged(path.dirname(expectedPath));
-          if (occupant) {
-            if (tableName === "MetadataFiles") {
+          await withAlbumFolders(renameFolders, renameMeta, async () => {
+            // A case-insensitive mount already has one directory entry. A second
+            // row that stores the canonical spelling owns that path. Updating this
+            // row onto it fails the unique index, so drop the stale registration
+            // and keep the file.
+            const occupant = db.prepare(`
+              SELECT ${idCol} AS id
+              FROM ${tableName}
+              WHERE ${idCol} != ? AND file_path = ?
+            `).get(decoded.id, expectedPath) as { id: number } | undefined;
+            const stats = await withHddIoPermit(renameMeta, () => withMediaFileLocks(
+              [resolvedFilePath, expectedPath],
+              async () => {
+                renameToCanonicalCase(resolvedFilePath, expectedPath);
+                libraryFoldersChanged(path.dirname(expectedPath));
+                return occupant ? null : fs.statSync(expectedPath);
+              },
+            ));
+            if (occupant) {
+              if (tableName === "MetadataFiles") {
+                dbUpdates.push({
+                  sql: `UPDATE ArtworkLibraryLinks
+                    SET metadata_file_id = ?
+                    WHERE metadata_file_id = ?
+                      AND NOT EXISTS (
+                        SELECT 1 FROM ArtworkLibraryLinks keeper
+                        WHERE keeper.metadata_file_id = ?
+                          AND keeper.cover_entity = ArtworkLibraryLinks.cover_entity
+                          AND keeper.entity_id = ArtworkLibraryLinks.entity_id
+                          AND keeper.cover_type = ArtworkLibraryLinks.cover_type
+                          AND keeper.file_path = ArtworkLibraryLinks.file_path
+                      )`,
+                  args: [occupant.id, decoded.id, occupant.id],
+                });
+              }
               dbUpdates.push({
-                sql: `UPDATE ArtworkLibraryLinks
-                  SET metadata_file_id = ?
-                  WHERE metadata_file_id = ?
-                    AND NOT EXISTS (
-                      SELECT 1 FROM ArtworkLibraryLinks keeper
-                      WHERE keeper.metadata_file_id = ?
-                        AND keeper.cover_entity = ArtworkLibraryLinks.cover_entity
-                        AND keeper.entity_id = ArtworkLibraryLinks.entity_id
-                        AND keeper.cover_type = ArtworkLibraryLinks.cover_type
-                        AND keeper.file_path = ArtworkLibraryLinks.file_path
-                    )`,
-                args: [occupant.id, decoded.id, occupant.id],
+                sql: `DELETE FROM ${tableName} WHERE ${idCol} = ?`,
+                args: [decoded.id],
+              });
+              historyEvents.push({
+                artistId: row.artist_metadata_id,
+                albumId: row.album_id,
+                mediaId: row.media_id,
+                libraryFileId: row.id,
+                eventType: HISTORY_EVENT_TYPES.TrackFileRenamed,
+                data: { fromPath: resolvedFilePath, toPath: expectedPath, fileType: row.file_type, reason: "case-only-duplicate" },
+              });
+              await commitRenameRecords(dbUpdates, historyEvents);
+              result.renamed++;
+              return;
+            }
+            const root = resolveLibraryRootPath(null, expectedPath)
+              || resolveLibraryRootPath(row.library_root, resolvedFilePath)
+              || path.dirname(expectedPath);
+            const relativePath = root ? path.relative(root, expectedPath) : path.basename(expectedPath);
+            const extension = path.extname(expectedPath).replace(".", "");
+            if (tableName === "TrackFiles") {
+              dbUpdates.push({
+                sql: `UPDATE TrackFiles
+                  SET file_path = ?, relative_path = ?, library_root = ?, filename = ?, extension = ?,
+                      expected_path = ?, needs_rename = 0, modified_at = ?, verified_at = CURRENT_TIMESTAMP
+                  WHERE id = ?`,
+                args: [expectedPath, relativePath, root, path.basename(expectedPath), extension, expectedPath, stats!.mtime.toISOString(), decoded.id],
+              });
+            } else {
+              dbUpdates.push({
+                sql: `UPDATE ${tableName}
+                  SET file_path = ?, relative_path = ?, library_root = ?, extension = ?,
+                      expected_path = ?, needs_rename = 0, last_updated = CURRENT_TIMESTAMP
+                  WHERE ${idCol} = ?`,
+                args: [expectedPath, relativePath, root, extension, expectedPath, decoded.id],
               });
             }
-            dbUpdates.push({
-              sql: `DELETE FROM ${tableName} WHERE ${idCol} = ?`,
-              args: [decoded.id],
-            });
             historyEvents.push({
               artistId: row.artist_metadata_id,
               albumId: row.album_id,
               mediaId: row.media_id,
               libraryFileId: row.id,
               eventType: HISTORY_EVENT_TYPES.TrackFileRenamed,
-              data: { fromPath: resolvedFilePath, toPath: expectedPath, fileType: row.file_type, reason: "case-only-duplicate" },
+              data: { fromPath: resolvedFilePath, toPath: expectedPath, fileType: row.file_type, reason: "case-only" },
             });
             await commitRenameRecords(dbUpdates, historyEvents);
             result.renamed++;
-            continue;
-          }
-          const root = resolveLibraryRootPath(null, expectedPath)
-            || resolveLibraryRootPath(row.library_root, resolvedFilePath)
-            || path.dirname(expectedPath);
-          const relativePath = root ? path.relative(root, expectedPath) : path.basename(expectedPath);
-          const extension = path.extname(expectedPath).replace(".", "");
-          const stats = fs.statSync(expectedPath);
-          if (tableName === "TrackFiles") {
-            dbUpdates.push({
-              sql: `UPDATE TrackFiles
-                SET file_path = ?, relative_path = ?, library_root = ?, filename = ?, extension = ?,
-                    expected_path = ?, needs_rename = 0, modified_at = ?, verified_at = CURRENT_TIMESTAMP
-                WHERE id = ?`,
-              args: [expectedPath, relativePath, root, path.basename(expectedPath), extension, expectedPath, stats.mtime.toISOString(), decoded.id],
-            });
-          } else {
-            dbUpdates.push({
-              sql: `UPDATE ${tableName}
-                SET file_path = ?, relative_path = ?, library_root = ?, extension = ?,
-                    expected_path = ?, needs_rename = 0, last_updated = CURRENT_TIMESTAMP
-                WHERE ${idCol} = ?`,
-              args: [expectedPath, relativePath, root, extension, expectedPath, decoded.id],
-            });
-          }
-          historyEvents.push({
-            artistId: row.artist_metadata_id,
-            albumId: row.album_id,
-            mediaId: row.media_id,
-            libraryFileId: row.id,
-            eventType: HISTORY_EVENT_TYPES.TrackFileRenamed,
-            data: { fromPath: resolvedFilePath, toPath: expectedPath, fileType: row.file_type, reason: "case-only" },
           });
-          await commitRenameRecords(dbUpdates, historyEvents);
-          result.renamed++;
           continue;
         }
 
@@ -764,8 +776,10 @@ export class RenameTrackFileService {
           continue;
         }
 
-        releaseFileLocks = await acquireMediaFileLocks([resolvedFilePath, expectedPath]);
-
+        // Acquire folder admission outside the journal move so lock order
+        // stays albumFolderLock -> hddIoPermit -> mediaFileLock (never inverted).
+        await withAlbumFolders(renameFolders, renameMeta, async () => {
+        try {
         const dbConflict = db.prepare(`
           SELECT ${idCol} AS id
           FROM ${tableName}
@@ -828,7 +842,7 @@ export class RenameTrackFileService {
           // old edition. Different lyric text is not deleted here.
           const identicalLeftover = tableName !== "TrackFiles" && fsConflict && !staysWithAudio && bytesMatch;
           if (audioProof || (duplicateOfSameScope && fsConflict && bytesMatch) || identicalLeftover) {
-            pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, null);
+            pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, null, { liveOwner: true });
             const stagedPath = await FileMutationJournal.move(pendingIntent);
             // Admission may have yielded since the first comparison. Verify the
             // actual staged bytes and retain witnesses through the DB commit.
@@ -885,8 +899,9 @@ export class RenameTrackFileService {
             pendingDeletion = null;
             result.renamed++;
             await FileMutationJournal.recoverOne(pendingIntent!);
+            FileMutationJournal.releaseLiveOwner(pendingIntent!);
             pendingIntent = null;
-            continue;
+            return;
           }
 
           // Different lyric text stays. When its old folder no longer has
@@ -905,7 +920,7 @@ export class RenameTrackFileService {
               }
             }
             if (alternate) {
-              pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, alternate);
+              pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, alternate, { liveOwner: true });
               await FileMutationJournal.move(pendingIntent);
               const root = resolveLibraryRootPath(null, alternate)
                 || resolveLibraryRootPath(row.library_root, resolvedFilePath)
@@ -936,8 +951,9 @@ export class RenameTrackFileService {
               pendingMove = null;
               result.renamed++;
               await FileMutationJournal.recoverOne(pendingIntent);
+              FileMutationJournal.releaseLiveOwner(pendingIntent);
               pendingIntent = null;
-              continue;
+              return;
             }
           }
 
@@ -951,7 +967,7 @@ export class RenameTrackFileService {
             });
             await commitRenameRecords(dbUpdates, historyEvents);
             result.skipped++;
-            continue;
+            return;
           }
 
           dbUpdates.push({
@@ -960,10 +976,10 @@ export class RenameTrackFileService {
           });
           await commitRenameRecords(dbUpdates, historyEvents);
           result.conflicts++;
-          continue;
+          return;
         }
 
-        pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, expectedPath);
+        pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, expectedPath, { liveOwner: true });
         await FileMutationJournal.move(pendingIntent);
         pendingMove = {
           sourcePath: resolvedFilePath,
@@ -1039,23 +1055,33 @@ export class RenameTrackFileService {
         pendingMove = null;
         result.renamed++;
         await FileMutationJournal.recoverOne(pendingIntent);
+        FileMutationJournal.releaseLiveOwner(pendingIntent);
         pendingIntent = null;
-      } catch (error) {
-        const rollbackErrors: string[] = [];
-        if (pendingIntent) {
-          try { await FileMutationJournal.recoverOne(pendingIntent); }
-          catch (recoveryError) { rollbackErrors.push(recoveryError instanceof Error ? recoveryError.message : String(recoveryError)); }
+        } catch (error) {
+          const rollbackErrors: string[] = [];
+          if (pendingIntent) {
+            try { await FileMutationJournal.recoverOne(pendingIntent); }
+            catch (recoveryError) { rollbackErrors.push(recoveryError instanceof Error ? recoveryError.message : String(recoveryError)); }
+          }
+          const message = error instanceof Error ? error.message : String(error);
+          result.errors.push({
+            id,
+            error: rollbackErrors.length === 0
+              ? message
+              : `${message}; filesystem rollback failed: ${rollbackErrors.join("; ")}`,
+          });
+        } finally {
+          if (pendingIntent) {
+            FileMutationJournal.releaseLiveOwner(pendingIntent);
+            pendingIntent = null;
+          }
         }
-        const message = error instanceof Error ? error.message : String(error);
-        result.errors.push({
-          id,
-          error: rollbackErrors.length === 0
-            ? message
-            : `${message}; filesystem rollback failed: ${rollbackErrors.join("; ")}`,
         });
-        if (FileMutationJournal.hasPending()) break;
-      } finally {
-        releaseFileLocks?.();
+        if (FileMutationJournal.hasPending({ ignoreLiveOwners: true })) break;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        result.errors.push({ id, error: message });
+        if (FileMutationJournal.hasPending({ ignoreLiveOwners: true })) break;
       }
       await yieldRenameLoop();
     }
@@ -1323,7 +1349,11 @@ export class RenameTrackFileService {
       }, pathCache).expectedPath;
       if (!expectedPath) return;
 
-      const renameMeta = { role: "rename" as const, commandId: 0, reason: "rename sidecar copy" };
+      const renameMeta = {
+        role: "rename" as const,
+        commandId: currentDiskAdmissionCommandId(),
+        reason: "rename sidecar copy",
+      };
       await withAlbumFolders([path.dirname(sourcePath), path.dirname(expectedPath)], renameMeta, async () => {
       if (normalizeResolvedPath(sourcePath) !== normalizeResolvedPath(expectedPath) && !fs.existsSync(expectedPath)) {
         await withHddIoPermit(renameMeta, async () => {
@@ -1494,4 +1524,3 @@ export class RenameTrackFileService {
   }
 
 }
-import { acquireMediaFileLocks } from "./media-file-lock.js";

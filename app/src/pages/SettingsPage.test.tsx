@@ -63,21 +63,58 @@ it("puts a switch back when the server refuses the change", async () => {
 });
 
 it.each([
-  { recycleBinDays: 0, kept: 30 },
-  { recycleBinDays: 7, kept: 7 },
-])("shows what goes before it starts removing unmonitored files, and keeps them $kept days", async ({ recycleBinDays, kept }) => {
+  { recycleBinDays: 0, text: /3 files in 2 folders would be removed with their covers and lyrics, 3\.0 MB in total\. They are permanently deleted at once and can't be brought back\./ },
+  { recycleBinDays: 7, text: /3 files in 2 folders would be removed with their covers and lyrics, 3\.0 MB in total\. They stay in the recycle folder for 7 days\./ },
+])("shows what goes before it starts removing unmonitored files without overriding recycleBinDays=$recycleBinDays", async ({ recycleBinDays, text }) => {
   vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: { ...monitoring, recycleBinDays } });
   const preview = { files: 3, bytes: 3 * 1024 * 1024, movedFiles: 1, folderCount: 2, folders: [{ path: "/music/Hits", files: 2, bytes: 2 * 1024 * 1024 }] };
   vi.spyOn(api, "getUnmonitoredFilesPreview").mockResolvedValue(preview);
   const save = vi.spyOn(api, "updateMonitoringConfig").mockResolvedValue({} as never);
   renderSettings("/settings/monitoring");
   fireEvent.click(await screen.findByRole("switch", { name: "Remove unmonitored files" }));
-  expect(await screen.findByText(new RegExp(`3 files in 2 folders would be removed with their covers and lyrics, 3\\.0 MB in total\\. They stay in the recycle folder for ${kept} days`))).toBeInTheDocument();
+  expect(await screen.findByText(text)).toBeInTheDocument();
   expect(screen.getByText("/music/Hits")).toBeInTheDocument();
   expect(screen.getByText("And 1 more folder.")).toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
-  expect(save).toHaveBeenCalledWith({ removeUnmonitoredFiles: true, recycleBinDays: kept });
+  expect(save).toHaveBeenCalledWith({ removeUnmonitoredFiles: true });
+});
+
+it("explains immediate permanent deletion when preview is empty and recycle bin is off", async () => {
+  vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: { ...monitoring, recycleBinDays: 0 } });
+  vi.spyOn(api, "getUnmonitoredFilesPreview").mockResolvedValue({ files: 0, bytes: 0, movedFiles: 0, folderCount: 0, folders: [] });
+  renderSettings("/settings/monitoring");
+  fireEvent.click(await screen.findByRole("switch", { name: "Remove unmonitored files" }));
+  expect(await screen.findByText(/Nothing would be removed now\. Files removed later are permanently deleted at once and can't be brought back\./)).toBeInTheDocument();
+  expect(screen.queryByText(/0 days/i)).toBeNull();
+});
+
+it("toggles the recycle bin explicitly and reveals retention days and custom folder when enabled", async () => {
+  const status = vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: { ...monitoring, recycleBinDays: 0, recycleBinPath: "" } });
+  const save = vi.spyOn(api, "updateMonitoringConfig").mockImplementation(async (updates) => {
+    const next = { ...monitoring, recycleBinDays: 0, recycleBinPath: "", ...updates };
+    status.mockResolvedValue({ running: true, checking: false, config: next });
+    return { success: true, config: next };
+  });
+  renderSettings("/settings/monitoring");
+
+  const toggle = await screen.findByRole("switch", { name: "Use recycle bin" });
+  expect(toggle).not.toBeChecked();
+  expect(screen.queryByRole("spinbutton", { name: "Recycle bin cleanup (days)" })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Recycle bin folder" })).toBeNull();
+
+  fireEvent.click(toggle);
+  expect(save).toHaveBeenCalledWith({ recycleBinDays: 14 });
+  const days = await screen.findByRole("spinbutton", { name: "Recycle bin cleanup (days)" });
+  expect(days).toHaveValue("14");
+  const folder = screen.getByRole("textbox", { name: "Recycle bin folder" });
+  fireEvent.change(folder, { target: { value: "/trash/discogenius" } });
+  fireEvent.blur(folder);
+  expect(save).toHaveBeenCalledWith({ recycleBinPath: "/trash/discogenius" });
+
+  fireEvent.click(screen.getByRole("switch", { name: "Use recycle bin" }));
+  expect(save).toHaveBeenCalledWith({ recycleBinDays: 0 });
+  await waitFor(() => expect(screen.queryByRole("spinbutton", { name: "Recycle bin cleanup (days)" })).toBeNull());
 });
 
 it("goes to the list for a category that does not exist", async () => {
@@ -89,7 +126,7 @@ it("goes to the list for a category that does not exist", async () => {
 it.each([
   ["media-management", "textbox", "Music"],
   ["metadata", "combobox", "Write tags"],
-  ["metadata-source", "radio", /Online catalog/],
+  ["metadata-source", "radio", /MusicBrainz metadata through Servarr/],
   ["audio-quality", "radiogroup", "Audio quality"],
   ["music-videos", "checkbox", "Lyric"],
   ["curation", "switch", "Remove duplicates"],
@@ -114,3 +151,15 @@ it.each([
   expect(await screen.findByRole(role, { name })).toBeInTheDocument();
   expect((await axe.run(screen.getByTestId("settings-layout"), { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
 }, 30_000);
+
+it("names both metadata modes clearly and moves host transport details into a help popover", async () => {
+  vi.spyOn(api, "getCatalogConfig").mockResolvedValue({ source: "musicbrainz", musicbrainz_host: "192.168.1.100" } as never);
+  renderSettings("/settings/metadata-source");
+
+  expect(await screen.findByRole("radio", { name: /MusicBrainz metadata through Servarr/ })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: /Local MusicBrainz database/ })).toBeInTheDocument();
+  expect(screen.queryByText(/ports 5432 and 5000/)).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "About MusicBrainz host" }));
+  expect(await screen.findByText(/ports 5432 and 5000/)).toBeInTheDocument();
+});

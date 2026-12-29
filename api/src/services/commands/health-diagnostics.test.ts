@@ -186,7 +186,7 @@ test("a backup with foreign-key violations is unhealthy and keeps every older ba
 
   const { backupPath } = await runBackup();
   const kept = fs.readdirSync(backupsDir).filter((name) => name.endsWith(".db"));
-  assert.equal(kept.length, 7);
+  assert.equal(kept.length, 3);
   assert.ok(kept.includes(path.basename(backupPath)));
   assert.ok(!kept.includes(older[0]));
 });
@@ -236,7 +236,8 @@ test("a backup finishes while other connections keep writing", async () => {
   }
 });
 
-test("bounded diagnostics flag aging work, failed imports, and overdue tasks", () => {
+test("bounded diagnostics flag aging work, failed imports, and overdue tasks", async () => {
+  const { setBackgroundWorkPaused } = await import("./runtime-control.js");
   dbModule.db.prepare(`
     INSERT INTO commands (
       name, payload, status, priority, created_at, completed_at, updated_at
@@ -275,7 +276,14 @@ test("bounded diagnostics flag aging work, failed imports, and overdue tasks", (
     assert.equal(snapshot.subsystems.imports.details?.failedLast7Days, 1);
     assert.match(snapshot.subsystems.imports.message, /1 failed in the last 7 days/);
     assert.equal(snapshot.subsystems.scheduledTasks.status, "warning");
+
+    setBackgroundWorkPaused(true);
+    const paused = healthModule.collectHealthDiagnosticsSnapshot();
+    assert.equal(paused.subsystems.commandQueue.status, "ok", "a pause the user chose is no fault");
+    assert.match(paused.subsystems.commandQueue.message, /^Tasks are paused: 1 waiting/);
+    assert.equal(paused.subsystems.scheduledTasks.status, "ok");
   } finally {
+    setBackgroundWorkPaused(false);
     delete process.env.DISCOGENIUS_QUEUE_AGE_WARNING_MS;
     delete process.env.DISCOGENIUS_QUEUE_AGE_ERROR_MS;
   }
@@ -521,4 +529,107 @@ test("polled health reuses one snapshot for ten seconds, then collects a fresh o
   const refreshed = await healthModule.getRecentHealthDiagnosticsSnapshot();
   assert.notEqual(refreshed, first);
   assert.ok(Date.parse(refreshed.checkedAt) > Date.parse(first.checkedAt));
+});
+
+test("damaged TrackFiles emit one files.damaged warning without making health unhealthy", async () => {
+  const { getConfigSection, updateConfig } = await import("../config/config.js");
+  healthModule.recordDatabaseIntegrity({ quickCheck: ["ok"], foreignKeyViolationCount: 0, foreignKeySample: [] }, 1);
+  const prevUpgrade = getConfigSection("quality").upgrade_existing_files;
+  const insert = dbModule.db.prepare(`
+    INSERT INTO TrackFiles (
+      library_slot, file_path, relative_path, library_root, filename, extension, file_type, damage_reason
+    ) VALUES ('stereo', ?, ?, '/music', ?, 'flac', 'track', ?)
+  `);
+  try {
+    assert.equal(healthModule.collectHealthDiagnosticsSnapshot().issues.some((item) => item.scope === "files.damaged"), false);
+
+    updateConfig("quality", { upgrade_existing_files: false });
+    insert.run("/music/damaged-1.flac", "damaged-1.flac", "damaged-1.flac", "ffmpeg alac decode failed");
+    const single = healthModule.collectHealthDiagnosticsSnapshot();
+    const singleIssue = single.issues.filter((item) => item.scope === "files.damaged");
+    assert.equal(singleIssue.length, 1);
+    assert.equal(singleIssue[0].status, "warning");
+    assert.equal(singleIssue[0].details?.count, 1);
+    assert.match(singleIssue[0].message, /One library file is damaged.*Turn on Upgrade existing files/i);
+    assert.notEqual(single.status, "unhealthy");
+
+    updateConfig("quality", { upgrade_existing_files: true });
+    insert.run("/music/damaged-2.flac", "damaged-2.flac", "damaged-2.flac", "invalid audio frame");
+    const plural = healthModule.collectHealthDiagnosticsSnapshot();
+    const pluralIssue = plural.issues.filter((item) => item.scope === "files.damaged");
+    assert.equal(pluralIssue.length, 1);
+    assert.equal(pluralIssue[0].status, "warning");
+    assert.equal(pluralIssue[0].details?.count, 2);
+    assert.match(pluralIssue[0].message, /2 library files are damaged.*Check upgrades will replace them/i);
+  } finally {
+    updateConfig("quality", { upgrade_existing_files: prevUpgrade });
+    dbModule.db.prepare("DELETE FROM TrackFiles WHERE file_path IN ('/music/damaged-1.flac', '/music/damaged-2.flac')").run();
+  }
+});
+
+test("single 7-day superseded-album pass keeps exact 24h and 7d failure parity without querying twice", async () => {
+  const Database = (await import("better-sqlite3")).default;
+  healthModule.recordDatabaseIntegrity({ quickCheck: ["ok"], foreignKeyViolationCount: 0, foreignKeySample: [] }, 1);
+
+  dbModule.db.prepare(`
+    INSERT INTO commands (
+      name, ref_id, payload, status, priority, created_at, completed_at, updated_at
+    ) VALUES
+      -- Failed 3 days ago, superseded 2 days ago: excluded from both 7d and 24h
+      (
+        'DownloadAlbum', 'p:old-fail',
+        '{"releaseGroupMbid":"rg-old","libraryId":1,"downloadState":{"state":"importFailed"}}',
+        'failed', 0, datetime('now', '-3 days'), datetime('now', '-3 days'), datetime('now', '-3 days')
+      ),
+      (
+        'DownloadAlbum', 'p:old-done',
+        '{"releaseGroupMbid":"rg-old","libraryId":1,"downloadState":{"state":"completed"}}',
+        'completed', 0, datetime('now', '-2 days'), datetime('now', '-2 days'), datetime('now', '-2 days')
+      ),
+      -- Failed 3 days ago, NOT superseded: counted in 7d only (not 24h)
+      (
+        'DownloadAlbum', 'p:old-open',
+        '{"releaseGroupMbid":"rg-old-open","libraryId":1,"downloadState":{"state":"importFailed"}}',
+        'failed', 0, datetime('now', '-3 days'), datetime('now', '-3 days'), datetime('now', '-3 days')
+      ),
+      -- Failed 2 hours ago, superseded 1 hour ago: excluded from both 24h and 7d
+      (
+        'DownloadAlbum', 'p:recent-fail',
+        '{"albumId":"42","libraryId":1,"downloadState":{"state":"importFailed"}}',
+        'failed', 0, datetime('now', '-2 hours'), datetime('now', '-2 hours'), datetime('now', '-2 hours')
+      ),
+      (
+        'DownloadAlbum', 'p:recent-done',
+        '{"releaseGroupMbid":"rg-recent","albumId":"42","libraryId":1,"downloadState":{"state":"completed"}}',
+        'completed', 0, datetime('now', '-1 hour'), datetime('now', '-1 hour'), datetime('now', '-1 hour')
+      ),
+      -- Failed 30 minutes ago, NOT superseded: counted in both 24h and 7d
+      (
+        'DownloadAlbum', 'p:recent-open',
+        '{"releaseGroupMbid":"rg-recent-open","libraryId":1,"downloadState":{"state":"importFailed"}}',
+        'failed', 0, datetime('now', '-30 minutes'), datetime('now', '-30 minutes'), datetime('now', '-30 minutes')
+      ),
+      -- Malformed JSON must not throw on insert or health collection
+      (
+        'DownloadAlbum', 'p:malformed',
+        '{broken-json',
+        'failed', 0, datetime('now', '-15 minutes'), datetime('now', '-15 minutes'), datetime('now', '-15 minutes')
+      )
+  `).run();
+
+  let outcomeQueries = 0;
+  const origPrepare = Database.prototype.prepare;
+  Database.prototype.prepare = function (this: InstanceType<typeof Database>, source: string) {
+    if (/INDEXED BY idx_commands_album_outcome\b/.test(source)) outcomeQueries += 1;
+    return origPrepare.call(this, source);
+  } as typeof origPrepare;
+
+  try {
+    const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
+    assert.equal(snapshot.subsystems.commandQueue.details?.failedLast24h, 1);
+    assert.equal(snapshot.subsystems.imports.details?.failedLast7Days, 2);
+    assert.equal(outcomeQueries, 2, `expected one 7d superseded pass (2 queries), got ${outcomeQueries}`);
+  } finally {
+    Database.prototype.prepare = origPrepare;
+  }
 });

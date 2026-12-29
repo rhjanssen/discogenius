@@ -8,13 +8,9 @@ import { SharedRead } from "../utils/shared-read.js";
 import {
   getMonitoringStatus,
   updateMonitoringConfig,
-  startMonitoring,
-  stopMonitoring,
   queueMonitoringCyclePass,
   queueMetadataRefreshPass,
   queueCurationPass,
-  queueDownloadMissingPass,
-  queueCheckUpgradesPass,
 } from "../services/commands/scheduler.js";
 
 const router = Router();
@@ -45,6 +41,7 @@ router.get("/status", (_, res) => {
         monitorNewArtists: status.config.monitor_new_artists,
         removeUnmonitoredFiles: status.config.remove_unmonitored_files,
         recycleBinDays: status.config.recycle_bin_days,
+        recycleBinPath: status.config.recycle_bin_path,
         removeStrayFiles: status.config.remove_stray_files,
         lastCheckTimestamp: status.config.lastCheckTimestamp,
         checkInProgress: status.config.checkInProgress,
@@ -76,6 +73,7 @@ router.post("/config", async (req, res) => {
       monitorNewArtists: currentStatus.config.monitor_new_artists,
       removeUnmonitoredFiles: currentStatus.config.remove_unmonitored_files,
       recycleBinDays: currentStatus.config.recycle_bin_days,
+      recycleBinPath: currentStatus.config.recycle_bin_path,
       removeStrayFiles: currentStatus.config.remove_stray_files,
       lastCheckTimestamp: currentStatus.config.lastCheckTimestamp ?? undefined,
       checkInProgress: currentStatus.config.checkInProgress,
@@ -86,6 +84,7 @@ router.post("/config", async (req, res) => {
     if ("monitorNewArtists" in validatedUpdates) updates.monitor_new_artists = validatedUpdates.monitorNewArtists;
     if ("removeUnmonitoredFiles" in validatedUpdates) updates.remove_unmonitored_files = validatedUpdates.removeUnmonitoredFiles;
     if ("recycleBinDays" in validatedUpdates) updates.recycle_bin_days = validatedUpdates.recycleBinDays;
+    if ("recycleBinPath" in validatedUpdates) updates.recycle_bin_path = validatedUpdates.recycleBinPath;
     if ("removeStrayFiles" in validatedUpdates) updates.remove_stray_files = validatedUpdates.removeStrayFiles;
 
     const config = await runMonitoringUserWrite(() => updateMonitoringConfig(updates));
@@ -96,6 +95,7 @@ router.post("/config", async (req, res) => {
       monitorNewArtists: config.monitor_new_artists,
       removeUnmonitoredFiles: config.remove_unmonitored_files,
       recycleBinDays: config.recycle_bin_days,
+      recycleBinPath: config.recycle_bin_path,
       removeStrayFiles: config.remove_stray_files,
       lastCheckTimestamp: config.lastCheckTimestamp,
       checkInProgress: config.checkInProgress,
@@ -103,26 +103,6 @@ router.post("/config", async (req, res) => {
     };
 
     res.json({ success: true, config: response });
-  } catch (error: any) {
-    res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });
-  }
-});
-
-// Start monitoring
-router.post("/start", async (_, res) => {
-  try {
-    await runMonitoringUserWrite(() => startMonitoring());
-    res.json({ success: true, message: "Monitoring started" });
-  } catch (error: any) {
-    res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });
-  }
-});
-
-// Stop monitoring
-router.post("/stop", async (_, res) => {
-  try {
-    await runMonitoringUserWrite(() => stopMonitoring());
-    res.json({ success: true, message: "Monitoring stopped" });
   } catch (error: any) {
     res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });
   }
@@ -174,43 +154,6 @@ router.post("/trigger-all", async (_, res) => {
       success: true,
       commandId,
       message: "Queued a monitoring cycle.",
-    });
-  } catch (error: any) {
-    res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });
-  }
-});
-
-// Queue downloads for all monitored but missing items (manual Wanted search).
-// Monitored artist add already queues a scoped DownloadMissing after CurateArtist.
-router.post("/download-missing", async (_, res) => {
-  try {
-    const commandId = await runMonitoringUserWrite(() =>
-      queueDownloadMissingPass({ trigger: CommandTrigger.Manual }),
-    );
-    res.json({
-      success: true,
-      commandId,
-      message: "Queued a download-missing command.",
-    });
-  } catch (error: any) {
-    res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });
-  }
-});
-
-// Scan library for files that don't meet the current quality settings and queue upgrades
-router.post("/check-upgrades", async (req, res) => {
-  try {
-    const rawProvider = typeof req.body?.provider === "string" ? req.body.provider.trim().toLowerCase() : "";
-    if (rawProvider && !/^[a-z0-9-]{1,40}$/.test(rawProvider)) {
-      return res.status(400).json({ detail: "provider must be a provider id such as youtube-music" });
-    }
-    const commandId = await runMonitoringUserWrite(() =>
-      queueCheckUpgradesPass({ trigger: CommandTrigger.Manual, ...(rawProvider ? { provider: rawProvider } : {}) }),
-    );
-    res.json({
-      success: true,
-      commandId,
-      message: "Queued an upgrade check command.",
     });
   } catch (error: any) {
     res.status(monitoringMutationHttpStatus(error)).json({ detail: error.message });

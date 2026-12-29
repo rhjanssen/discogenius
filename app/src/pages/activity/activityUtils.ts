@@ -140,7 +140,7 @@ export function formatJobDescription(job: JobLike): string {
             if (subject) {
                 return subject;
             }
-            return detail || "Managed library task";
+            return detail || "Reconcile library folders and sidecars on disk";
         }
         case "RefreshMetadata":
         case "ApplyCuration":
@@ -159,7 +159,7 @@ export function formatJobDescription(job: JobLike): string {
             if (type === "RefreshMetadata") return desc || "MusicBrainz metadata and what the services have";
             if (type === "ApplyCuration") return desc || "Release monitoring and inclusion rules";
             if (type === "DownloadMissing") return summarizeQueuedDownloads(desc) || "Monitored library items";
-            return desc || "Quality profile upgrades";
+            return desc || "Check services for higher-quality downloads";
         }
         case "Housekeeping":
             return "Library maintenance and cleanup";
@@ -172,10 +172,10 @@ export function formatJobDescription(job: JobLike): string {
             return desc || "Moving tracked artist files";
         case "RenameArtist":
         case "RenameFiles":
-            return (job.status !== "queued" && desc) || "Applying the current library naming plan";
+            return (job.status !== "queued" && desc) || "Rename and organize files to match your naming scheme";
         case "RetagArtist":
         case "RetagFiles":
-            return (job.status !== "queued" && desc) || "Applying configured audio metadata tags";
+            return (job.status !== "queued" && desc) || "Write embedded metadata tags to media files";
         default:
             return desc;
     }
@@ -233,6 +233,10 @@ export function matchesActivityFilter(job: any, filter: string): boolean {
                 'ConvertLossless',
                 'BackfillReplayGain',
                 'CheckFlacCompression',
+                'EnrichImportedFiles',
+                'ReconcileLyrics',
+                'ReconcileMediaServers',
+                'SyncMediaServerPlaylists',
             ].includes(type);
         case 'curation':
             return [
@@ -274,4 +278,48 @@ export function getActivityTypeIcon(job: any) {
         return createElement(ArrowSortDownLines24Regular, { style: iconStyle });
     }
     return createElement(ArrowSync24Regular, { style: iconStyle });
+}
+
+export interface ProgressStatusInput {
+    progress?: number | null;
+    current?: number | null;
+    total?: number | null;
+    unit?: string;
+}
+
+export interface ProgressStatusView {
+    /** Defined 0..1 when progress or total is known; undefined renders an indeterminate bar. */
+    barValue: number | undefined;
+    /** Human-readable percentage and/or count text, null when nothing measurable is known yet. */
+    label: string | null;
+}
+
+/**
+ * Shared Activity/Tasks/Queue progress contract:
+ * show rounded percentages only when backed by known progress or total,
+ * durable completed/total counts when available, and indeterminate bars otherwise.
+ */
+export function formatProgressStatus({
+    progress,
+    current,
+    total,
+    unit = "files",
+}: ProgressStatusInput): ProgressStatusView {
+    const hasTotal = typeof total === "number" && Number.isFinite(total) && total > 0;
+    const clampedCurrent = hasTotal && typeof current === "number" && Number.isFinite(current)
+        ? Math.max(0, Math.min(current, total))
+        : null;
+    const rawPercent = typeof progress === "number" && Number.isFinite(progress)
+        ? progress
+        : hasTotal && clampedCurrent !== null
+            ? (clampedCurrent / total) * 100
+            : null;
+    const showPercent = rawPercent !== null && (hasTotal || rawPercent > 0);
+    const roundedPercent = showPercent ? Math.max(0, Math.min(100, Math.round(rawPercent))) : null;
+    const countPart = hasTotal ? `${clampedCurrent ?? "…"}/${total} ${unit}` : null;
+    const parts = [roundedPercent !== null ? `${roundedPercent}%` : null, countPart].filter(Boolean);
+    return {
+        barValue: showPercent ? Math.max(0, Math.min(1, rawPercent / 100)) : undefined,
+        label: parts.length > 0 ? parts.join(" · ") : null,
+    };
 }

@@ -18,6 +18,14 @@ export const VIDEO_DURATION_MATCH_MS = 2_000;
 export const VIDEO_CATALOG_DURATION_MATCH_MS = 8_000;
 
 /**
+ * Fallback catalog-only MB<->YouTube bridge when intro/outro slates differ by
+ * 9-20s (e.g. Bastille "Bad Blood": 3:47 vs 3:34). Requires exact normalized
+ * title, compatible non-live variant, no conflicting cut qualifiers or ISRCs,
+ * and no closer catalog candidate.
+ */
+export const VIDEO_CATALOG_BRIDGE_DURATION_MATCH_MS = 20_000;
+
+/**
  * Wider gate when linking a main/official music video to studio album audio.
  * OMVs routinely run several seconds longer than the stereo cut; the tight
  * video↔video gate would otherwise prefer a same-duration live bootleg.

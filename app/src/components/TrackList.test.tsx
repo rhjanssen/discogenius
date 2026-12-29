@@ -34,3 +34,11 @@ it("shows them as soon as one track has an offer or a file", () => {
     track("2", { files: [{ id: 1, file_type: "track", quality: "LOSSLESS" }] }),
   ])).toEqual(["#", "Title", "Service", "Local files", "Time"]);
 });
+
+it("on a phone a track shows the quality of its file, and without one what the service offers", () => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+  const remoteOffers = [{ slot: "stereo", provider: "tidal", providerTrackId: "5", quality: "HIRES_LOSSLESS" }];
+  headers([track("1", { remoteOffers, files: [{ id: 1, file_type: "track", quality: "LOSSLESS" }] }), track("2", { remoteOffers })]);
+  expect(screen.getAllByLabelText("Library file quality").map((cell) => cell.textContent)).toEqual(["HIGH"]);
+  expect(screen.getAllByLabelText("Quality on the service").map((cell) => cell.textContent)).toEqual(["MAX"]);
+});

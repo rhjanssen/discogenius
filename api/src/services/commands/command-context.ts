@@ -7,7 +7,9 @@ import { isInfrastructureRetrySafe } from "./command-liveness-policy.js";
 import { queueNextMonitoringPass } from "./scheduler.js";
 import { normalizeUnclassifiedRemoteError } from "../../utils/remote-operation-error.js";
 import { CommandContinuation } from "./command-continuation.js";
+import { isBackgroundWorkPaused } from "./runtime-control.js";
 import { AcquisitionPlanInUseError } from "../music/acquisition-plan-ownership.js";
+import { withDiskAdmissionCommand } from "./disk-admission.js";
 
 const SQLITE_BUSY_RETRY_MS = 5_000;
 
@@ -122,6 +124,10 @@ export async function persistCommandOutcome(
         ), "command:context");
         return continued ? "requeued" : false;
     }
+    if (handlerError && job.worker_id && isBackgroundWorkPaused()) {
+        const paused = await withSqliteWriteGate(() => CommandQueueManager.pauseOwnedCommand(job.id, job.worker_id!), "command:context");
+        return paused ? "requeued" : false;
+    }
     if (handlerError instanceof AcquisitionPlanInUseError && job.worker_id && isInfrastructureRetrySafe(job.name)) {
         const deferred = await withSqliteWriteGate(() => CommandQueueManager.continueOwnedCommand(
             job.id, job.worker_id!, {},
@@ -167,7 +173,7 @@ export async function executeCommand(job: CommandModel): Promise<void> {
     try {
         const handler = (commandHandlers as Partial<Record<string, CommandHandler>>)[job.name];
         if (handler) {
-            await handler(job, buildHandlerContext());
+            await withDiskAdmissionCommand(job.id, () => handler(job, buildHandlerContext()));
         } else {
             console.warn(`CommandExecutor picked up unhandled command: ${job.name}`);
         }
@@ -190,6 +196,8 @@ export async function executeCommand(job: CommandModel): Promise<void> {
     }
     if (handlerError instanceof AcquisitionPlanInUseError && outcome === "requeued") {
         console.warn(`[Queue] Deferred command #${job.id}: ${handlerError.message}`);
+    } else if (handlerError && outcome === "requeued" && isBackgroundWorkPaused()) {
+        console.log(`[Queue] Command #${job.id} waits until background tasks are resumed`);
     } else if (handlerError && !(handlerError instanceof CommandContinuation)) {
         console.error(`[Queue] Command #${job.id} failed:`, handlerError);
     }

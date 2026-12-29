@@ -9,16 +9,6 @@ interface PlanIntent {
 
 /** A regenerated plan may replace a waiting plan only within its exact request.
  * Album identity and stereo/spatial slot do not identify a library or edition. */
-export function resolveWaitingAcquisitionPlan(
-  db: Database.Database,
-  planId: number,
-  payload: Record<string, unknown>,
-  provider: string | null,
-): number | null {
-  const result = evaluateWaitingAcquisitionPlan(db, planId, payload, provider);
-  return result.status === "ready" ? result.planId : null;
-}
-
 export function evaluateWaitingAcquisitionPlan(
   db: Database.Database,
   planId: number,
@@ -53,7 +43,24 @@ export function evaluateWaitingAcquisitionPlan(
       AND library.enabled = 1
   `).all(libraryId, releaseMbid, requestedProvider) as Array<{ id: number; state:string }>;
   if (selected.length > 1) return { status: "blocked", reason: "ambiguous_offer" };
-  if (selected.length === 0) return { status: "blocked", reason: "offer_unavailable" };
+  if (selected.length === 0) {
+    const monitored = db.prepare(`
+      SELECT 1
+      FROM LibraryEditions library_edition
+      JOIN AlbumEditions edition ON edition.id = library_edition.edition_id
+      WHERE library_edition.library_id = ? AND edition.mbid = ?
+      LIMIT 1
+    `).get(libraryId, releaseMbid);
+    if (!monitored) return { status: "blocked", reason: "edition_unmonitored" };
+    const superseded = db.prepare(`
+      SELECT 1
+      FROM SelectedAcquisitionPlans plan
+      JOIN AlbumEditions edition ON edition.id = plan.edition_id
+      WHERE plan.library_id = ? AND edition.mbid = ? AND plan.provider != ?
+      LIMIT 1
+    `).get(libraryId, releaseMbid, requestedProvider);
+    return { status: "blocked", reason: superseded ? "offer_superseded" : "offer_unavailable" };
+  }
   if (selected[0].state !== 'current') return { status: "blocked", reason: selected[0].state === 'stale' ? "offer_refresh_required" : "offer_unavailable" };
   return { status: "ready", planId: selected[0].id };
 }

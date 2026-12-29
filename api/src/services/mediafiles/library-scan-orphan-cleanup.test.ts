@@ -133,7 +133,6 @@ function resetRows() {
   db.prepare("DELETE FROM Albums").run();
   db.prepare("DELETE FROM LibraryArtists").run();
   db.prepare("DELETE FROM ArtistMetadata").run();
-  downloadState.invalidateAllDownloadState();
 }
 
 beforeEach(resetRows);
@@ -555,6 +554,31 @@ test("scan re-measures a hi-res ALAC file stored as 16-bit / 1 Hz", {
   assert.equal((await scan.backfillMissingAudioFacts(String(artist.id))).updated, 0, "a healed file is left alone on the next scan");
 });
 
+test("scan measures an Opus file that was stored without a duration", { skip: !hasFfmpeg }, async () => {
+  seedCanonicalArtistGraph();
+  const artist = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid'").get() as { id: number };
+  const filePath = path.join(tempDir, "youtube.opus");
+  const generated = spawnSync("ffmpeg", [
+    "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3", "-ac", "2", "-c:a", "libopus", filePath,
+  ], { windowsHide: true });
+  assert.equal(generated.status, 0, String(generated.stderr || ""));
+  const library = db.prepare("SELECT library_id AS id FROM LibraryAlbums LIMIT 1").get() as { id: number };
+  const track = db.prepare("SELECT id, recording_id FROM Tracks WHERE mbid = 'track-1'").get() as { id: number; recording_id: number };
+  db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, library_id, track_id, recording_id, file_path, relative_path, library_root, filename,
+      extension, file_type, file_class, quality, imported_quality, codec, sample_rate, channels
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'opus', 'track', 'audio', 'HIGH', 'lossy', 'Opus', 48000, 2)
+  `).run(artist.id, library.id, track.id, track.recording_id, filePath, path.basename(filePath), tempDir, path.basename(filePath));
+
+  const scan = DiskScanService as unknown as { backfillMissingAudioFacts(id: string): Promise<{ updated: number }> };
+  await scan.backfillMissingAudioFacts(String(artist.id));
+  const row = db.prepare("SELECT ROUND(duration) AS duration, bitrate > 0 AS bitrate, imported_quality FROM TrackFiles WHERE file_path = ?").get(filePath);
+  assert.deepEqual(row, { duration: 3, bitrate: 1, imported_quality: "lossy" });
+  assert.equal((await scan.backfillMissingAudioFacts(String(artist.id))).updated, 0);
+});
+
 test("scan drops an impossible sample rate it cannot re-measure instead of re-reading it every scan", async () => {
   seedCanonicalArtistGraph();
   const artist = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid'")
@@ -626,8 +650,7 @@ test("orphan removal invalidates the cached album download status (provider-link
   // Row is gone from the file table.
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, 0);
 
-  // Without invalidation this returns the stale cached "1"; the fix must flip it
-  // to 0 with NO manual invalidateAllDownloadState() call.
+  // Download status must reflect the removed TrackFiles row immediately.
   const afterScan = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(afterScan.downloadedTracks, 0);
 });

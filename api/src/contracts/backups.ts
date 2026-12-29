@@ -13,8 +13,10 @@ export interface BackupRestoreContract {
 export interface BackupsContract {
   backups: BackupContract[];
   folder: string;
-  /** How many the weekly backup keeps. */
+  /** How many completed backups retention keeps. */
   kept: number;
+  /** Max age in days; 0 disables age-based pruning. */
+  retentionDays: number;
   running: boolean;
   /** The backup the next start puts back. */
   restore: BackupRestoreContract | null;

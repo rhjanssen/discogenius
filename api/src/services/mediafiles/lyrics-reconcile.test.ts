@@ -46,11 +46,16 @@ function seedTrackFile(filePath: string, editionId: number, n: number): number {
 
 async function runPass(): Promise<{ written: number; removed: number; embedded: number }> {
   const totals = { written: 0, removed: 0, embedded: 0 };
-  for (let ids = reconcile.listPendingLyricsFileIds(0, 100); ids.length > 0; ids = reconcile.listPendingLyricsFileIds(ids[ids.length - 1], 100)) {
-    const counts = await reconcile.reconcileLyricsBatch(ids, meta);
+  let cursor: import("./lyrics-reconcile.js").PendingLyricsCursor | null = null;
+  for (;;) {
+    const page = reconcile.listPendingLyricsFilePage(cursor, 100);
+    if (page.ids.length === 0) break;
+    const counts = await reconcile.reconcileLyricsBatch(page.ids, meta);
     totals.written += counts.written;
     totals.removed += counts.removed;
     totals.embedded += counts.embedded;
+    cursor = page.nextCursor;
+    if (!cursor) break;
   }
   return totals;
 }
@@ -84,7 +89,7 @@ test("lyrics sidecars follow save-lyrics: written from the embedded tag, removed
   assert.equal(fs.existsSync(none.replace(/\.m4a$/, ".txt")) || fs.existsSync(none.replace(/\.m4a$/, ".lrc")), false);
   assert.equal(on.written, 2);
   assert.deepEqual(indexedLyrics(), [plainSidecar, syncedSidecar]);
-  assert.deepEqual(reconcile.listPendingLyricsFileIds(0, 100), [], "every file is stamped");
+  assert.deepEqual(reconcile.listPendingLyricsFilePage(null, 100).ids, [], "every file is stamped");
 
   db.prepare("UPDATE TrackFiles SET lyrics_state = NULL").run();
   const again = await runPass();
@@ -173,4 +178,83 @@ test("a reconcile batch never asks a provider: database-indexed lyrics are used,
   } finally {
     tidal.getLyrics = originalGetLyrics;
   }
+});
+
+test("reconcileLyricsBatch stops between files on cancel and invokes onBeforeFile before each file", async () => {
+  const editionId = (db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get("rel-lyr") as { id: number }).id;
+  const album = path.join(process.env.MUSIC_PATH!, "Lyric Artist", "Cancel Batch Album");
+  const ids = [1, 2, 3].map((n) => {
+    const file = path.join(album, `0${n} - Cancel ${n}.m4a`);
+    appleAlac(file, `Lyrics ${n}`);
+    return seedTrackFile(file, editionId, 10 + n);
+  });
+  settings(true, false);
+
+  let cancelled = false;
+  let beforeCount = 0;
+  const counts = await reconcile.reconcileLyricsBatch(ids, meta, {
+    isCancelled: () => cancelled,
+    onBeforeFile: async () => {
+      beforeCount += 1;
+      if (beforeCount === 2) cancelled = true;
+    },
+  });
+
+  assert.equal(beforeCount, 2, "checks before each file and stops as soon as cancel is raised");
+  assert.equal(counts.written, 1, "only the first file is processed before cancel");
+  const sidecars = [1, 2, 3].map((n) => fs.existsSync(path.join(album, `0${n} - Cancel ${n}.txt`)));
+  assert.deepEqual(sidecars, [true, false, false], "remaining files are untouched after cancel");
+  const stamped = (db.prepare(
+    `SELECT COUNT(*) AS count FROM TrackFiles WHERE id IN (${ids.map(() => "?").join(",")}) AND lyrics_state IS NOT NULL`,
+  ).get(...ids) as { count: number }).count;
+  assert.equal(stamped, 0, "an interrupted batch does not stamp unprocessed rows as reconciled");
+});
+
+test("reconcileLyricsBatch uses chunked lyrics:reconciled writes", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const editionId = (db.prepare("SELECT id FROM AlbumEditions WHERE mbid = ?").get("rel-lyr") as { id: number }).id;
+  const album = path.join(process.env.MUSIC_PATH!, "Lyric Artist", "Chunk Album");
+  const ids: number[] = [];
+  for (let i = 1; i <= 30; i += 1) {
+    const file = path.join(album, `${String(i).padStart(2, "0")} - Track ${i}.m4a`);
+    appleAlac(file, "Line");
+    ids.push(seedTrackFile(file, editionId, 100 + i));
+  }
+
+  settings(true, false);
+  captureSqliteWriteLockLabels(true);
+  try {
+    await reconcile.reconcileLyricsBatch(ids, meta);
+    const labels = takeSqliteWriteLockLabels();
+    const chunkedLabels = labels.filter((label) => label === "lyrics:reconciled");
+    assert.ok(chunkedLabels.length >= 2, `expected chunked lyrics:reconciled writes (chunk size 25 for 30 rows), got ${chunkedLabels.length} (all: ${labels.join(", ")})`);
+  } finally {
+    captureSqliteWriteLockLabels(false);
+  }
+});
+
+test("listPendingLyricsFilePage pages across NULL, < state, and > state rows without looping or returning stamped rows", () => {
+  const rows = db.prepare("SELECT id FROM TrackFiles WHERE file_type = 'track' ORDER BY id LIMIT 6").all() as Array<{ id: number }>;
+  assert.ok(rows.length >= 6);
+  const [nullA, nullB, ltA, currentRow, gtA, gtB] = rows.map((row) => row.id);
+  const state = "save=1;embed=0";
+  const update = db.prepare("UPDATE TrackFiles SET lyrics_state = ? WHERE id = ?");
+  db.prepare("UPDATE TrackFiles SET lyrics_state = ? WHERE file_type = 'track'").run(state);
+  update.run(null, nullA);
+  update.run(null, nullB);
+  update.run("save=0;embed=0", ltA);
+  update.run(state, currentRow);
+  update.run("save=1;embed=1", gtA);
+  update.run("save=1;embed=1;lrclib", gtB);
+
+  const visited: number[] = [];
+  let cursor: import("./lyrics-reconcile.js").PendingLyricsCursor | null = null;
+  for (let steps = 0; steps < 10; steps += 1) {
+    const page = reconcile.listPendingLyricsFilePage(cursor, 2, state);
+    visited.push(...page.ids);
+    cursor = page.nextCursor;
+    if (!cursor) break;
+  }
+  assert.deepEqual(visited, [nullA, nullB, ltA, gtA, gtB]);
+  assert.equal(cursor, null);
 });

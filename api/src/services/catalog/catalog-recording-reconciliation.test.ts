@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {after,test} from "node:test";
 import {prepareActiveSchemaEnv,openActiveSchemaDb,closeActiveSchemaDb} from "../../test-support/active-schema-fixture.js";
 import {seedTestLibrary} from "../../test-support/library-fixtures.js";
-import {isDeferredEditionWrite,isPreservedCatalogIdentityConflict,reconcileRecordingRedirects,RECORDING_OWNERS} from "./catalog-recording-reconciliation.js";
+import {hasExistingRecordingRedirects,isDeferredEditionWrite,isPreservedCatalogIdentityConflict,reconcileRecordingRedirects,RECORDING_OWNERS} from "./catalog-recording-reconciliation.js";
 import {AcquisitionPlanInUseError} from "../music/acquisition-plan-ownership.js";
 import {reconcileEditionTrackIdentities} from "./catalog-track-reconciliation.js";
 const {tempDir}=prepareActiveSchemaEnv('recording-reconciliation');
@@ -158,6 +158,27 @@ test('recording redirect keyed by recording MBID still lands on the integer URL 
     db.exec("INSERT INTO ArtworkSources(cover_entity,entity_id,cover_type,source_url) VALUES('Video','old','cover','https://example.test/mbid.jpg')");
     reconcileRecordingRedirects(db,incoming);
     assert.deepEqual(db.prepare("SELECT entity_id,source_url FROM ArtworkSources WHERE cover_entity='Video'").get(),{entity_id:'2',source_url:'https://example.test/mbid.jpg'});
+    assert.equal(db.prepare("SELECT value FROM config WHERE key='artwork.video_folder_relocate.old'").pluck().get(),'2');
+}));
+test('video recording redirects queue folder relocation atomically and collapse chains',()=>fixture(()=>{
+    db.exec("UPDATE Recordings SET is_video=1 WHERE id IN (1,2,3)");
+    assert.equal(reconcileRecordingRedirects(db,incoming),1);
+    assert.equal(db.prepare("SELECT value FROM config WHERE key='artwork.video_folder_relocate.1'").pluck().get(),'2');
+    assert.equal(db.prepare("SELECT value FROM config WHERE key='artwork.video_folder_relocate.old'").pluck().get(),undefined);
+    const second=[{...incoming[0],RecordingId:'other',OldRecordingIds:['new']}];
+    assert.equal(reconcileRecordingRedirects(db,second),1);
+    assert.equal(db.prepare("SELECT value FROM config WHERE key='artwork.video_folder_relocate.1'").pluck().get(),'3');
+    assert.equal(db.prepare("SELECT value FROM config WHERE key='artwork.video_folder_relocate.2'").pluck().get(),'3');
+}));
+test('rolled-back video recording redirect leaves no pending folder relocation, and plain audio queues none',()=>fixture(()=>{
+    reconcileRecordingRedirects(db,incoming);
+    assert.equal(db.prepare("SELECT COUNT(*) FROM config WHERE key >= 'artwork.video_folder_relocate.' AND key < 'artwork.video_folder_relocate/'").pluck().get(),0);
+    db.exec("UPDATE Recordings SET is_video=1 WHERE id IN (1,2)");
+    assert.throws(()=>db.transaction(()=>{
+        reconcileRecordingRedirects(db,incoming);
+        throw new Error('abort after redirect');
+    })(),/abort after redirect/);
+    assert.equal(db.prepare("SELECT COUNT(*) FROM config WHERE key >= 'artwork.video_folder_relocate.' AND key < 'artwork.video_folder_relocate/'").pluck().get(),0);
 }));
 test('video redirects preserve exact provider decision and manual placement',()=>fixture(()=>{
     db.exec("DELETE FROM ProviderTrackMatches; UPDATE Recordings SET is_video=1 WHERE id IN (1,2); INSERT INTO ProviderItems(id,provider,entity_type,provider_id) VALUES(3,'tidal','video','video'); INSERT INTO ProviderVideoMatches(id,provider_video_item_id,recording_id,match_state,decision_source,confidence,method,matcher_version) VALUES(1,3,1,'accepted','manual',1,'test',1)");
@@ -290,4 +311,30 @@ test('an exact soft recording owner acquires the canonical FK without altering i
     reconcileRecordingRedirects(db,incoming);
     assert.deepEqual(db.prepare('SELECT id,recording_id,canonical_recording_mbid,file_size FROM TrackFiles').get(),{id:1,recording_id:2,canonical_recording_mbid:'new',file_size:123});
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+}));
+test('hasExistingRecordingRedirects skips absent sources and batch redirect skips parsing unrelated active commands',()=>fixture(()=>{
+    const missing=[{...incoming[0],RecordingId:'new',OldRecordingIds:['never-stored']}];
+    assert.equal(hasExistingRecordingRedirects(db,missing),false);
+    assert.equal(reconcileRecordingRedirects(db,missing),0);
+    assert.equal(hasExistingRecordingRedirects(db,incoming),true);
+    const mixed=[
+        {...incoming[0],RecordingId:'new',OldRecordingIds:['never-stored','old']},
+    ];
+    const originalParse=JSON.parse;
+    const parsedPayloads:string[]=[];
+    JSON.parse=((text:string,reviver?:(this:unknown,key:string,value:unknown)=>unknown)=>{
+        parsedPayloads.push(text);
+        return originalParse(text,reviver);
+    }) as typeof JSON.parse;
+    try{
+        db.exec("INSERT INTO commands(name,payload,status) VALUES('DownloadAlbum','{\"albumId\":\"1001\",\"title\":\"Unrelated\"}','queued')");
+        assert.equal(reconcileRecordingRedirects(db,mixed),1);
+        assert.equal(parsedPayloads.some(text=>text.includes('Unrelated')),false);
+        db.exec("DELETE FROM commands; INSERT INTO Recordings(id,mbid,title) VALUES(1,'old-again','Old Again')");
+        const again=[{...incoming[0],RecordingId:'new',OldRecordingIds:['old-again']}];
+        db.exec("INSERT INTO commands(name,payload,status) VALUES('DownloadTrack','{\"canonicalRecordingId\":1}','queued')");
+        assert.throws(()=>reconcileRecordingRedirects(db,again),/executing media snapshot/);
+    }finally{
+        JSON.parse=originalParse;
+    }
 }));

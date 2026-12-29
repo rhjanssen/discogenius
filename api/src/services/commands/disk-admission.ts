@@ -8,15 +8,17 @@
  *    ascending lane index. Lane index is a total order, so a hash collision
  *    cannot deadlock (it only serializes extra folders). Never nest a new
  *    folder lock while one is already held, and never take a folder lock
- *    while an I/O permit or the SQLite write gate is held.
+ *    while an I/O permit, a media file lock, or the SQLite write gate is held.
  * 2. HDD I/O permit (`withHddIoPermit`). Only while a folder lock is held,
- *    and never while the SQLite write gate is held. Drop the permit before
- *    any write gate. Default limit is 1 (spinning disks); override with
- *    DISCOGENIUS_HDD_IO_LIMIT (clamped to 1..8). The permit is a ticket queue.
- *    A holder that drops it and asks again takes a new ticket. An import ranks
- *    as if it had asked IMPORT_HEAD_START tickets earlier: it passes waiting
- *    retags and rescans, yet cannot starve one that keeps waiting.
- * 3. SQLite write gate. `enterWriteGate` refuses to run while a permit is
+ *    and never while a media file lock or the SQLite write gate is held. Drop
+ *    the permit before any write gate. Default limit is 1 (spinning disks);
+ *    override with DISCOGENIUS_HDD_IO_LIMIT (clamped to 1..8). The permit is a
+ *    ticket queue. A holder that drops it and asks again takes a new ticket. An
+ *    import ranks as if it had asked IMPORT_HEAD_START tickets earlier: it
+ *    passes waiting retags and rescans, yet cannot starve one that keeps waiting.
+ * 3. Media file lock (`withMediaFileLock` / `withMediaFileLocks`). Taken inside
+ *    the HDD I/O permit (or standalone without folder/permit admission).
+ * 4. SQLite write gate. `enterWriteGate` refuses to run while a permit is
  *    held. No file or network I/O belongs inside the gate.
  *
  * Import waiters outrank retag, rename, and rescan on a folder. On release,
@@ -38,6 +40,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isMainThread, workerData } from "node:worker_threads";
+import { mediaFileLockIsHeld } from "../mediafiles/media-file-lock.js";
 import { normalizeResolvedPath } from "../mediafiles/path-utils.js";
 
 export const DISK_ADMISSION_KEY = "diskAdmission";
@@ -83,12 +86,26 @@ const IO_QUEUE_CAPACITY = 256;
 const IO_QUEUE_STRIDE = 2;
 const IMPORT_HEAD_START = 32;
 const IO_QUEUE_START = IO_TICKET + 1;
-const INT_COUNT = IO_QUEUE_START + IO_QUEUE_CAPACITY * IO_QUEUE_STRIDE;
+const FMJ_OWNER_SLOTS = 32;
+const FMJ_ID_BYTES = 48;
+const FMJ_OWNER_START = IO_QUEUE_START + IO_QUEUE_CAPACITY * IO_QUEUE_STRIDE;
+// Media-tier adaptive telemetry appended after FMJ slots so HEADER (13) and
+// lane offsets remain unchanged.
+const IO_MANUAL_OVERRIDE = FMJ_OWNER_START + FMJ_OWNER_SLOTS;
+const IO_ADAPTIVE_LIMIT = IO_MANUAL_OVERRIDE + 1;
+const MEDIA_HOLD_EWMA_MS = IO_ADAPTIVE_LIMIT + 1;
+const MEDIA_HOLD_SAMPLES = MEDIA_HOLD_EWMA_MS + 1;
+const INT_COUNT = MEDIA_HOLD_SAMPLES + 1;
+
+export const MEDIA_IO_FAST_EWMA_MS = 150;
+export const MEDIA_IO_SLOW_OP_MS = 750;
+export const MEDIA_IO_ADAPTIVE_MAX = 4;
 
 const PATH_REGION = INT_COUNT * 4;
 const REASON_REGION = PATH_REGION + LANES * PATH_BYTES;
 const WAIT_FOLDER_REGION = REASON_REGION + WAIT_SLOTS * REASON_BYTES;
-const TOTAL_BYTES = WAIT_FOLDER_REGION + WAIT_SLOTS * PATH_BYTES;
+const FMJ_ID_REGION = WAIT_FOLDER_REGION + WAIT_SLOTS * PATH_BYTES;
+const TOTAL_BYTES = FMJ_ID_REGION + FMJ_OWNER_SLOTS * FMJ_ID_BYTES;
 
 const ROLE_CODE = { import: 1, retag: 2, rename: 3, rescan: 4, other: 5 } as const;
 const CODE_ROLE = ["", "import", "retag", "rename", "rescan", "other"] as const;
@@ -163,6 +180,58 @@ type WaitDraft = {
 
 const admissionContext = new AsyncLocalStorage<AdmissionContext>();
 const writeGateHold = new AsyncLocalStorage<WriteGateHold>();
+const commandContext = new AsyncLocalStorage<number>();
+
+/** Bind the running command id to this async flow so nested disk admission logs name it instead of 0. */
+export function withDiskAdmissionCommand<T>(commandId: number, fn: () => T): T {
+  return commandContext.run(commandId | 0, fn);
+}
+
+export function currentDiskAdmissionCommandId(): number {
+  return commandContext.getStore() ?? 0;
+}
+
+/** Claim live in-process ownership of a FileMutationJournal intent before inserting its SQLite row. */
+export function claimFileMutationOwner(intentId: string): void {
+  const view = ints();
+  const token = currentOwner();
+  for (let slot = 0; slot < FMJ_OWNER_SLOTS; slot += 1) {
+    if (Atomics.compareExchange(view, FMJ_OWNER_START + slot, 0, -token) !== 0) continue;
+    writeText(FMJ_ID_REGION + slot * FMJ_ID_BYTES, FMJ_ID_BYTES, intentId);
+    Atomics.store(view, FMJ_OWNER_START + slot, token);
+    return;
+  }
+  throw new Error("File mutation owner table is full");
+}
+
+export function releaseFileMutationOwner(intentId: string): void {
+  const view = ints();
+  const token = currentOwner();
+  for (let slot = 0; slot < FMJ_OWNER_SLOTS; slot += 1) {
+    if (Atomics.load(view, FMJ_OWNER_START + slot) !== token) continue;
+    if (readText(FMJ_ID_REGION + slot * FMJ_ID_BYTES, FMJ_ID_BYTES) !== intentId) continue;
+    if (Atomics.compareExchange(view, FMJ_OWNER_START + slot, token, -token) !== token) continue;
+    writeText(FMJ_ID_REGION + slot * FMJ_ID_BYTES, FMJ_ID_BYTES, "");
+    Atomics.store(view, FMJ_OWNER_START + slot, 0);
+    return;
+  }
+}
+
+export function isFileMutationOwnedByLiveThread(
+  intentId: string,
+  options: { otherThreadOnly?: boolean } = {},
+): boolean {
+  const view = ints();
+  const self = currentOwner();
+  for (let slot = 0; slot < FMJ_OWNER_SLOTS; slot += 1) {
+    const owner = Atomics.load(view, FMJ_OWNER_START + slot);
+    if (owner <= 0) continue;
+    if (options.otherThreadOnly && owner === self) continue;
+    if (readText(FMJ_ID_REGION + slot * FMJ_ID_BYTES, FMJ_ID_BYTES) !== intentId) continue;
+    if (Atomics.load(view, FMJ_OWNER_START + slot) === owner) return true;
+  }
+  return false;
+}
 
 function liveAdmission(): AdmissionContext | null {
   let ctx = admissionContext.getStore() ?? null;
@@ -196,11 +265,11 @@ function runHold<T>(fn: () => T, release: () => void): T {
 }
 let ownerToken = 0;
 
-function configuredLimit(): number {
+function explicitEnvLimit(): number | null {
   const raw = process.env.DISCOGENIUS_HDD_IO_LIMIT;
-  if (raw == null || raw.trim() === "") return 1;
+  if (raw == null || raw.trim() === "") return null;
   const parsed = Number(raw);
-  if (!Number.isInteger(parsed)) return 1;
+  if (!Number.isInteger(parsed)) return null;
   return Math.min(MAX_IO, Math.max(1, parsed));
 }
 
@@ -229,7 +298,11 @@ function ints(): Int32Array {
   // Publish the limit and the token seed before INIT so a later reader cannot
   // observe a zero token allocator. Main-thread JavaScript does not interleave
   // this sequence with itself; workers only attach after workerData() returns.
-  Atomics.store(view, IO_LIMIT, configuredLimit());
+  Atomics.store(view, IO_LIMIT, explicitEnvLimit() ?? 1);
+  Atomics.store(view, IO_MANUAL_OVERRIDE, 0);
+  Atomics.store(view, IO_ADAPTIVE_LIMIT, 1);
+  Atomics.store(view, MEDIA_HOLD_EWMA_MS, 0);
+  Atomics.store(view, MEDIA_HOLD_SAMPLES, 0);
   Atomics.store(view, TOKEN, 1);
   Atomics.store(view, INIT, 1);
   return view;
@@ -271,12 +344,87 @@ export function diskAdmissionWorkerData(): Record<string, SharedArrayBuffer | nu
   };
 }
 
+/** Atomic EWMA of `withHddIoPermit` hold latency in integer milliseconds. */
+export function mediaIoLatencyEwmaMs(): number {
+  return Math.max(0, Atomics.load(ints(), MEDIA_HOLD_EWMA_MS));
+}
+
+/** Current count of callers waiting for an HDD I/O permit. */
+export function mediaIoWaiters(): number {
+  return Math.max(0, Atomics.load(ints(), IO_WAITERS));
+}
+
+/**
+ * Effective concurrent HDD I/O permit limit:
+ * - Honors explicit `configureHddIoLimit(n)` or `DISCOGENIUS_HDD_IO_LIMIT` as a fixed cap.
+ * - Otherwise scales adaptively between `1` and `min(4, maxCap)` based on
+ *   `mediaHoldEwmaMs` and `IO_WAITERS`, dropping back to `1` immediately on
+ *   any slow op (`> 750 ms`) or active waiter.
+ */
+export function effectiveIoLimit(maxCap = MEDIA_IO_ADAPTIVE_MAX): number {
+  const view = ints();
+  const manual = Atomics.load(view, IO_MANUAL_OVERRIDE);
+  if (manual > 0) return manual;
+  const envLimit = explicitEnvLimit();
+  if (envLimit !== null) return envLimit;
+  if (Atomics.load(view, IO_WAITERS) > 0) return 1;
+  const adaptive = Math.max(1, Atomics.load(view, IO_ADAPTIVE_LIMIT));
+  const cap = Math.min(MEDIA_IO_ADAPTIVE_MAX, Math.max(1, Math.floor(maxCap)));
+  return Math.min(adaptive, cap);
+}
+
 export function hddIoLimit(): number {
-  return Atomics.load(ints(), IO_LIMIT);
+  return effectiveIoLimit();
+}
+
+function syncPublishedIoLimit(view: Int32Array): void {
+  Atomics.store(view, IO_LIMIT, effectiveIoLimit());
+}
+
+function recordMediaIoHold(holdMs: number): void {
+  const view = ints();
+  const ms = Math.max(0, Math.min(0x7fffffff, Math.round(holdMs)));
+  let nextEwma = ms;
+  const previousSamples = Atomics.add(view, MEDIA_HOLD_SAMPLES, 1);
+  if (previousSamples === 0) {
+    Atomics.store(view, MEDIA_HOLD_EWMA_MS, ms);
+  } else {
+    while (true) {
+      const prev = Atomics.load(view, MEDIA_HOLD_EWMA_MS);
+      // Directional rounding prevents integer EWMA from stalling 1ms away from target.
+      nextEwma = ms < prev
+        ? Math.floor((prev * 3 + ms) / 4)
+        : ms > prev
+          ? Math.ceil((prev * 3 + ms) / 4)
+          : prev;
+      if (Atomics.compareExchange(view, MEDIA_HOLD_EWMA_MS, prev, nextEwma) === prev) break;
+    }
+  }
+
+  if (ms > MEDIA_IO_SLOW_OP_MS || Atomics.load(view, IO_WAITERS) > 0) {
+    Atomics.store(view, IO_ADAPTIVE_LIMIT, 1);
+  } else if (nextEwma < MEDIA_IO_FAST_EWMA_MS && Atomics.load(view, IO_WAITERS) === 0) {
+    while (true) {
+      const current = Math.max(1, Atomics.load(view, IO_ADAPTIVE_LIMIT));
+      if (current >= MEDIA_IO_ADAPTIVE_MAX) break;
+      if (Atomics.compareExchange(view, IO_ADAPTIVE_LIMIT, current, current + 1) === current) break;
+    }
+  }
+  syncPublishedIoLimit(view);
+}
+
+/** Test hook to reset adaptive media telemetry and clear any manual limit override. */
+export function resetMediaIoTelemetryForTests(): void {
+  const view = ints();
+  Atomics.store(view, IO_MANUAL_OVERRIDE, 0);
+  Atomics.store(view, IO_ADAPTIVE_LIMIT, 1);
+  Atomics.store(view, MEDIA_HOLD_EWMA_MS, 0);
+  Atomics.store(view, MEDIA_HOLD_SAMPLES, 0);
+  syncPublishedIoLimit(view);
 }
 
 /** Test and operator hook. Refuses while any permit is outstanding. */
-export function configureHddIoLimit(limit: number): void {
+export function configureHddIoLimit(limit: number | null): void {
   const view = ints();
   if (Atomics.load(view, IO_IN_USE) !== 0) {
     throw new Error("cannot change the HDD I/O limit while permits are held");
@@ -286,7 +434,13 @@ export function configureHddIoLimit(limit: number): void {
       throw new Error("cannot change the HDD I/O limit while permits are held");
     }
   }
+  if (limit === null) {
+    Atomics.store(view, IO_MANUAL_OVERRIDE, 0);
+    syncPublishedIoLimit(view);
+    return;
+  }
   const clamped = Math.min(MAX_IO, Math.max(1, Math.floor(limit)));
+  Atomics.store(view, IO_MANUAL_OVERRIDE, clamped);
   Atomics.store(view, IO_LIMIT, clamped);
 }
 
@@ -343,6 +497,9 @@ function assertMayAcquireFolder(): void {
   if (ioPermitIsHeld()) {
     throw new Error("album folder lock requested while an HDD I/O permit is held");
   }
+  if (mediaFileLockIsHeld()) {
+    throw new Error("album folder lock requested while a media file lock is held");
+  }
 }
 
 function tryTakeLane(view: Int32Array, base: number, token: number, isImport: boolean): boolean {
@@ -397,7 +554,7 @@ function folderWaitReason(lane: number, meta: DiskAdmissionMeta): string {
 
 function ioWaitReason(): string {
   const view = ints();
-  return `HDD I/O permit (${Atomics.load(view, IO_IN_USE)}/${Atomics.load(view, IO_LIMIT)} in use)`;
+  return `HDD I/O permit (${Atomics.load(view, IO_IN_USE)}/${effectiveIoLimit()} in use)`;
 }
 
 function beginWait(draft: WaitDraft): number {
@@ -498,7 +655,13 @@ async function acquireLane(lane: number, meta: DiskAdmissionMeta, folder: string
       await waitFor(view, base + LANE_STATE, observed);
     }
   } finally {
-    if (waiting) Atomics.sub(view, waiterIndex, 1);
+    if (waiting) {
+      const remaining = Atomics.sub(view, waiterIndex, 1) - 1;
+      if (isImport && remaining <= 0
+        && Atomics.compareExchange(view, base + LANE_STATE, IMPORT_RESERVED, FREE) === IMPORT_RESERVED) {
+        Atomics.notify(view, base + LANE_STATE);
+      }
+    }
     clearWait(waitSlot);
   }
 }
@@ -607,14 +770,14 @@ function ticketsAhead(view: Int32Array, request: IoRequest): number | null {
 function tryTakePermit(view: Int32Array, token: number, request: IoRequest): number {
   const ahead = ticketsAhead(view, request);
   if (ahead == null) return -1;
-  const limit = Atomics.load(view, IO_LIMIT);
+  const limit = effectiveIoLimit();
   const inUse = Atomics.load(view, IO_IN_USE);
   if (ahead >= limit - inUse) return -1;
   for (let slot = 0; slot < limit; slot += 1) {
     if (Atomics.compareExchange(view, IO_OWNER_START + slot, 0, token) !== 0) continue;
     Atomics.add(view, IO_IN_USE, 1);
     const stillAhead = ticketsAhead(view, request);
-    const freeBeforeUs = Atomics.load(view, IO_LIMIT) - (Atomics.load(view, IO_IN_USE) - 1);
+    const freeBeforeUs = effectiveIoLimit() - (Atomics.load(view, IO_IN_USE) - 1);
     if (stillAhead != null && stillAhead < freeBeforeUs) {
       clearIoRequest(view, request);
       return slot;
@@ -650,6 +813,8 @@ async function acquirePermit(meta: DiskAdmissionMeta, folder: string): Promise<n
       if (slot >= 0) return slot;
       if (!waiting) {
         Atomics.add(view, IO_WAITERS, 1);
+        Atomics.store(view, IO_ADAPTIVE_LIMIT, 1);
+        syncPublishedIoLimit(view);
         waiting = true;
       }
       const observed = Atomics.load(view, IO_IN_USE);
@@ -686,6 +851,7 @@ async function acquirePermit(meta: DiskAdmissionMeta, folder: string): Promise<n
  */
 export async function withHddIoPermit<T>(meta: DiskAdmissionMeta, fn: () => Promise<T>): Promise<T> {
   if (writeGateIsHeld()) throw new Error("HDD I/O permit requested while the SQLite write gate is held");
+  if (mediaFileLockIsHeld()) throw new Error("HDD I/O permit requested while a media file lock is held");
   const ctx = liveAdmission();
   if (!ctx || ctx.lanes.size === 0) throw new Error("HDD I/O permit requested without an album folder lock");
   // Nested permit on this flow reuses the slot. A sibling task in the parent
@@ -693,13 +859,16 @@ export async function withHddIoPermit<T>(meta: DiskAdmissionMeta, fn: () => Prom
   // write gate while the permit is still held.
   if (ctx.permitDepth > 0) return fn();
   const slot = await acquirePermit(meta, ctx.folders.join(", "));
+  const startedAt = Date.now();
   const holding: AdmissionContext = {
     lanes: ctx.lanes, folders: ctx.folders, permitDepth: 1, released: false, parent: ctx,
   };
   try {
     return await admissionContext.run(holding, fn);
   } finally {
+    const holdMs = Math.max(0, Date.now() - startedAt);
     holding.released = true;
+    recordMediaIoHold(holdMs);
     releasePermitSlot(slot);
   }
 }
@@ -735,7 +904,7 @@ export function diskAdmissionSnapshot(): DiskAdmissionSnapshot {
     });
   }
   return {
-    ioLimit: Atomics.load(view, IO_LIMIT),
+    ioLimit: effectiveIoLimit(),
     ioInUse: Atomics.load(view, IO_IN_USE),
     ioWaiters: Atomics.load(view, IO_WAITERS),
     holders,
@@ -764,6 +933,12 @@ export function releaseExitedDiskAdmissionOwner(token: number): void {
   }
   if (releasedPermit) Atomics.notify(view, IO_IN_USE);
   clearIoQueueForOwner(view, token);
+  for (let slot = 0; slot < FMJ_OWNER_SLOTS; slot += 1) {
+    const observed = Atomics.load(view, FMJ_OWNER_START + slot);
+    if (observed !== token && observed !== -token) continue;
+    writeText(FMJ_ID_REGION + slot * FMJ_ID_BYTES, FMJ_ID_BYTES, "");
+    Atomics.store(view, FMJ_OWNER_START + slot, 0);
+  }
   for (let slot = 0; slot < WAIT_SLOTS; slot += 1) {
     const index = WAIT_BASE + slot * WAIT_STRIDE;
     if (Atomics.load(view, index + WAIT_TOKEN) === token) {
@@ -776,7 +951,11 @@ export function releaseExitedDiskAdmissionOwner(token: number): void {
         if (lane >= 0 && lane < LANES) {
           const isImport = Atomics.load(view, index + WAIT_ROLE) === ROLE_CODE.import;
           const waiterIndex = laneBase(lane) + (isImport ? LANE_IMPORT_WAITERS : LANE_OTHER_WAITERS);
-          Atomics.sub(view, waiterIndex, 1);
+          const remaining = Atomics.sub(view, waiterIndex, 1) - 1;
+          if (isImport && remaining <= 0
+            && Atomics.compareExchange(view, laneBase(lane) + LANE_STATE, IMPORT_RESERVED, FREE) === IMPORT_RESERVED) {
+            Atomics.notify(view, laneBase(lane) + LANE_STATE);
+          }
         }
       }
       clearWait(slot);

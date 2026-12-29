@@ -7,7 +7,7 @@ import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 
 const { tempDir } = prepareActiveSchemaEnv("matcher-replay");
 const { db, dbModule } = await openActiveSchemaDb();
-const { replayReleases, runStoredMatcherReplay, staleReleaseIds } = await import("./matcher-replay-service.js");
+const { dropImitatingReleases, replayReleases, runStoredMatcherReplay, staleReleaseIds } = await import("./matcher-replay-service.js");
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
 db.prepare(
@@ -267,11 +267,10 @@ test("a karaoke release matched long ago no longer stands in for the album, and 
   db.prepare("UPDATE ProviderItems SET title = 'Karaoke 802' WHERE id = 8020").run();
   db.prepare("UPDATE AlbumEditions SET title = 'Karaoke 802' WHERE id = 802").run();
   db.prepare("UPDATE ProviderTrackMatches SET matcher_version = ? WHERE provider_edition_match_id IN (8010, 8020)").run(PROVIDER_TRACK_MATCHER_VERSION);
-  db.prepare("DELETE FROM config WHERE key = 'matcher_replay.imitations_dropped'").run();
   db.prepare("INSERT INTO Recordings (id, mbid, title) VALUES (8101, 'rec-relinked', 'Song')").run();
   db.prepare("UPDATE Tracks SET recording_mbid = 'rec-relinked' WHERE id = 8100").run();
 
-  await runStoredMatcherReplay(1);
+  await dropImitatingReleases();
 
   assert.deepEqual(db.prepare(`
     SELECT edition_id, match_state, (SELECT COUNT(*) FROM ProviderTrackMatches t WHERE t.provider_edition_match_id = m.id) AS tracks

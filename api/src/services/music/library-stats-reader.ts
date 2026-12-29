@@ -26,36 +26,50 @@ type LibraryStatsRow = {
 export function readLibraryStats(db: Database.Database): LibraryStatsContract {
   const row = db.prepare(`
     WITH
+    audio_libraries AS MATERIALIZED (
+      SELECT library.id
+      FROM Libraries library
+      WHERE library.enabled = 1
+        AND ${audioLibraryPredicate("library")}
+    ),
     monitored_artists AS (
       SELECT DISTINCT library_artist.artist_metadata_id AS id
       FROM LibraryArtists library_artist
       JOIN Libraries library ON library.id = library_artist.library_id AND library.enabled = 1
     ),
-    monitored_albums AS (
+    monitored_albums AS MATERIALIZED (
       SELECT library_album.library_id, library_album.release_group_id AS album_id
       FROM LibraryAlbums library_album
-      JOIN Libraries library
-        ON library.id = library_album.library_id
-       AND library.enabled = 1
-       AND ${audioLibraryPredicate("library")}
+      WHERE library_album.library_id + 0 IN (SELECT id FROM audio_libraries)
+      ORDER BY library_album.release_group_id
     ),
-    monitored_tracks AS MATERIALIZED (
+    monitored_tracks AS (
+      -- Drive from monitored_albums ordered by release_group_id so AlbumEditions
+      -- stays on covering index idx_album_releases_release_group_id instead of
+      -- randomly seeking the AlbumEditions table heap for every monitored edition.
+      -- Grouping and ordering by (album_id, track_id) collapses multi-library
+      -- occurrences in one sort and feeds the outer album roll-up already
+      -- ordered by album_id, avoiding 4 separate COUNT(DISTINCT) temp B-trees.
       SELECT
         album.album_id,
         entry.track_id,
-        NOT EXISTS (
+        MAX(NOT EXISTS (
           SELECT 1
           FROM TrackFiles track_file INDEXED BY idx_track_files_audio_completion
           WHERE track_file.library_id = album.library_id
             AND track_file.track_id = entry.track_id
             AND track_file.file_class = 'audio'
-        ) AS missing
+        )) AS missing
       FROM monitored_albums album
-      CROSS JOIN AlbumEditions edition ON edition.release_group_id = album.album_id
+      CROSS JOIN AlbumEditions edition
+        ON edition.release_group_id = album.album_id
       CROSS JOIN LibraryEditions library_edition
         ON library_edition.library_id = album.library_id
        AND library_edition.edition_id = edition.id
-      CROSS JOIN TrackLibraryIndex entry ON entry.album_edition_id = edition.id
+      CROSS JOIN TrackLibraryIndex entry
+        ON entry.album_edition_id = edition.id
+      GROUP BY album.album_id, entry.track_id
+      ORDER BY album.album_id, entry.track_id
     ),
     monitored_videos AS (
       SELECT DISTINCT
@@ -78,16 +92,16 @@ export function readLibraryStats(db: Database.Database): LibraryStatsContract {
         FROM monitored_artists artist
         WHERE EXISTS (
           SELECT 1
-          FROM TrackFiles file INDEXED BY idx_track_files_artist_metadata
+          FROM TrackFiles file INDEXED BY idx_track_files_artist_audio
           WHERE file.artist_metadata_id = artist.id
             AND (file.file_class = 'audio' OR file.file_type = 'track')
         )
       ) AS artist_downloaded,
       (SELECT COUNT(DISTINCT album_id) FROM monitored_albums) AS album_monitored,
-      (SELECT COUNT(DISTINCT album_id) FROM monitored_tracks) AS album_with_tracks,
-      (SELECT COUNT(DISTINCT album_id) FROM monitored_tracks WHERE missing) AS album_incomplete,
-      (SELECT COUNT(DISTINCT track_id) FROM monitored_tracks) AS track_monitored,
-      (SELECT COUNT(DISTINCT track_id) FROM monitored_tracks WHERE missing) AS track_incomplete,
+      track_stats.album_with_tracks,
+      track_stats.album_incomplete,
+      track_stats.track_monitored,
+      track_stats.track_incomplete,
       (SELECT COUNT(DISTINCT recording_id) FROM monitored_videos) AS video_monitored,
       (
         SELECT COUNT(DISTINCT video.recording_id)
@@ -100,6 +114,22 @@ export function readLibraryStats(db: Database.Database): LibraryStatsContract {
             AND video_file.file_class = 'video'
         )
       ) AS video_incomplete
+    FROM (
+      SELECT
+        COUNT(*) AS album_with_tracks,
+        COALESCE(SUM(album_missing), 0) AS album_incomplete,
+        COALESCE(SUM(track_count), 0) AS track_monitored,
+        COALESCE(SUM(missing_tracks), 0) AS track_incomplete
+      FROM (
+        SELECT
+          album_id,
+          COUNT(*) AS track_count,
+          SUM(missing) AS missing_tracks,
+          MAX(missing) AS album_missing
+        FROM monitored_tracks
+        GROUP BY album_id
+      )
+    ) track_stats
   `).get() as LibraryStatsRow;
 
   const files = db.prepare("SELECT file_count, total_size_bytes FROM LibraryFileCounters")

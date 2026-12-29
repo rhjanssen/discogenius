@@ -50,12 +50,23 @@ export function isCaseInsensitivePath(targetPath: string | null | undefined): bo
         return true;
     }
 
+    if (caseSensitivityCache.has(resolved)) {
+        return caseSensitivityCache.get(resolved)!;
+    }
+    const directParent = path.dirname(resolved);
+    if (directParent !== resolved && caseSensitivityCache.has(directParent)) {
+        return caseSensitivityCache.get(directParent)!;
+    }
+
     // Find nearest existing directory
     let current = resolved;
     while (current && !fs.existsSync(current)) {
         const parent = path.dirname(current);
         if (parent === current) break;
         current = parent;
+        if (caseSensitivityCache.has(current)) {
+            return caseSensitivityCache.get(current)!;
+        }
     }
 
     if (!current || !fs.existsSync(current)) {
@@ -105,6 +116,94 @@ export function isCaseInsensitivePath(targetPath: string | null | undefined): bo
         return isInsensitive;
     } catch {
         return process.platform === "darwin";
+    }
+}
+
+async function asyncPathExists(targetPath: string): Promise<boolean> {
+    try {
+        await fs.promises.access(targetPath);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Populate `caseSensitivityCache` asynchronously via `fs.promises` before entering
+ * a SQLite write gate so `normalizeComparablePath` / `normalizeResolvedPath` on
+ * Linux never perform synchronous `existsSync`/`statSync`/`readdirSync` probes
+ * while holding the global writer mutex.
+ */
+export async function warmCaseSensitivityCache(paths: Iterable<string | null | undefined>): Promise<void> {
+    if (process.platform === "win32") return;
+    for (const targetPath of paths) {
+        if (!targetPath) continue;
+        const resolved = path.resolve(String(targetPath));
+        if (caseSensitivityCache.has(resolved)) continue;
+        const directParent = path.dirname(resolved);
+        if (directParent !== resolved && caseSensitivityCache.has(directParent)) continue;
+
+        let current = resolved;
+        let cachedValue: boolean | undefined;
+        while (current && !(await asyncPathExists(current))) {
+            const parent = path.dirname(current);
+            if (parent === current) break;
+            current = parent;
+            if (caseSensitivityCache.has(current)) {
+                cachedValue = caseSensitivityCache.get(current)!;
+                break;
+            }
+        }
+        if (cachedValue !== undefined) {
+            if (current !== resolved) caseSensitivityCache.set(resolved, cachedValue);
+            continue;
+        }
+        if (!current) continue;
+
+        try {
+            const stat = await fs.promises.stat(current);
+            const dir = stat.isDirectory() ? current : path.dirname(current);
+            if (caseSensitivityCache.has(dir)) {
+                if (current !== resolved) caseSensitivityCache.set(resolved, caseSensitivityCache.get(dir)!);
+                continue;
+            }
+
+            let isInsensitive = false;
+            let probed = true;
+            const entries = await fs.promises.readdir(dir);
+            const entryWithLetter = entries.find((e) => /[a-zA-Z]/.test(e));
+            if (entryWithLetter) {
+                const swapped = swapAsciiCase(entryWithLetter);
+                if (entries.includes(swapped)) {
+                    isInsensitive = false;
+                } else {
+                    isInsensitive = await asyncPathExists(path.join(dir, swapped));
+                }
+            } else {
+                const stamp = Date.now();
+                const probeName = `.case_probe_${process.pid}_${stamp}`;
+                const probeSwapped = `.CASE_PROBE_${process.pid}_${stamp}`;
+                const probePath = path.join(dir, probeName);
+                try {
+                    await fs.promises.mkdir(probePath);
+                    try {
+                        isInsensitive = await asyncPathExists(path.join(dir, probeSwapped));
+                    } finally {
+                        try { await fs.promises.rmdir(probePath); } catch { /* ignore cleanup error */ }
+                    }
+                } catch {
+                    probed = false;
+                    isInsensitive = process.platform === "darwin";
+                }
+            }
+
+            if (probed) {
+                caseSensitivityCache.set(dir, isInsensitive);
+                if (current !== resolved) caseSensitivityCache.set(resolved, isInsensitive);
+            }
+        } catch {
+            // Fall back to default platform behavior on unreadable paths.
+        }
     }
 }
 

@@ -47,5 +47,21 @@ describe("ExpandableMetadataBlock", () => {
     const preview = screen.getByText(/word word/);
     expect(preview.textContent?.endsWith("…")).toBe(true);
     expect(preview.textContent?.length).toBeLessThanOrEqual(421);
+    expect(getComputedStyle(preview).textOverflow).toBe("ellipsis");
+  });
+
+  it("strips trailing punctuation and double dots before appending a single ellipsis", () => {
+    const bio = `${"a".repeat(407)} containing.. extra words beyond the preview limit`;
+    render(
+      <ExpandableMetadataBlock
+        content={bio}
+        expanded={false}
+        onToggle={vi.fn()}
+      />,
+    );
+
+    const preview = screen.getByText(/containing…$/);
+    expect(preview.textContent).not.toContain("..");
+    expect(preview.textContent?.endsWith("containing…")).toBe(true);
   });
 });

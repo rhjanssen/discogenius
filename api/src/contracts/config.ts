@@ -56,6 +56,20 @@ export type VideoThumbnailResolutionValue = (typeof VIDEO_THUMBNAIL_RESOLUTION_V
 export const ARTWORK_PREFERENCE_VALUES = ["canonical", "provider"] as const;
 export type ArtworkPreferenceValue = (typeof ARTWORK_PREFERENCE_VALUES)[number];
 
+export const BACKUP_RETENTION_COUNT_DEFAULT = 3;
+export const BACKUP_RETENTION_COUNT_MIN = 1;
+export const BACKUP_RETENTION_COUNT_MAX = 30;
+export const BACKUP_RETENTION_DAYS_DEFAULT = 30;
+export const BACKUP_RETENTION_DAYS_MIN = 0;
+export const BACKUP_RETENTION_DAYS_MAX = 3650;
+
+export interface BackupConfigContract {
+  /** Max completed database backups to keep. */
+  retention_count: number;
+  /** Max age in days for completed backups; 0 disables age-based pruning. */
+  retention_days: number;
+}
+
 export interface PublicAppConfigContract {
   acoustid_api_key?: string;
 }
@@ -222,6 +236,8 @@ export interface MonitoringConfigContract {
   removeUnmonitoredFiles: boolean;
   /** Days a deleted library file is kept; 0 deletes at once. */
   recycleBinDays: number;
+  /** Optional custom recycle bin folder; empty uses .discogenius-recycle in each library. */
+  recycleBinPath?: string;
   removeStrayFiles: boolean;
   lastCheckTimestamp?: string;
   checkInProgress?: boolean;
@@ -330,10 +346,76 @@ export function parseMediaServersConfigContract(value: unknown): MediaServersCon
   };
 }
 
+export const MEDIA_SERVER_COMPARISON_ITEM_KINDS = ["artist", "album"] as const;
+export type MediaServerComparisonItemKind = typeof MEDIA_SERVER_COMPARISON_ITEM_KINDS[number];
+export const MEDIA_SERVER_COMPARISON_REPORT_MAX_ITEMS = 200;
+
+export interface MediaServerComparisonItemContract {
+  kind: MediaServerComparisonItemKind;
+  title: string;
+}
+
+export interface MediaServerComparisonReportContract {
+  albums: number;
+  split: MediaServerComparisonItemContract[];
+  splitTotal: number;
+  misidentified: MediaServerComparisonItemContract[];
+  misidentifiedTotal: number;
+  mixed: string[];
+  mixedTotal: number;
+  fixed: number;
+  errors: string[];
+  errorsTotal: number;
+}
+
 /** The last comparison of the server's albums with the library. */
 export interface MediaServerComparisonContract {
   status: "never" | "running" | "done" | "failed";
   message: string;
+  /** Number of split or misidentified items found in the last completed comparison. */
+  repairableCount?: number;
+  /** Structured comparison findings from the last completed comparison. */
+  report?: MediaServerComparisonReportContract;
+}
+
+function parseMediaServerComparisonItemContract(value: unknown, label: string): MediaServerComparisonItemContract {
+  const record = expectRecord(value, label);
+  return {
+    kind: expectOneOf(record.kind, MEDIA_SERVER_COMPARISON_ITEM_KINDS, `${label}.kind`),
+    title: expectString(record.title, `${label}.title`),
+  };
+}
+
+export function parseMediaServerComparisonReportContract(value: unknown): MediaServerComparisonReportContract {
+  const record = expectRecord(value, "comparison.report");
+  const split = expectArray(record.split, "comparison.report.split", (item, index) =>
+    parseMediaServerComparisonItemContract(item, `comparison.report.split[${index}]`));
+  const misidentified = expectArray(record.misidentified, "comparison.report.misidentified", (item, index) =>
+    parseMediaServerComparisonItemContract(item, `comparison.report.misidentified[${index}]`));
+  const mixed = expectArray(record.mixed, "comparison.report.mixed", (item, index) =>
+    expectString(item, `comparison.report.mixed[${index}]`));
+  const errors = expectArray(record.errors, "comparison.report.errors", (item, index) =>
+    expectString(item, `comparison.report.errors[${index}]`));
+  return {
+    albums: expectNumber(record.albums, "comparison.report.albums"),
+    split,
+    splitTotal: record.splitTotal !== undefined
+      ? expectNumber(record.splitTotal, "comparison.report.splitTotal")
+      : split.length,
+    misidentified,
+    misidentifiedTotal: record.misidentifiedTotal !== undefined
+      ? expectNumber(record.misidentifiedTotal, "comparison.report.misidentifiedTotal")
+      : misidentified.length,
+    mixed,
+    mixedTotal: record.mixedTotal !== undefined
+      ? expectNumber(record.mixedTotal, "comparison.report.mixedTotal")
+      : mixed.length,
+    fixed: expectNumber(record.fixed, "comparison.report.fixed"),
+    errors,
+    errorsTotal: record.errorsTotal !== undefined
+      ? expectNumber(record.errorsTotal, "comparison.report.errorsTotal")
+      : errors.length,
+  };
 }
 
 export function parseMediaServerComparisonContract(value: unknown): MediaServerComparisonContract {
@@ -341,6 +423,26 @@ export function parseMediaServerComparisonContract(value: unknown): MediaServerC
   return {
     status: expectOneOf(record.status, ["never", "running", "done", "failed"], "comparison.status"),
     message: expectString(record.message, "comparison.message"),
+    ...(record.repairableCount !== undefined
+      ? { repairableCount: expectNumber(record.repairableCount, "comparison.repairableCount") }
+      : {}),
+    ...(record.report !== undefined
+      ? { report: parseMediaServerComparisonReportContract(record.report) }
+      : {}),
+  };
+}
+
+/** The last playlist sync to a media server. */
+export interface MediaServerPlaylistSyncContract {
+  status: "never" | "running" | "done" | "failed";
+  message: string;
+}
+
+export function parseMediaServerPlaylistSyncContract(value: unknown): MediaServerPlaylistSyncContract {
+  const record = expectRecord(value, "Media server playlist sync");
+  return {
+    status: expectOneOf(record.status, ["never", "running", "done", "failed"], "playlistSync.status"),
+    message: expectString(record.message, "playlistSync.message"),
   };
 }
 
@@ -387,6 +489,32 @@ function expectNumberOrString(value: unknown, label: string): number | string {
   }
 
   return expectNumber(value, label);
+}
+
+function expectWholeRange(value: unknown, min: number, max: number, label: string): number {
+  const num = expectNumber(value, label);
+  if (!Number.isInteger(num) || num < min || num > max) {
+    throw new Error(`${label} must be a whole number from ${min} to ${max}`);
+  }
+  return num;
+}
+
+export function parseBackupConfigContract(value: unknown): BackupConfigContract {
+  const record = expectRecord(value, "Backup config");
+  return {
+    retention_count: expectWholeRange(
+      record.retention_count,
+      BACKUP_RETENTION_COUNT_MIN,
+      BACKUP_RETENTION_COUNT_MAX,
+      "backup.retention_count",
+    ),
+    retention_days: expectWholeRange(
+      record.retention_days,
+      BACKUP_RETENTION_DAYS_MIN,
+      BACKUP_RETENTION_DAYS_MAX,
+      "backup.retention_days",
+    ),
+  };
 }
 
 export function parsePublicAppConfigContract(value: unknown): PublicAppConfigContract {
@@ -572,6 +700,7 @@ export function parseMonitoringConfigContract(value: unknown): MonitoringConfigC
     monitorNewArtists: expectBoolean(record.monitorNewArtists, "monitoring.monitorNewArtists"),
     removeUnmonitoredFiles: expectBoolean(record.removeUnmonitoredFiles, "monitoring.removeUnmonitoredFiles"),
     recycleBinDays: expectWholeDays(record.recycleBinDays, "monitoring.recycleBinDays"),
+    recycleBinPath: expectOptionalString(record.recycleBinPath, "monitoring.recycleBinPath"),
     removeStrayFiles: expectBoolean(record.removeStrayFiles, "monitoring.removeStrayFiles"),
     lastCheckTimestamp: expectOptionalString(record.lastCheckTimestamp, "monitoring.lastCheckTimestamp"),
     checkInProgress: expectOptionalBoolean(record.checkInProgress, "monitoring.checkInProgress"),

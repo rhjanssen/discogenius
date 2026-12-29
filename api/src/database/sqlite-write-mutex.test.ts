@@ -29,6 +29,7 @@ import {
   setSqliteWriteHoldBudgetTestModeForTests,
   sqliteWriteMutexDiagnostics,
   sqliteWriteMutexWorkerData,
+  sqliteWritePressure,
   withSqliteWriteMutexAsync,
   withSqliteWriteMutexSync,
 } from "./sqlite-write-mutex.js";
@@ -582,5 +583,113 @@ test("hold budget fails tests by default at 250ms, supports per-label override w
     resetSqliteWriteHoldBudgetWarningsForTests();
     Date.now = actualNow;
     console.warn = actualWarn;
+  }
+});
+
+test("dynamic entity-id write-lock labels fold into bounded SAB buckets without overflowing or leaking warnings", () => {
+  const actualNow = Date.now;
+  let now = 1_950_000_000_000;
+  Date.now = () => now;
+  const warnings: string[] = [];
+  const actualWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+  resetSqliteWriteMutexStatsForTests();
+  resetSqliteWriteHoldBudgetWarningsForTests();
+  setSqliteWriteHoldBudgetTestModeForTests(false);
+  try {
+    const providers = ["tidal", "deezer", "apple-music", "youtube-music"] as const;
+    for (let i = 0; i < 600; i += 1) {
+      const provider = providers[i % providers.length];
+      const albumId = provider === "youtube-music" ? `MPREb_release_${i}` : String(10_000 + i);
+      withSqliteWriteMutexSync(() => { now += 1; }, `rematch-stored-release:${provider}:${albumId}`);
+    }
+    withSqliteWriteMutexSync(() => { now += 300; }, "rematch-stored-release:tidal:999999");
+    withSqliteWriteMutexSync(() => { now += 300; }, "rematch-stored-release:tidal:888888");
+    withSqliteWriteMutexSync(() => { now += 1; }, "sync:5808597d-6de3-431e-8480-e78f32c3177e");
+    withSqliteWriteMutexSync(() => { now += 1; }, "sync:8e66ea2b-b57b-47d9-8df0-df4630aeb8e5");
+    withSqliteWriteMutexSync(() => { now += 1; }, "route:v1:album");
+    withSqliteWriteMutexSync(() => { now += 1; }, "batch:test:backlog");
+
+    const diag = sqliteWriteMutexDiagnostics();
+    const rematchEntries = diag.byLabel.filter((entry) => entry.label.startsWith("rematch-stored-release:"));
+    assert.deepEqual(
+      rematchEntries.map((entry) => [entry.label, entry.grants]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      [
+        ["rematch-stored-release:apple-music", 150],
+        ["rematch-stored-release:deezer", 150],
+        ["rematch-stored-release:tidal", 152],
+        ["rematch-stored-release:youtube-music", 150],
+      ],
+    );
+    assert.equal(diag.byLabel.find((entry) => entry.label === "sync:*")?.grants, 2);
+    assert.equal(diag.byLabel.find((entry) => entry.label === "route:v1:album")?.grants, 1);
+    assert.equal(diag.byLabel.find((entry) => entry.label === "batch:test:backlog")?.grants, 1);
+    assert.equal(diag.longestHoldLabel, "rematch-stored-release:tidal");
+    assert.equal(warnings.length, 1, "folded dynamic labels share one hourly budget warning cooldown");
+  } finally {
+    setSqliteWriteHoldBudgetTestModeForTests(null);
+    resetSqliteWriteHoldBudgetWarningsForTests();
+    resetSqliteWriteMutexStatsForTests();
+    Date.now = actualNow;
+    console.warn = actualWarn;
+  }
+});
+
+test("sqliteWritePressure reports queued writers, slow waits (>=100ms), slow active/recent holds (>=250ms), and stays false for brief uncontended writes", async () => {
+  const actualNow = Date.now;
+  let now = 1_960_000_000_000;
+  Date.now = () => now;
+  resetSqliteWriteGateContentionForTests();
+  resetSqliteWriteMutexStatsForTests();
+  try {
+    assert.equal(sqliteWritePressure(now), false, "idle mutex has no write pressure");
+
+    // Brief uncontended write (< 250ms, 0 waiters) must NOT report pressure (even while held).
+    withSqliteWriteMutexSync(() => {
+      assert.equal(sqliteWritePressure(now), false, "0ms uncontended write must not report pressure");
+      now += 15;
+      assert.equal(sqliteWritePressure(now), false, "15ms uncontended write must not report pressure");
+    }, "test:fast-write");
+    assert.equal(sqliteWritePressure(now), false, "completed fast write leaves no pressure");
+
+    // Active hold >= 250ms reports pressure while held and during the post-release grace window.
+    withSqliteWriteMutexSync(() => {
+      now += 260;
+      assert.equal(sqliteWritePressure(now), true, "active hold >= 250ms must report pressure");
+    }, "test:slow-hold");
+    assert.equal(sqliteWritePressure(now), true, "recent >= 250ms release must keep pressure active");
+    assert.equal(sqliteWritePressure(now + 20_000), false, "pressure must expire after grace window");
+
+    // A queued writer reports pressure immediately while waiting.
+    resetSqliteWriteGateContentionForTests();
+    let releaseFirst!: () => void;
+    let firstEntered!: () => void;
+    const firstHold = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const entered = new Promise<void>((resolve) => { firstEntered = resolve; });
+    Date.now = actualNow;
+    const first = withSqliteWriteMutexAsync(async () => {
+      firstEntered();
+      await firstHold;
+    }, "test:pressure-holder");
+    await entered;
+    const second = withSqliteWriteMutexAsync(() => undefined, "test:pressure-waiter");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(sqliteWritePressure(), true, "queued writer must report write pressure");
+    releaseFirst();
+    await Promise.all([first, second]);
+
+    // A slow acquire wait (>= 100ms in CURRENT_WAIT_MS_INDEX) reports pressure while held.
+    resetSqliteWriteGateContentionForTests();
+    const view = new Int32Array(getOrCreateSqliteWriteMutexSab());
+    Atomics.store(view, 16, 120); // CURRENT_WAIT_MS_INDEX
+    try {
+      assert.equal(sqliteWritePressure(), true, "current wait >= 100ms must report write pressure");
+    } finally {
+      Atomics.store(view, 16, 0);
+    }
+  } finally {
+    Date.now = actualNow;
+    resetSqliteWriteGateContentionForTests();
+    resetSqliteWriteMutexStatsForTests();
   }
 });

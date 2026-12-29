@@ -247,7 +247,7 @@ test("interleaving: applyAdmissionReasonUpdate preserves concurrent authHold pay
     provider: "tidal",
     providerId: "interleave-album-1",
     title: "Interleave Album",
-    payload: { provider: "tidal", providerId: "interleave-album-1", libraryId: 1, releaseMbid: "missing" },
+    payload: { provider: "tidal", providerId: "interleave-album-1", libraryId: 999999, releaseMbid: "missing" },
     notify: false,
   });
 

@@ -1605,3 +1605,35 @@ test("catalog video linking releases writer admission before the artist is compl
   assert.equal(await linking, 30);
   assert.equal(countRows("SELECT COUNT(*) AS count FROM RecordingRelations WHERE source = 'canonical'"), 30);
 });
+
+test("catalog video bridge merges exact-title non-live MB and YouTube cuts up to 20s apart (Bastille Bad Blood 3:47 vs 3:34)", () => {
+  const mbVideoId = insertCanonicalVideo({
+    mbid: "mb-video-bad-blood",
+    title: "Bad Blood",
+    lengthMs: 227_000,
+    variant: "official",
+  });
+  refreshVideoModule.RefreshVideoService.upsertArtistVideos("artist-mbid", [{
+    provider: "youtube-music",
+    provider_id: "yt-bad-blood-omv",
+    title: "Bad Blood (Official Music Video)",
+    duration: 214,
+  }]);
+  assert.equal(
+    acceptedVideoMatch("youtube-music", "yt-bad-blood-omv")?.recordingId,
+    mbVideoId,
+    "exact-title 13s slate difference must attach to the canonical MB video",
+  );
+
+  // Live variant must not bridge >8s onto a studio/official MB video.
+  refreshVideoModule.RefreshVideoService.upsertArtistVideos("artist-mbid", [{
+    provider: "youtube-music",
+    provider_id: "yt-bad-blood-live",
+    title: "Bad Blood (Live at Kimmel)",
+    duration: 214,
+  }]);
+  assert.notEqual(
+    acceptedVideoMatch("youtube-music", "yt-bad-blood-live")?.recordingId,
+    mbVideoId,
+  );
+});

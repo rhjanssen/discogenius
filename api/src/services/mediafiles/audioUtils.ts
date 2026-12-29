@@ -428,19 +428,28 @@ export async function writeMetadata(filePath: string, tags: Record<string, strin
  * the cover still needs the separate embed path (non-TagLib backends). */
 export async function writeMetadataWithCover(
     filePath: string, tags: Record<string, string>, removeKeys: string[], coverPath: string | null,
+    options?: { coverPrepared?: boolean },
 ): Promise<{ success: boolean; coverEmbedded: boolean; error?: string }> {
     return withMediaFileLock(filePath, async () => {
-        if (coverPath && fs.existsSync(coverPath)) {
-            const combined = await writeMediaTagsWithTagLib(filePath, tags, removeKeys, coverPath);
-            if (combined.success) return { success: true, coverEmbedded: combined.coverEmbedded === true };
-            if (combined.handled && combined.error
-                && !MUTAGEN_MP4_EXTENSIONS.has(path.extname(filePath).toLowerCase())
-                && !XIPH_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
-                return { success: false, coverEmbedded: false, error: combined.error };
+        const directories: string[] = [];
+        try {
+            const preparedCover = coverPath && fs.existsSync(coverPath)
+                ? (options?.coverPrepared ? coverPath : await prepareEmbeddedAudioCover(filePath, coverPath, directories))
+                : null;
+            if (preparedCover) {
+                const combined = await writeMediaTagsWithTagLib(filePath, tags, removeKeys, preparedCover);
+                if (combined.success) return { success: true, coverEmbedded: combined.coverEmbedded === true };
+                if (combined.handled && combined.error
+                    && !MUTAGEN_MP4_EXTENSIONS.has(path.extname(filePath).toLowerCase())
+                    && !XIPH_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
+                    return { success: false, coverEmbedded: false, error: combined.error };
+                }
             }
+            const wrote = await writeMetadataUnlocked(filePath, tags, removeKeys);
+            return { success: wrote.success, coverEmbedded: false, error: wrote.error };
+        } finally {
+            for (const directory of directories) fs.rmSync(directory, { recursive: true, force: true });
         }
-        const wrote = await writeMetadataUnlocked(filePath, tags, removeKeys);
-        return { success: wrote.success, coverEmbedded: false, error: wrote.error };
     });
 }
 
@@ -639,6 +648,7 @@ async function writeMp4MetadataWithMutagen(
 // Embedded copies are disposable derivatives; the original sidecar is archival.
 // Stay well below FLAC's 24-bit block limit and avoid oversized ID3/covr/Xiph art.
 export const EMBEDDED_AUDIO_COVER_MAX_BYTES = 2 * 1024 * 1024;
+export const EMBEDDED_AUDIO_COVER_PROFILE = 'jpeg-420-q4-v1';
 const embeddedCoverEncoder = pLimit(1);
 export async function prepareEmbeddedAudioCover(filePath: string, coverPath: string,
     temporaryDirectories: string[],
@@ -659,21 +669,27 @@ export async function prepareEmbeddedAudioCover(filePath: string, coverPath: str
     const longest = Math.max(dimensions.width, dimensions.height);
     let scale = maxResolution === 'origin' ? 1 : Math.min(1, maxResolution / longest);
     const isJpeg = header[0] === 0xff && header[1] === 0xd8;
-    if (isJpeg && scale === 1 && bytes <= EMBEDDED_AUDIO_COVER_MAX_BYTES) return coverPath;
+    if (maxResolution === 'origin' && isJpeg && bytes <= EMBEDDED_AUDIO_COVER_MAX_BYTES) return coverPath;
     return embeddedCoverEncoder(async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'discogenius-embedded-cover-'));
     temporaryDirectories.push(directory);
     const output = path.join(directory, 'cover.jpg');
-    // Prefer high JPEG quality. Reduce dimensions only if moderate compression
-    // cannot meet the byte budget, including when the user selected origin.
+    const maxEdge = maxResolution === 'origin' ? longest : Math.min(longest, Math.max(1, Math.floor(maxResolution)));
+    // Prefer standard 4:2:0 JPEG at q:v 4 (~85% perceptual quality). Step down
+    // quality and then dimensions only to stay within the 2 MiB safety limit.
     for (let attempt = 0; attempt < 8; attempt++, scale *= 0.75) {
-      const width = Math.max(1, Math.floor(dimensions.width * scale));
-      const height = Math.max(1, Math.floor(dimensions.height * scale));
-      for (const quality of [2, 4, 6]) {
+      const targetLongest = Math.min(maxEdge, Math.max(1, Math.round(longest * scale)));
+      const width = dimensions.width >= dimensions.height
+        ? targetLongest
+        : Math.max(1, Math.round(dimensions.width * (targetLongest / dimensions.height)));
+      const height = dimensions.height >= dimensions.width
+        ? targetLongest
+        : Math.max(1, Math.round(dimensions.height * (targetLongest / dimensions.width)));
+      for (const quality of [4, 6, 8]) {
         await new Promise<void>((resolve, reject) => execFile(resolveFfmpegBinary(),
             ['-v', 'error', '-y', '-i', coverPath, '-vf', `scale=${width}:${height}:flags=lanczos`,
                 '-frames:v', '1', '-c:v', 'mjpeg', '-map_metadata', '-1',
-                '-q:v', String(quality), '-pix_fmt', 'yuvj444p', '-threads', '1', output],
+                '-q:v', String(quality), '-pix_fmt', 'yuvj420p', '-threads', '1', output],
             { windowsHide: true, timeout: 30_000, maxBuffer: 1024 * 1024 },
             error => error ? reject(error) : resolve()));
         const encoded = fs.readFileSync(output);
@@ -686,15 +702,26 @@ export async function prepareEmbeddedAudioCover(filePath: string, coverPath: str
     });
 }
 
-export async function embedAudioCover(filePath: string, coverPath: string): Promise<boolean> {
-    return withMediaFileLock(filePath, () => embedAudioCoverUnlocked(filePath, coverPath));
+export async function embedAudioCover(
+    filePath: string,
+    coverPath: string,
+    options?: { coverPrepared?: boolean },
+): Promise<boolean> {
+    return withMediaFileLock(filePath, () => embedAudioCoverUnlocked(filePath, coverPath, options));
 }
 
-async function embedAudioCoverUnlocked(filePath: string, coverPath: string): Promise<boolean> {
+async function embedAudioCoverUnlocked(
+    filePath: string,
+    coverPath: string,
+    options?: { coverPrepared?: boolean },
+): Promise<boolean> {
     const directories: string[] = [];
     try {
         if (!fs.existsSync(coverPath)) return false;
-        return await embedPreparedAudioCover(filePath, await prepareEmbeddedAudioCover(filePath, coverPath, directories));
+        const prepared = options?.coverPrepared
+            ? coverPath
+            : await prepareEmbeddedAudioCover(filePath, coverPath, directories);
+        return await embedPreparedAudioCover(filePath, prepared);
     } finally {
         for (const directory of directories) fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -707,7 +734,7 @@ async function embedPreparedAudioCover(filePath: string, coverPath: string): Pro
     }
 
     const tagLibResult = await replaceMediaCoverWithTagLib(filePath, coverPath);
-    if (tagLibResult.success && (await compareEmbeddedAudioCover(filePath, coverPath)).matches) {
+    if (tagLibResult.success && (await compareEmbeddedAudioCover(filePath, coverPath, undefined, { coverPrepared: true })).matches) {
         return true;
     }
     if (tagLibResult.handled) {
@@ -717,7 +744,7 @@ async function embedPreparedAudioCover(filePath: string, coverPath: string): Pro
         console.warn(`[MediaTags] TagLib cover write failed for ${filePath}; using compatibility backend: ${reason}`);
     }
     if (!(await runMutagenBridge(['cover', filePath, coverPath], filePath)).ok) return false;
-    return (await compareEmbeddedAudioCover(filePath, coverPath)).matches;
+    return (await compareEmbeddedAudioCover(filePath, coverPath, undefined, { coverPrepared: true })).matches;
 }
 
 /**
@@ -919,25 +946,27 @@ export async function compareEmbeddedAudioCover(
     filePath: string,
     coverPath: string,
     currentCover?: Buffer | Uint8Array | null,
+    options?: { coverPrepared?: boolean },
 ): Promise<EmbeddedCoverComparison> {
     const extension = path.extname(filePath).toLowerCase();
     if (!AUDIO_COVER_EMBED_EXTENSIONS.has(extension) || !fs.existsSync(coverPath)) {
         return { matches: false, current: null, target: null };
     }
     const directories: string[] = [];
-    try {
-        const prepared = await prepareEmbeddedAudioCover(filePath, coverPath, directories);
-        if (prepared !== coverPath) return await compareEmbeddedAudioCover(filePath, prepared, currentCover);
-    } finally {
-        for (const directory of directories) fs.rmSync(directory, { recursive: true, force: true });
-    }
-
-    const currentBytes = await readEmbeddedAudioCoverBytes(filePath, currentCover);
+    let currentBytes: Buffer | null = null;
     let targetBytes: Buffer | null = null;
     try {
-        targetBytes = fs.readFileSync(coverPath);
-    } catch {
-        targetBytes = null;
+        const effectiveCover = options?.coverPrepared
+            ? coverPath
+            : await prepareEmbeddedAudioCover(filePath, coverPath, directories);
+        currentBytes = await readEmbeddedAudioCoverBytes(filePath, currentCover);
+        try {
+            targetBytes = fs.readFileSync(effectiveCover);
+        } catch {
+            targetBytes = null;
+        }
+    } finally {
+        for (const directory of directories) fs.rmSync(directory, { recursive: true, force: true });
     }
 
     const current = currentBytes && currentBytes.length > 0 ? describeCoverBuffer(currentBytes) : null;

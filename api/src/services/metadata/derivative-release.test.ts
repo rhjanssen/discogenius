@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import test from "node:test";
 import Database from "better-sqlite3";
 import { createBaselineSchemaV41 } from "../../database.js";
-import { imitatesEdition, isDerivativeProviderRelease, listDerivativeSourceFiles } from "./derivative-release.js";
+import { imitatesEdition, isDerivativeProviderRelease } from "./derivative-release.js";
 
 test("derivative markers are karaoke, tribute, and originally-performed-by", () => {
   assert.equal(isDerivativeProviderRelease({
@@ -50,48 +47,6 @@ test("an artist's own cover, tribute or karaoke release is a release like any ot
   }
 });
 
-test("lists on-disk files from a karaoke source and does not delete them", () => {
-  const folder = mkdtempSync(path.join(tmpdir(), "discogenius-derivative-files-"));
-  const db = new Database(path.join(folder, "test.db"));
-  try {
-    db.pragma("foreign_keys = ON");
-    createBaselineSchemaV41(db);
-    db.exec(`
-      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist', 'Bastille');
-      INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid)
-      VALUES (1, 'rg', 1, 'Pompeii', 'artist');
-      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
-      VALUES (1, 'rel', 1, 'Pompeii', 'rg', 'artist');
-      INSERT INTO ProviderItems (id, provider, entity_type, provider_id, title) VALUES
-        (1, 'tidal', 'release', 'karaoke-album', 'Pompeii (Originally Performed by Bastille) [Karaoke Version]'),
-        (2, 'tidal', 'track', 'karaoke-track', 'Pompeii');
-      INSERT INTO ProviderEditionMatches (
-        provider_edition_item_id, edition_id, relation, match_state,
-        decision_source, confidence, method, matcher_version
-      ) VALUES (1, 1, 'exact', 'accepted', 'automatic', 1, 'prior', 5);
-      INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position)
-      VALUES (1, 2, 1, 1);
-      INSERT INTO TrackFiles (
-        album_edition_id, provider_item_id, file_path, relative_path,
-        library_root, filename, extension, file_type
-      ) VALUES (
-        1, 2, '/music/Pompeii.flac', 'Pompeii.flac', '/music', 'Pompeii.flac', '.flac', 'track'
-      );
-    `);
-    const before = (db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n;
-    const files = listDerivativeSourceFiles(db);
-    assert.equal(files.length, 1);
-    assert.equal(files[0]?.filePath, "/music/Pompeii.flac");
-    assert.equal(files[0]?.provider, "tidal");
-    assert.equal(files[0]?.providerId, "karaoke-album");
-    assert.equal(files[0]?.marker, "karaoke");
-    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, before);
-  } finally {
-    db.close();
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
-
 test("a release that none of the album's artists made is not the album, unless it has its barcode", () => {
   const db = new Database(":memory:");
   createBaselineSchemaV41(db);
@@ -130,6 +85,20 @@ test("a release that none of the album's artists made is not the album, unless i
   assert.equal(refused(["SIA"], 1), false, "a guest of the album");
   assert.equal(refused(["Gil Shaham & Orpheus Chamber Orchestra"], 2), false);
   assert.equal(refused([], 1), false, "the service names nobody");
+
+  db.exec(`
+    INSERT INTO ArtistMetadata (id, mbid, name, aliases) VALUES (5, 'mozart', 'Wolfgang Amadeus Mozart', '[{"name":"Mozart"}]'), (6, 'galway', 'James Galway', '[]');
+    INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid) VALUES (3, 'flute', 5, 'Flute Concertos', 'mozart');
+    INSERT INTO ReleaseGroupArtistCredits (release_group_id, artist_id, ordinal, credited_name) VALUES (3, 5, 0, 'Mozart'), (3, 6, 1, 'James Galway');
+    INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid) VALUES (4, 'flute-1', 3, 'Flute Concertos', 'flute', 'mozart');
+    INSERT INTO Recordings (id, mbid, title, artist_metadata_id) VALUES (3, 'r3', 'Flute Concerto no. 1', 6);
+    INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name) VALUES (3, 6, 0, 'James Galway');
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position) VALUES ('t3', 4, 'flute-1', 3, 'r3', 'Flute Concerto no. 1', 1, 1);
+  `);
+  assert.equal(refused(["Mozart", "Patrick Gallois"], 4), true, "the composer next to another performer");
+  assert.equal(refused(["Mozart", "James Galway", "Academy of St Martin in the Fields"], 4), false);
+  assert.equal(refused(["Wolfgang Amadeus Mozart"], 4), false, "the composer alone says nothing about who plays");
+  assert.equal(refused(["Prokofiev", "Vadim Gluzman"], 2), false, "MusicBrainz credits these recordings to the composer too");
   assert.equal(refused(["Various Artists"], 1), false);
   assert.equal(refused(["Jag1"], 1, "886446712345"), false, "the barcode of the album");
   assert.equal(refused(["user-8812"], 1, null, "soundcloud"), false, "the account that uploaded it");

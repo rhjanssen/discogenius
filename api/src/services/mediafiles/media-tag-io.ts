@@ -1,4 +1,4 @@
-import { mediaRewritePath, replaceMediaFile } from "./media-file-rewrite.js";
+import { mediaRewritePath, replaceMediaFile, rewriteMediaCopy } from "./media-file-rewrite.js";
 import { withMediaFileLock } from "./media-file-lock.js";
 import {
   armInPlaceUndo,
@@ -792,6 +792,15 @@ function leadingMetadataLength(filePath: string, size: number): number | null {
  * Returns null when the write does not fit or the layout is not eligible; the
  * caller then uses the copy+replace path.
  */
+function writeAllAtZero(fd: number, data: Buffer): void {
+  let offset = 0;
+  while (offset < data.length) {
+    const written = fs.writeSync(fd, data, offset, data.length - offset, offset);
+    if (written <= 0) throw new Error("Short write patching media file in place");
+    offset += written;
+  }
+}
+
 function tryWriteTagsInPlace(
   filePath: string,
   tags: Record<string, string>,
@@ -833,7 +842,7 @@ function tryWriteTagsInPlace(
       armed = armInPlaceUndo(filePath, 0, original.subarray(0, headLength), size, { active: true });
       const fd = fs.openSync(filePath, "r+");
       try {
-        fs.writeSync(fd, newHead, 0, headLength, 0);
+        writeAllAtZero(fd, newHead);
         fs.fsyncSync(fd);
       } finally { fs.closeSync(fd); }
       noteInPlaceWriteFinished();
@@ -1217,7 +1226,7 @@ function mutateMp4Prefix(
       armed = armInPlaceUndo(filePath, 0, prefix, before.size, { active: true });
       const out = fs.openSync(filePath, "r+");
       try {
-        fs.writeSync(out, fitted, 0, fitted.length, 0);
+        writeAllAtZero(out, fitted);
         fs.fsyncSync(out);
       } finally {
         fs.closeSync(out);
@@ -1303,7 +1312,7 @@ function copyTagLibWorkingFile(
   const beforeLayout = MP4_EXTENSIONS.has(extension) ? readMp4Layout(filePath) : null;
   const workingPath = mediaRewritePath(filePath, "tags");
   try {
-    fs.copyFileSync(filePath, workingPath);
+    fs.copyFileSync(filePath, workingPath, fs.constants.COPYFILE_EXCL);
     mutate(workingPath);
     verify(workingPath);
     if (beforeLayout) assertMp4AudioPreserved(beforeLayout, readMp4Layout(workingPath), false);
@@ -1515,9 +1524,10 @@ const TIPL_TO_VORBIS: Record<string, string> = {
   arranger: "ARRANGER", engineer: "ENGINEER", producer: "PRODUCER", mix: "MIXER", "DJ-mix": "DJMIXER",
 };
 
-/** Native fields that are not text, or that Discogenius reads from elsewhere (pictures, encoder state). */
+/** Native fields that are not text, or that Discogenius reads from elsewhere (pictures, encoder state, MP4 container brands). */
 const NOT_CARRIED = new Set(["covr", "apic", "pic", "cover art (front)", "cover art (back)", "metadata_block_picture",
-  "stik", "pgap", "akid", "cnid", "atid", "plid", "geid", "sfid", "cmid", "xid ", "purd", "ownr", "apid"]);
+  "stik", "pgap", "akid", "cnid", "atid", "plid", "geid", "sfid", "cmid", "xid ", "purd", "ownr", "apid",
+  "major_brand", "minor_version", "compatible_brands"]);
 
 function vorbisFieldForFreeform(name: string): string {
   const lower = name.trim().toLowerCase();
@@ -1528,9 +1538,12 @@ function vorbisFieldForFreeform(name: string): string {
 
 function vorbisFieldForNative(id: string): string | null {
   const freeform = /^(?:----:com\.apple\.itunes:|txxx:)(.+)$/i.exec(id);
-  if (freeform) return vorbisFieldForFreeform(freeform[1]);
-  if (NOT_CARRIED.has(id.toLowerCase())) return null;
-  return NATIVE_TO_VORBIS[id] ?? NATIVE_TO_VORBIS[id.toLowerCase()] ?? (/^[A-Za-z0-9_ ]+$/.test(id) ? vorbisFieldForFreeform(id) : null);
+  const field = freeform
+    ? vorbisFieldForFreeform(freeform[1])
+    : NOT_CARRIED.has(id.toLowerCase())
+      ? null
+      : (NATIVE_TO_VORBIS[id] ?? NATIVE_TO_VORBIS[id.toLowerCase()] ?? (/^[A-Za-z0-9_ ]+$/.test(id) ? vorbisFieldForFreeform(id) : null));
+  return field && !NOT_CARRIED.has(field.toLowerCase()) ? field : null;
 }
 
 function lrcTimestamp(milliseconds: number): string {
@@ -1638,12 +1651,15 @@ export async function carryMediaTags(sourcePath: string, flacPath: string): Prom
     ? readPicturesWithTagLib(sourcePath)
     : await readPicturesWithMusicMetadata(sourcePath);
   if (fields.size === 0 && pictures.length === 0) return;
-  withTagLibFile(flacPath, (file) => {
-    const tag = file.getTag(TagTypes.Xiph, true) as XiphComment;
-    for (const [field, values] of fields) tag.setFieldAsStrings(field, ...values);
-    // FlacFile stores pictures as METADATA_BLOCK_PICTURE blocks, not Xiph comments.
-    file.tag.pictures = pictures.map((picture) =>
-      Picture.fromFullData(ByteVector.fromByteArray(picture.data), picture.type, picture.mimeType, picture.description));
-    file.save();
+  await rewriteMediaCopy(flacPath, async (workingPath) => {
+    withTagLibFile(workingPath, (file) => {
+      const tag = file.getTag(TagTypes.Xiph, true) as XiphComment;
+      for (const [field, values] of fields) tag.setFieldAsStrings(field, ...values);
+      // FlacFile stores pictures as METADATA_BLOCK_PICTURE blocks, not Xiph comments.
+      file.tag.pictures = pictures.map((picture) =>
+        Picture.fromFullData(ByteVector.fromByteArray(picture.data), picture.type, picture.mimeType, picture.description));
+      file.save();
+    });
+    return true;
   });
 }

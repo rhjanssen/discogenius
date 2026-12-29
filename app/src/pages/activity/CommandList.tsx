@@ -17,30 +17,40 @@ import {
   ArrowClockwise20Filled,
   Clock24Regular,
   Clock24Filled,
+  Dismiss20Regular,
+  Dismiss20Filled,
   Filter24Regular,
   Filter24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { SettingsSection } from "@/components/settings/SettingsSection";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { FailureNotice } from "@/components/ui/FailureNotice";
 import { CancelledStatusIcon, QueuedStatusIcon, SemanticStatusIcon } from "@/components/ui/SemanticStatusIcon";
 import { ActivityListSkeleton } from "@/components/ui/LoadingSkeletons";
-import { useActivityFeed } from "@/hooks/useActivityFeed";
+import { activityFeedQueryKey, useActivityFeed } from "@/hooks/useActivityFeed";
 import { useDelayedVisible } from "@/hooks/useDelayedVisible";
-import { useActivityInFlightFeed } from "@/hooks/useActivityInFlightFeed";
+import { activityInFlightFeedQueryKey, useActivityInFlightFeed } from "@/hooks/useActivityInFlightFeed";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
+import { systemTasksQueryKey } from "@/hooks/useSystemTasks";
+import { useToast } from "@/hooks/useToast";
+import { api } from "@/services/api";
+import { dispatchActivityRefresh } from "@/utils/appEvents";
 import type { ActivityJobContract as ActivityJob } from "@contracts/status";
 import CachedRefreshNotice from "./CachedRefreshNotice";
 import { useActivityStyles } from "./activityStyles";
 import {
     formatJobDescription,
+    formatProgressStatus,
     formatRelativeTime,
     getActivityTypeIcon,
     matchesActivityFilter,
 } from "./activityUtils";
 
 const ArrowClockwise20 = bundleIcon(ArrowClockwise20Filled, ArrowClockwise20Regular);
+const Dismiss20 = bundleIcon(Dismiss20Filled, Dismiss20Regular);
 const Filter24 = bundleIcon(Filter24Filled, Filter24Regular);
 const Clock24 = bundleIcon(Clock24Filled, Clock24Regular);
 
@@ -125,8 +135,9 @@ function formatActivityDescription(job: ActivityJob, source: ActivitySource): st
         parts.push(description);
     }
 
-    if (source === "queued" && job.statusMessage) {
-        parts.push(job.statusMessage);
+    const statusMessage = job.statusMessage?.trim() ?? "";
+    if (statusMessage && (source === "queued" || (source === "running" && !parts.some((part) => part.includes(statusMessage))))) {
+        parts.push(statusMessage);
     }
 
     const reason = humanizeActivityReason(payload?.reason);
@@ -164,8 +175,30 @@ function buildSectionEntries(jobs: ActivityJob[], source: ActivitySource, activi
  */
 const CommandList = ({ children }: { children?: ReactNode }) => {
     const [activityFilter, setActivityFilter] = useState<string>("all");
+    const [pendingCancelJob, setPendingCancelJob] = useState<ActivityJob | null>(null);
     const styles = useActivityStyles();
+    const queryClient = useQueryClient();
+    const { toast } = useToast();
     const { retryItem } = useQueueStatus();
+    const cancelCommandMutation = useMutation({
+        mutationFn: (id: number) => api.cancelCommand(id),
+        onSuccess: async () => {
+            setPendingCancelJob(null);
+            dispatchActivityRefresh();
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: activityInFlightFeedQueryKey }),
+                queryClient.invalidateQueries({ queryKey: activityFeedQueryKey }),
+                queryClient.invalidateQueries({ queryKey: systemTasksQueryKey }),
+            ]);
+        },
+        onError: (error: unknown) => {
+            toast({
+                title: "Failed to cancel task",
+                description: error instanceof Error ? error.message : "Please try again.",
+                variant: "destructive",
+            });
+        },
+    });
     const {
         activityItems,
         hasMoreActivity,
@@ -297,12 +330,19 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                         : "info";
 
         const retryJobId = Number(job.id);
+        const canCancel = (source === "running" || source === "queued") && Number.isFinite(retryJobId);
+        const isCancelling = cancelCommandMutation.isPending && cancelCommandMutation.variables === retryJobId;
+        const cancelLabel = `Cancel ${job.name}`;
         const canRetry = source === "history"
             && Number.isFinite(retryJobId)
             && job.error
             && isRetryableJob(job)
             && !hasSupersedingSuccess(job);
         const description = formatActivityDescription(job, source);
+
+        const progressView = source === "running"
+            ? formatProgressStatus({ progress: job.progress })
+            : null;
 
         return (
             <div key={`${source}-${String(job.id)}`} className={styles.activityItem}>
@@ -325,8 +365,17 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                                     {description}
                                 </Text>
                             ) : null}
-                            {source === "running" && Number(job.progress) > 0 ? (
-                                <ProgressBar value={Number(job.progress) / 100} aria-label={`Progress of ${job.name}`} />
+                            {progressView ? (
+                                <div className={styles.activityProgressRow}>
+                                    <ProgressBar
+                                        className={styles.activityProgressBar}
+                                        value={progressView.barValue}
+                                        aria-label={`Progress of ${job.name}`}
+                                    />
+                                    {progressView.label ? (
+                                        <Text className={styles.activityProgressText}>{progressView.label}</Text>
+                                    ) : null}
+                                </div>
                             ) : null}
                             {currentError ? (
                                 <FailureNotice failure={job.failure} fallbackText={currentError} className={styles.activityErrorText} />
@@ -346,6 +395,23 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                             <Text className={styles.activityTime}>
                                 {formatRelativeTime(source === "history" ? (job.endTime || job.startTime) : job.startTime)}
                             </Text>
+                            {canCancel ? (
+                                <Button
+                                    size="small"
+                                    appearance="subtle"
+                                    icon={<Dismiss20 />}
+                                    aria-label={cancelLabel}
+                                    title={cancelLabel}
+                                    disabled={isCancelling}
+                                    onClick={() => {
+                                        if (source === "running") {
+                                            setPendingCancelJob(job);
+                                        } else {
+                                            cancelCommandMutation.mutate(retryJobId);
+                                        }
+                                    }}
+                                />
+                            ) : null}
                             {canRetry ? (
                                 <Button
                                     size="small"
@@ -483,6 +549,25 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                     </SettingsSection>
                 </>
             )}
+
+            <ConfirmDialog
+                open={pendingCancelJob !== null}
+                busy={cancelCommandMutation.isPending}
+                title={pendingCancelJob ? `Cancel ${pendingCancelJob.name}?` : "Cancel running task?"}
+                confirm={{ children: "Cancel task" }}
+                onCancel={() => setPendingCancelJob(null)}
+                onConfirm={() => {
+                    if (!pendingCancelJob) return;
+                    const id = Number(pendingCancelJob.id);
+                    if (Number.isFinite(id)) {
+                        cancelCommandMutation.mutate(id);
+                    }
+                }}
+            >
+                {pendingCancelJob
+                    ? `"${pendingCancelJob.name}" is currently running. Stopping it now will interrupt work in progress.`
+                    : null}
+            </ConfirmDialog>
         </div>
     );
 };

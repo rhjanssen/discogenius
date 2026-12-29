@@ -26,7 +26,6 @@ import libraryBulkRouter from "./routes/library-bulk.js";
 import logRouter from "./routes/log.js";
 import mediaCoverRouter from "./routes/media-cover.js";
 import mediaCoverProxyRouter from "./routes/media-cover-proxy.js";
-import metadataRouter from "./routes/metadata.js";
 import monitoringRouter from "./routes/monitoring.js";
 import playbackRouter from "./routes/playback.js";
 import providerRouter from "./routes/providers.js";
@@ -52,13 +51,14 @@ import {
 import { runRuntimeMaintenance } from "./services/commands/runtime-maintenance.js";
 import { getRecentHealthDiagnosticsSnapshot } from "./services/commands/health.js";
 import { startPushMessages } from "./services/notifications/push-messages.js";
-import { listProviderAuthPublic } from "./services/providers/provider-auth-state.js";
+import { runRead } from "./services/database/read-workers.js";
 import { CommandExecutor } from "./services/commands/command-executor.js";
 import { CommandWorkerPool } from "./services/commands/worker/command-worker-pool.js";
 import { readIntEnv } from "./utils/env.js";
 import { ArtistTopTrackService } from "./services/music/artist-top-track-service.js";
 import { CommandTrigger } from "./services/commands/command-trigger.js";
 import { FileMutationJournal } from "./services/mediafiles/file-mutation-journal.js";
+import { flushMediaServerNotifications } from "./services/media-servers/library-changes.js";
 
 function initializeAuthEnvironment() {
   // DB-driven config, no local config.toml generation needed
@@ -253,7 +253,6 @@ app.use("/api/v1/system/task", authMiddleware, systemTaskRouter);
 app.use("/api/v1/system/status", authMiddleware, systemStatusRouter);
 app.use("/api/v1/mediaFile", authMiddleware, mediaFileRouter);
 app.use("/api/v1/library-bulk", authMiddleware, libraryBulkRouter);
-app.use("/api/v1/metadata", authMiddleware, metadataRouter);
 app.use("/api/v1/monitoring", authMiddleware, monitoringRouter);
 app.use("/api/v1/status", authMiddleware, statusRouter);
 app.use("/api/v1/log", authMiddleware, logRouter);
@@ -275,16 +274,16 @@ app.get("/api/ping", (_req, res) => {
   res.status(200).type("text/plain").send("pong");
 });
 
-app.get("/health", (_req, res) => {
+app.get("/health", async (_req, res) => {
   // Liveness only. Diagnostic snapshots (queue, WAL, imports) live on
   // /api/health so a stale command or last week's failed import cannot 503
   // a reverse-proxy probe and restart a busy process. providerAuth is a
   // read of the persisted login state. status stays "ok" even when a
   // provider needs a new login.
   res.setHeader("cache-control", "no-store");
-  let providerAuth: ReturnType<typeof listProviderAuthPublic> = [];
+  let providerAuth: Awaited<ReturnType<typeof runRead<"providerAuth">>> = [];
   try {
-    providerAuth = listProviderAuthPublic();
+    providerAuth = await runRead("providerAuth");
   } catch {
     providerAuth = [];
   }
@@ -460,6 +459,12 @@ async function shutdown(signal: string) {
     await CommandWorkerPool.stop({ drain: true });
   } catch (error) {
     console.warn("[APP] Failed to stop command worker pool during shutdown:", error);
+  }
+
+  try {
+    await flushMediaServerNotifications();
+  } catch (error) {
+    console.warn("[APP] Failed to flush media server notifications during shutdown:", error);
   }
 
   // After the writers are gone, so the final checkpoint on close has no one to

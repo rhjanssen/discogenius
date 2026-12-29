@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { writeFileAtomic } from "../../mediafiles/media-file-rewrite.js";
 import { syncTextToLrc } from "../../mediafiles/media-tag-io.js";
 import {
   classifyLyricsForSidecar,
@@ -101,8 +102,7 @@ export function applyLyricSidecar(
     return { path: sidecar.filePath, written: false, removed };
   }
   const target = lyricSidecarPath(mediaPath, lyrics.extension);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, `${lyrics.content}\n`, "utf8");
+  writeFileAtomic(target, `${lyrics.content}\n`, { encoding: "utf8" });
   if (sidecar && path.resolve(sidecar.filePath) !== path.resolve(target)) remove(sidecar.filePath);
   return { path: target, written: true, removed };
 }

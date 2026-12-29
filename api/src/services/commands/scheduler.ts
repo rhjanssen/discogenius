@@ -37,6 +37,8 @@ let scheduledTaskQueueStampStmt: any | null = null;
 let activeMonitoringDownloadPassStmt: any | null = null;
 let latestMonitoringCycleStarterStmt: any | null = null;
 let latestMonitoringTerminalPassStmt: any | null = null;
+let latestCancelledTaskTimeStmt: any | null = null;
+let latestCancelledRootScanTimeStmt: any | null = null;
 
 const SCHEDULED_TASK_TICK_MS = readIntEnv("DISCOGENIUS_TASK_SCHEDULER_TICK_MS", 30 * 1000, 1_000);
 const HOUSEKEEPING_INTERVAL_MS = readIntEnv("DISCOGENIUS_HOUSEKEEPING_INTERVAL_MS", 24 * 60 * 60 * 1000, 60_000);
@@ -704,16 +706,59 @@ function getScheduledTaskDefinitionByKey(taskKey: ScheduledTaskKey): ScheduledTa
     return getScheduledTaskDefinitions().find((definition) => definition.key === taskKey) ?? null;
 }
 
+function getLatestCancelledTaskTimeStmt() {
+    if (!latestCancelledTaskTimeStmt) {
+        latestCancelledTaskTimeStmt = db.prepare(`
+            SELECT COALESCE(completed_at, updated_at) AS cancelled_at
+            FROM commands
+            WHERE status = 'cancelled'
+              AND name = ?
+            ORDER BY completed_at DESC, id DESC
+            LIMIT 1
+        `);
+    }
+    return latestCancelledTaskTimeStmt;
+}
+
+function getLatestCancelledRootScanTimeStmt() {
+    if (!latestCancelledRootScanTimeStmt) {
+        latestCancelledRootScanTimeStmt = db.prepare(`
+            SELECT COALESCE(completed_at, updated_at) AS cancelled_at
+            FROM commands
+            WHERE status = 'cancelled'
+              AND name = ?
+              AND (NOT json_valid(payload)
+                   OR (json_extract(payload, '$.artistId') IS NULL
+                       AND COALESCE(json_array_length(json_extract(payload, '$.artistIds')), 0) = 0))
+            ORDER BY completed_at DESC, id DESC
+            LIMIT 1
+        `);
+    }
+    return latestCancelledRootScanTimeStmt;
+}
+
+function scheduleAnchorWithCancelled(definition: ScheduledTaskDefinition, baseAnchor: string | null): string | null {
+    const stmt = definition.key === "root-scan"
+        ? getLatestCancelledRootScanTimeStmt()
+        : getLatestCancelledTaskTimeStmt();
+    const row = stmt.get(definition.taskName) as { cancelled_at: string | null } | undefined;
+    const cancelledAt = row?.cancelled_at ?? null;
+    const cancelledMs = parseScheduledTaskTime(cancelledAt);
+    const baseMs = parseScheduledTaskTime(baseAnchor);
+    return cancelledMs !== null && (baseMs === null || cancelledMs > baseMs) ? cancelledAt : baseAnchor;
+}
+
 function getEffectiveScheduledTaskDefinition(definition: ScheduledTaskDefinition) {
     const task = getScheduledTask(definition.key);
+    const baseAnchor = definition.key === "root-scan"
+        ? rootScanScheduleAnchor(task?.last_queued_at ?? null)
+        : task?.last_queued_at ?? null;
     return {
         ...definition,
         intervalMinutes: task?.interval_minutes ?? definition.intervalMinutes,
         enabled: task ? Boolean(task.enabled) : definition.enabled,
         lastQueuedAt: task?.last_queued_at ?? null,
-        scheduleAnchor: definition.key === "root-scan"
-            ? rootScanScheduleAnchor(task?.last_queued_at ?? null)
-            : task?.last_queued_at ?? null,
+        scheduleAnchor: scheduleAnchorWithCancelled(definition, baseAnchor),
     };
 }
 
@@ -805,7 +850,9 @@ function isScheduledTaskBlocked(definition: ScheduledTaskDefinition): boolean {
         case "monitoring-cycle":
             return getScheduledTaskActiveState(definition) || hasActiveLibraryWideRescan();
         case "root-scan":
-            return hasActiveTask(definition.taskName) || hasActiveMonitoringCycleWorkflow();
+            return hasActiveTask(definition.taskName)
+                || hasActiveMonitoringCycleWorkflow()
+                || hasActiveArtistWorkflowJobs();
         default:
             return getScheduledTaskActiveState(definition);
     }

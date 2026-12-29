@@ -99,26 +99,42 @@ type TrackFileRow = {
 
 export type LosslessFileOutcome =
   | { status: "converted" | "recompressed"; filePath: string; savedBytes: number }
+  | { status: "damaged"; error: string }
   | { status: "skipped"; reason: string };
 
-/** Retag inside the folder lock and HDD permit; persist facts outside the permit. */
+/** True for unrepairable ffmpeg decode failures after `alacfix`, not I/O or timeouts. */
+export function isUnrepairableDecodeError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /^ffmpeg .+ decode failed \(/i.test(message);
+}
+
+type AlbumRetagSession = ReturnType<typeof AudioTagService.createRetagSession>;
+
+/**
+ * Retag inside the folder lock and HDD permit; persist facts outside the permit.
+ * An album `retagSession` shares its cover work across calls; its owner has
+ * already synced the track credits and closes it.
+ */
 export async function retagUnderDiskAdmission(
   folder: string,
   ids: number[],
   meta: DiskAdmissionMeta,
-  options: { onlyTagKeys?: ReadonlySet<string>; lyricsByFileId?: Map<number, ResolvedLyrics | null> } = {},
+  options: { onlyTagKeys?: ReadonlySet<string>; lyricsByFileId?: Map<number, ResolvedLyrics | null>; retagSession?: never }
+    | { retagSession: AlbumRetagSession; onlyTagKeys?: never; lyricsByFileId?: never } = {},
 ): Promise<RetagApplyResult> {
   // Refresh published MusicBrainz credits before taking folder lock or HDD
   // permit: TrackArtistCreditSync acquires the SQLite write gate, which must
   // never run while an HDD permit is held.
-  await syncTrackArtistCredits(ids);
+  if (!options.retagSession) await syncTrackArtistCredits(ids);
   return withAlbumFolder(folder, meta, async () => {
-    const result = await withHddIoPermit(meta, () => AudioTagService.apply(ids, {
-      deferPersistence: true,
-      trackCreditsSynced: true,
-      onlyTagKeys: options.onlyTagKeys,
-      lyricsByFileId: options.lyricsByFileId,
-    }));
+    const result = await withHddIoPermit(meta, () => options.retagSession
+      ? options.retagSession.apply(ids, { deferPersistence: true })
+      : AudioTagService.apply(ids, {
+        deferPersistence: true,
+        trackCreditsSynced: true,
+        onlyTagKeys: options.onlyTagKeys,
+        lyricsByFileId: options.lyricsByFileId,
+      }));
     const facts = result.fileFacts ?? [];
     if (facts.length > 0) {
       const update = db.prepare(`UPDATE TrackFiles SET file_size = ?, modified_at = ?, managed_tag_fingerprint = ?,
@@ -130,6 +146,12 @@ export async function retagUnderDiskAdmission(
     return result;
   });
 }
+
+export type AlbumRetag = {
+  session: AlbumRetagSession;
+  /** Runs before each converted file's retag takes the folder lock; the album owner syncs credits and warms covers once here. */
+  prepare: () => Promise<void>;
+};
 
 /**
  * Store one library lossless file as FLAC level 8 beside it (same folder,
@@ -147,7 +169,7 @@ export async function retagUnderDiskAdmission(
 export async function convertLibraryLosslessFile(
   fileId: number,
   meta: DiskAdmissionMeta,
-  options: { isCancelled?: () => boolean; scratchDir?: string } = {},
+  options: { isCancelled?: () => boolean; scratchDir?: string; albumRetag?: AlbumRetag } = {},
 ): Promise<LosslessFileOutcome> {
   const row = db.prepare(`
     SELECT id, file_path, relative_path, library_root, filename, expected_path, duration
@@ -180,10 +202,26 @@ export async function convertLibraryLosslessFile(
   const replayGain = recompress ? null : await readCarriedReplayGain(source);
   // Encode directly to a hidden temp file next to `target` (same dataset) so
   // replacement is an atomic same-filesystem rename with zero config/tmp churn.
-  const encoded = await encodeLosslessAsFlac(source, stream, {
-    isCancelled: options.isCancelled,
-    lowPriority: true,
-  });
+  let encoded: Awaited<ReturnType<typeof encodeLosslessAsFlac>>;
+  try {
+    encoded = await encodeLosslessAsFlac(source, stream, {
+      isCancelled: options.isCancelled,
+      lowPriority: true,
+    });
+  } catch (error) {
+    if (!options.isCancelled?.() && isUnrepairableDecodeError(error)) {
+      const reason = error instanceof Error ? error.message : String(error);
+      await withSqliteWriteGate(() => {
+        db.prepare(`
+          UPDATE TrackFiles
+          SET damage_reason = ?, damaged_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND file_path = ? AND file_size IS ?
+        `).run(reason.slice(0, 500), fileId, row.file_path, stamp.size);
+      }, "lossless:damaged");
+      return { status: "damaged", error: reason };
+    }
+    throw error;
+  }
 
   let written: { filePath: string; savedBytes: number } | null = null;
   try {
@@ -271,7 +309,8 @@ export async function convertLibraryLosslessFile(
   if (!written) return { status: "skipped", reason: "level 8 saves less than the threshold" };
   if (recompress) return { status: "recompressed", ...written };
 
-  const tagged = await retagUnderDiskAdmission(folder, [fileId], meta);
+  await options.albumRetag?.prepare();
+  const tagged = await retagUnderDiskAdmission(folder, [fileId], meta, options.albumRetag ? { retagSession: options.albumRetag.session } : {});
   if (tagged.errors.length > 0 || tagged.missing > 0) {
     throw new Error(`Converted to FLAC but tag write failed: ${tagged.errors.map((error) => error.error).join("; ") || "file missing"}`);
   }

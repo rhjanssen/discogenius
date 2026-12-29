@@ -7,6 +7,7 @@ import { UnmappedFilesService } from "../services/mediafiles/unmapped-files.js";
 import {
     getEnumValue,
     getObjectBody,
+    getOptionalString,
     getRequiredIdentifier,
     getRequiredInteger,
     getRequiredIntegerArray,
@@ -228,6 +229,26 @@ router.post("/:id/action", async (req, res) => {
 
         console.error(`[Unmapped API] Error performing action on ${id}:`, e);
         res.status(500).json({ error: e.message || "Failed to perform action" });
+    }
+});
+
+router.post("/suggest", async (req, res) => {
+    try {
+        const body = getObjectBody(req.body);
+        rejectUnknownKeys(body, ["fileIds", "folder"]);
+        const fileIds = getRequiredIntegerArray(body, "fileIds");
+        if (fileIds.length > 100 || fileIds.some((id) => id <= 0)) {
+            return res.status(400).json({ error: "fileIds must contain 1 to 100 positive integer IDs" });
+        }
+        const folder = getOptionalString(body, "folder");
+        const result = await unmappedFilesService.suggestForFileIds(fileIds, { folder });
+        res.json(result);
+    } catch (error: any) {
+        if (isRequestValidationError(error)) {
+            return res.status(400).json({ error: error.message });
+        }
+        console.error("[Unmapped API] Error suggesting matches:", error);
+        res.status(500).json({ error: error.message || "Failed to suggest matches" });
     }
 });
 

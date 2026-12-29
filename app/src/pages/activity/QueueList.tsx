@@ -22,12 +22,16 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowClockwise24Regular,
+  ArrowUp24Regular,
+  CheckmarkCircle24Regular,
   Delete24Regular,
   MusicNote224Regular,
   Video24Regular,
   ArrowDownload24Regular,
   MoreHorizontal24Regular,
   ArrowClockwise24Filled,
+  ArrowUp24Filled,
+  CheckmarkCircle24Filled,
   Delete24Filled,
   MusicNote224Filled,
   Video24Filled,
@@ -54,6 +58,7 @@ import { queueProviderOffers } from "@/utils/queueProviderOffers";
 import { dispatchActivityRefresh } from "@/utils/appEvents";
 import type { DownloadProgress } from "@/queue/queueProgress";
 import { useActivityStyles } from "./activityStyles";
+import { formatProgressStatus } from "./activityUtils";
 import { mergeQueueItemsWithProgress, queueItemGroupKey } from "./queueItemProgress";
 import { getQueueItemNavPath } from "./queueNavigation";
 import {
@@ -68,6 +73,8 @@ import {
 } from "./queueReorder";
 
 const ArrowClockwise24 = bundleIcon(ArrowClockwise24Filled, ArrowClockwise24Regular);
+const ArrowUp24 = bundleIcon(ArrowUp24Filled, ArrowUp24Regular);
+const CheckmarkCircle24 = bundleIcon(CheckmarkCircle24Filled, CheckmarkCircle24Regular);
 const Delete24 = bundleIcon(Delete24Filled, Delete24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
 const Video24 = bundleIcon(Video24Filled, Video24Regular);
@@ -1098,25 +1105,75 @@ const QueueList = () => {
             {waitMessage && <MessageBar intent="warning"><MessageBarBody>{waitMessage}</MessageBarBody></MessageBar>}
             {hasQueueRows ? (
                 <section className={styles.queueSection} aria-label="Download queue">
-                    {isSelectionMode && hasPendingReorderUi ? (
-                        <div className={styles.queueSectionActions}>
-                            <Text className={styles.queueSectionSelectionCount}>
-                                {selectedPendingCount === 1 ? '1 selected' : `${selectedPendingCount} selected`}
-                            </Text>
-                            <Button
-                                size="small"
-                                appearance="subtle"
-                                onClick={() => {
-                                    setIsSelectionMode(true);
-                                    pendingGroupSelection.selectAllVisible();
-                                }}
-                                disabled={pendingGroupSelection.allVisibleSelected || isQueueMutationPending}
-                            >
-                                Select all
-                            </Button>
-                            <Button size="small" appearance="subtle" onClick={exitSelectionMode} disabled={isQueueMutationPending}>
-                                Clear
-                            </Button>
+                    {hasPendingReorderUi ? (
+                        <div
+                            className={mergeClasses(
+                                styles.queueSectionActions,
+                                isSelectionMode ? styles.queueSectionActionsSticky : undefined,
+                            )}
+                            role={isSelectionMode ? "toolbar" : undefined}
+                            aria-label={isSelectionMode ? "Queue selection actions" : undefined}
+                        >
+                            {isSelectionMode ? (
+                                <>
+                                    <div className={styles.queueSelectionMeta}>
+                                        <Text className={styles.queueSectionSelectionCount}>
+                                            {selectedPendingCount === 1 ? '1 selected' : `${selectedPendingCount} selected`}
+                                        </Text>
+                                        <Button
+                                            size="small"
+                                            appearance="subtle"
+                                            className={styles.queueSelectionButton}
+                                            onClick={() => pendingGroupSelection.selectAllVisible()}
+                                            disabled={pendingGroupSelection.allVisibleSelected || isQueueMutationPending}
+                                        >
+                                            Select all
+                                        </Button>
+                                        <Button
+                                            size="small"
+                                            appearance="subtle"
+                                            className={styles.queueSelectionButton}
+                                            onClick={exitSelectionMode}
+                                            disabled={isQueueMutationPending}
+                                        >
+                                            Clear
+                                        </Button>
+                                    </div>
+                                    <div className={styles.queueSelectionButtons}>
+                                        <Button
+                                            size="small"
+                                            appearance="subtle"
+                                            className={styles.queueSelectionPrimaryButton}
+                                            icon={<ArrowUp24 />}
+                                            onClick={() => { void handleSelectedGroupsMoveToEdge('top'); }}
+                                            disabled={!canMoveSelectedTop || isQueueMutationPending}
+                                        >
+                                            Move to top
+                                        </Button>
+                                        <Button
+                                            size="small"
+                                            appearance="subtle"
+                                            className={styles.queueSelectionPrimaryButton}
+                                            icon={<Delete24 />}
+                                            onClick={() => { void handleRemoveSelectedGroups(); }}
+                                            disabled={selectedPendingCount === 0 || isQueueMutationPending}
+                                        >
+                                            Remove selected
+                                        </Button>
+                                    </div>
+                                </>
+                            ) : (
+                                <Button
+                                    size="small"
+                                    appearance="subtle"
+                                    icon={<CheckmarkCircle24 />}
+                                    aria-pressed={false}
+                                    onClick={() => setIsSelectionMode(true)}
+                                    disabled={isQueueMutationPending}
+                                >
+                                    Select
+                                </Button>
+                            )}
                         </div>
                     ) : null}
 
@@ -1272,37 +1329,33 @@ const QueueList = () => {
                                                     {prog.statusMessage}
                                                 </Text>
                                             )}
-                                            {isDownloading && prog && (
-                                                <div className={styles.downloadProgress}>
-                                                    <div className={styles.progressBarWrapper}>
-                                                        <ProgressBar
-                                                            thickness="medium"
-                                                            color="brand"
-                                                            aria-label={`Download progress for ${group.title}`}
-                                                            value={typeof prog.progress === "number" ? prog.progress / 100 : undefined}
-                                                        />
+                                            {isDownloading && prog && (() => {
+                                                const catalogTotal = prog.tracks?.length || 0;
+                                                const hasStagedFileTotal = typeof prog.totalFiles === "number" && prog.totalFiles > 0;
+                                                const total = isImporting && hasStagedFileTotal
+                                                    ? prog.totalFiles
+                                                    : (catalogTotal > 0 ? catalogTotal : (prog.totalFiles ?? null));
+                                                const progressView = formatProgressStatus({
+                                                    progress: prog.progress,
+                                                    current: prog.currentFileNum,
+                                                    total,
+                                                });
+                                                return (
+                                                    <div className={styles.downloadProgress}>
+                                                        <div className={styles.progressBarWrapper}>
+                                                            <ProgressBar
+                                                                thickness="medium"
+                                                                color="brand"
+                                                                aria-label={`Download progress for ${group.title}`}
+                                                                value={progressView.barValue}
+                                                            />
+                                                        </div>
+                                                        {progressView.label ? (
+                                                            <Text className={styles.progressText}>{progressView.label}</Text>
+                                                        ) : null}
                                                     </div>
-                                                    <Text className={styles.progressText}>
-                                                        {typeof prog.progress === "number"
-                                                            ? `${prog.progress}%`
-                                                            : null}
-                                                        {(() => {
-                                                            const catalogTotal = prog.tracks?.length || 0;
-                                                            const total = catalogTotal > 0
-                                                                ? catalogTotal
-                                                                : (prog.totalFiles ?? null);
-                                                            if (total == null || total <= 0) {
-                                                                return typeof prog.progress === "number" ? "" : "…";
-                                                            }
-                                                            const current = prog.currentFileNum != null
-                                                                ? Math.min(prog.currentFileNum, total)
-                                                                : null;
-                                                            const prefix = typeof prog.progress === "number" ? " · " : "";
-                                                            return `${prefix}${current ?? "…"}/${total} files`;
-                                                        })()}
-                                                    </Text>
-                                                </div>
-                                            )}
+                                                );
+                                            })()}
                                         </div>
                                         {isFailed && (
                                             <Badge appearance="tint" color="danger" size="small">Failed</Badge>

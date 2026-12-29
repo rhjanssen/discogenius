@@ -1,6 +1,5 @@
 import { db, withSqliteWriteGate } from "../../database.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
-import { invalidateReleaseGroupDownloadStatus } from "../download/download-state.js";
 import { queueAcquisitionPlan } from "./acquisition-plan-executor.js";
 import { LibraryFilesService } from "../mediafiles/library-files.js";
 import {
@@ -96,7 +95,6 @@ export class AlbumCommandService {
         // none to drift out of step with this one. The lock covers the
         // monitored state, the curated edition set, the representative edition
         // and the selected acquisition plan alike.
-        invalidateReleaseGroupDownloadStatus(releaseGroupMbid);
         return { success: true };
     }
 
@@ -115,7 +113,6 @@ export class AlbumCommandService {
     ): Promise<{ success: boolean; albumId: string; monitored: boolean; message?: string; status?: number }> {
         if (monitored) await this.ensureListedAlbumInCatalog(albumId);
         if (await withSqliteWriteGate(() => this.setReleaseGroupMonitored(albumId, monitored, scope), "route:v1:album")) {
-            invalidateReleaseGroupDownloadStatus(albumId);
             return { success: true, albumId, monitored };
         }
 
@@ -271,7 +268,6 @@ export class AlbumCommandService {
             }
         })(), "album:back-to-automatic");
 
-        invalidateReleaseGroupDownloadStatus(albumId);
         emitLibraryUpdated({
             reason: "album-decision-cleared",
             releaseGroupMbids: [albumId],

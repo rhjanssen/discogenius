@@ -1,10 +1,12 @@
-import { Fragment, type ReactElement } from "react";
+import { Fragment, useRef, type ReactElement } from "react";
+import { flushSync } from "react-dom";
 import {
     Button,
     Menu,
     MenuDivider,
     MenuGroup,
     MenuGroupHeader,
+    MenuItem,
     MenuItemCheckbox,
     MenuItemRadio,
     MenuList,
@@ -14,7 +16,7 @@ import {
     mergeClasses,
     tokens,
 } from "@fluentui/react-components";
-import { Filter24Filled, Filter24Regular, bundleIcon } from "@fluentui/react-icons";
+import { Dismiss16Regular, Filter24Filled, Filter24Regular, bundleIcon } from "@fluentui/react-icons";
 
 const Filter24 = bundleIcon(Filter24Filled, Filter24Regular);
 
@@ -52,12 +54,32 @@ const useStyles = makeStyles({
     },
 });
 
+function isGroupActive({ single, checked, options }: FilterGroup): boolean {
+    return single ? (options.length > 0 && checked[0] !== options[0].value) : checked.length > 0;
+}
+
 const FilterMenu = ({ groups, className, hideLabelOnMobile = false, trigger }: FilterMenuProps) => {
     const styles = useStyles();
-    const activeCount = groups.reduce((count, { single, checked, options }) => (
-        count + (single ? Number(checked[0] !== options[0].value) : checked.length)
+    const groupsRef = useRef(groups);
+    groupsRef.current = groups;
+    const activeCount = groups.reduce((count, group) => (
+        count + (group.single ? Number(isGroupActive(group)) : group.checked.length)
     ), 0);
     const label = activeCount > 0 ? `Filters (${activeCount})` : "Filters";
+
+    const handleClear = () => {
+        const activeNames = groupsRef.current.filter(isGroupActive).map((group) => group.name);
+        // Flush each reset so callers sharing one state object across multiple groups
+        // re-render fresh closures before the next group's onChange runs.
+        for (const name of activeNames) {
+            const current = groupsRef.current.find((group) => group.name === name);
+            if (!current || !isGroupActive(current)) continue;
+            const next = current.single ? [current.options[0].value] : [];
+            flushSync(() => {
+                current.onChange(next);
+            });
+        }
+    };
 
     return (
         <Menu
@@ -96,6 +118,14 @@ const FilterMenu = ({ groups, className, hideLabelOnMobile = false, trigger }: F
                             </Fragment>
                         );
                     })}
+                    {activeCount > 0 ? (
+                        <>
+                            <MenuDivider />
+                            <MenuItem icon={<Dismiss16Regular />} onClick={handleClear}>
+                                Clear filters
+                            </MenuItem>
+                        </>
+                    ) : null}
                 </MenuList>
             </MenuPopover>
         </Menu>

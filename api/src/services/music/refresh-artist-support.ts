@@ -83,21 +83,6 @@ export function providerVideoToOfferRow(providerVideo: ProviderVideo, fallbackAr
     };
 }
 
-export function parseJsonObject(value: unknown): Record<string, any> {
-    if (!value) {
-        return {};
-    }
-    if (typeof value === "object") {
-        return value as Record<string, any>;
-    }
-    try {
-        const parsed = JSON.parse(String(value));
-        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-    } catch {
-        return {};
-    }
-}
-
 export function completeBulkTrackList<T>(expectedTrackCount: unknown, tracks: T[] | undefined): T[] | null {
     const expected = Number(expectedTrackCount);
     return Array.isArray(tracks)

@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 
 import {CommandModel} from "./command-model.js";
 import {
+    CATALOG_HYDRATION_COMMAND_NAMES,
+    CommandNames,
     NON_DOWNLOAD_COMMAND_NAMES,
     DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
     isCatalogHydrationCommand,
@@ -13,12 +15,15 @@ import {
 } from "./command-liveness-policy.js";
 import {CommandQueueManager} from "./command-queue-manager.js";
 import { isSqliteWriteGateContended, withSqliteWriteGate } from "../../database.js";
+import { sqliteWritePressure } from "../../database/sqlite-write-mutex.js";
 import { CommandManager } from "./command.js";
+import { isBackgroundWorkPaused } from "./runtime-control.js";
 import { readIntEnv } from "../../utils/env.js";
 import { executeCommand } from "./command-context.js";
 import { CommandWorkerPool, isPoolShutdownError } from "./worker/command-worker-pool.js";
-import { shouldDeferCatalogHydration } from "./command-ordering.js";
+import { shouldDeferBackgroundMaintenance, shouldDeferCatalogHydration } from "./command-ordering.js";
 import { FileMutationJournal } from "../mediafiles/file-mutation-journal.js";
+import { hasPendingImportHandoff, importExecutionIsActive } from "./import-admission.js";
 import { prepareFileCheckpointResume } from "./command-file-checkpoint.js";
 import { commandResumesFromFileCheckpoint, commandWritesLibraryFiles } from "./command-registry.js";
 
@@ -53,6 +58,50 @@ export interface CommandWatchdogPassResult {
     requeued: number;
     failed: number;
     stale: number;
+}
+
+export interface AvailableCommandSlotsInput {
+    paused: boolean;
+    executorSlots: number;
+    poolActive: boolean;
+    poolTotalWorkers: number;
+    poolIdleWorkers: number;
+    hasPendingImportHandoff: boolean;
+    importExecutionActive: boolean;
+}
+
+/**
+ * Available command-claim slots for non-download commands. Reserves one worker
+ * thread when a completed download is waiting to import and no import is
+ * currently executing on a live lease, so long-running RefreshArtist/curation
+ * bursts cannot occupy every worker indefinitely. Never reserves on a 1-worker
+ * pool.
+ */
+export function computeAvailableCommandSlots(input: AvailableCommandSlotsInput): number {
+    if (input.paused) return 0;
+    const executorSlots = Math.max(0, input.executorSlots);
+    if (!input.poolActive) return executorSlots;
+    const importReservation = input.poolTotalWorkers > 1
+        && input.hasPendingImportHandoff
+        && !input.importExecutionActive
+        ? 1
+        : 0;
+    return Math.max(0, Math.min(executorSlots, input.poolIdleWorkers - importReservation));
+}
+
+/**
+ * When at least one RefreshArtist is already active, gate starting an
+ * additional concurrent RefreshArtist on `!sqliteWritePressure()` so slow-DB
+ * hosts auto-serialize to 1 while SSD-DB hosts scale up.
+ */
+export function shouldDeferConcurrentRefreshArtist(input: {
+    candidateName: string;
+    activeRefreshArtistCount: number;
+    dbWritePressure: boolean;
+}): boolean {
+    return input.candidateName === CommandNames.RefreshArtist
+        && input.activeRefreshArtistCount >= 1
+        && input.dbWritePressure;
 }
 
 function retryDelayForAttempt(attempt: number, baseMs: number, maxMs: number): number {
@@ -192,6 +241,24 @@ export class CommandExecutor {
                     `[CommandExecutor] Restart recovery re-queued ${recovered.requeued} and poison-failed ${recovered.failed} interrupted non-download job(s)`,
                 );
             }
+            const coalesced = await withSqliteWriteGate(
+                () => CommandQueueManager.coalesceQueuedRetagFiles(),
+                "commands:coalesce-retag",
+            );
+            if (coalesced.collapsed > 0) {
+                console.log(
+                    `[CommandExecutor] Coalesced ${coalesced.collapsed} queued RetagFiles job(s) into ${coalesced.survivors} survivor row(s)`,
+                );
+            }
+            const coalescedEnrich = await withSqliteWriteGate(
+                () => CommandQueueManager.coalesceQueuedEnrichImportedFiles(),
+                "commands:coalesce-enrich",
+            );
+            if (coalescedEnrich.collapsed > 0) {
+                console.log(
+                    `[CommandExecutor] Coalesced ${coalescedEnrich.collapsed} queued EnrichImportedFiles job(s) into ${coalescedEnrich.survivors} survivor row(s)`,
+                );
+            }
         } catch (error) {
             // A failed recovery must not leave the executor marked running
             // without a polling loop. The in-loop watchdog still reclaims
@@ -266,10 +333,19 @@ export class CommandExecutor {
                 // a physical worker is actually available; a claimed command
                 // sitting in the pool's safety queue has no worker heartbeat
                 // and would look falsely stale during a long import.
-                const poolSlots = CommandWorkerPool.isActive()
-                    ? CommandWorkerPool.getSnapshot().workers.filter((worker) => !worker.busy).length
-                    : executorSlots;
-                const slotsAvailable = Math.min(executorSlots, poolSlots);
+                const poolActive = CommandWorkerPool.isActive();
+                const poolWorkers = poolActive ? CommandWorkerPool.getSnapshot().workers : [];
+                const poolIdleWorkers = poolWorkers.filter((worker) => !worker.busy).length;
+                const pendingImportHandoff = poolActive && poolWorkers.length > 1 && hasPendingImportHandoff();
+                const slotsAvailable = computeAvailableCommandSlots({
+                    paused: isBackgroundWorkPaused(),
+                    executorSlots,
+                    poolActive,
+                    poolTotalWorkers: poolWorkers.length,
+                    poolIdleWorkers,
+                    hasPendingImportHandoff: pendingImportHandoff,
+                    importExecutionActive: pendingImportHandoff && importExecutionIsActive({ liveLeaseOnly: true }),
+                });
                 if (slotsAvailable > 0) {
                     // Per-type cap keeps the candidate window diverse: a deep
                     // single-type backlog (intake queues hundreds of
@@ -293,11 +369,31 @@ export class CommandExecutor {
                         return cached;
                     };
                     let started = 0;
+                    let activeCatalogHydrationCount = CommandQueueManager.listJobsByTypesAndStatuses(
+                        CATALOG_HYDRATION_COMMAND_NAMES,
+                        ["started"],
+                    ).length;
+                    let activeRefreshArtistCount = CommandQueueManager.listJobsByTypesAndStatuses(
+                        [CommandNames.RefreshArtist],
+                        ["started"],
+                    ).length;
 
                     for (const candidate of candidates) {
                         if (started >= slotsAvailable) break;
                         // Skip jobs already being processed
                         if (this.activeJobs.has(candidate.id)) continue;
+
+                        if (shouldDeferConcurrentRefreshArtist({
+                            candidateName: candidate.name,
+                            activeRefreshArtistCount,
+                            dbWritePressure: sqliteWritePressure(),
+                        })) {
+                            this.logBlocked(
+                                candidate.name,
+                                "Deferring additional RefreshArtist while SQLite write pressure is elevated",
+                            );
+                            continue;
+                        }
 
                         const remainingSlotsIncludingThis = slotsAvailable - started;
                         if (shouldDeferCatalogHydration({
@@ -315,10 +411,33 @@ export class CommandExecutor {
                             continue;
                         }
 
+                        if (shouldDeferBackgroundMaintenance({
+                            candidateName: candidate.name,
+                            candidatePriority: candidate.priority,
+                            remainingSlotsIncludingThis,
+                            activeCatalogHydrationCount,
+                            pendingHydrationPriorities: candidates
+                                .filter((other) => other.id !== candidate.id && !this.activeJobs.has(other.id))
+                                .filter((other) => isCatalogHydrationCommand(other.name) && getCanStart(other).canStart)
+                                .map((other) => other.priority),
+                        })) {
+                            this.logBlocked(
+                                candidate.name,
+                                "Keeping one worker free for queued catalog hydration",
+                            );
+                            continue;
+                        }
+
                         const { canStart, reason } = getCanStart(candidate);
                         if (canStart) {
                             await this.startJob(candidate);
                             started++;
+                            if (isCatalogHydrationCommand(candidate.name)) {
+                                activeCatalogHydrationCount += 1;
+                            }
+                            if (candidate.name === CommandNames.RefreshArtist) {
+                                activeRefreshArtistCount += 1;
+                            }
                             canStartCache.clear();
                         } else {
                             this.logBlocked(candidate.name, reason);
@@ -348,9 +467,10 @@ export class CommandExecutor {
         // rather than a frozen server.
         const workerId = `command-attempt:${process.pid}:${job.id}:${randomUUID()}`;
         const claimedJob = await withSqliteWriteGate(() => {
-            // An import may reserve disk access while this scheduler awaits
-            // writer admission. Recheck inside the same critical section.
-            if (!CommandManager.canStartCommand(job.name, job.payload, job.ref_id, {
+            // An import may reserve disk access, or the operator may pause, while
+            // this scheduler awaits writer admission. Recheck inside the same
+            // critical section.
+            if (isBackgroundWorkPaused() || !CommandManager.canStartCommand(job.name, job.payload, job.ref_id, {
                 excludeRunningTypes: DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
             }).canStart) return null;
             return CommandQueueManager.claimForExecution(job.id, workerId, COMMAND_LEASE_MS);

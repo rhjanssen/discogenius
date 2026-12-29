@@ -309,7 +309,7 @@ export const useCardStyles = makeStyles({
 });
 
 /** Cards in a row, by the width the page has beside the navigation pane. */
-const cardColumnSteps = { 520: 4, 780: 5, 1060: 6, 1480: 7, 1820: 8, 2200: 9, 2600: 10, 3000: 12 };
+const cardColumnSteps = { 520: 4, 780: 5, 1060: 6, 1680: 7, 2000: 8, 2400: 9, 2800: 10, 3200: 12 };
 const cardGap = tokens.spacingHorizontalM;
 const cardGapCompact = tokens.spacingHorizontalS;
 
@@ -332,8 +332,9 @@ export const useGridStyles = makeStyles({
         width: "100%",
     },
     // As wide as the page with its margins, so the next card shows in the
-    // margin while every card is as wide as in the grid. A phone's margin is
-    // too narrow for that: there it cuts the third card.
+    // margin while every card is as wide as in the grid. `100cqi` resolves
+    // against `main`'s content box (not the bled border box), matching grid.
+    // A phone's margin is too narrow for that: there it cuts the third card.
     carousel: {
         ...cardColumnStyles,
         "--dg-card-columns": "2.6",

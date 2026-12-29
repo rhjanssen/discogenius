@@ -221,169 +221,270 @@ test("task-schedule PATCH goes through SQLite write gate without database is loc
   assert.equal(result.enabled, false);
 });
 
-test("housekeeping repairs TrackFiles rows whose library_root stored a label key (#172)", async () => {
-  const { Config } = await import("../config/config.js");
-  const prevMusicPath = process.env.MUSIC_PATH;
-  const musicRoot = path.join(root, "default-music-root");
-  process.env.MUSIC_PATH = musicRoot;
-  try {
-  const customRoot = path.join(root, "custom-stereo-root");
-  assert.equal(Config.getMusicPath(), musicRoot);
-  const customFile = path.join(customRoot, "Artist", "Album", "01 - Track.flac");
-  const defaultFile = path.join(musicRoot, "Artist", "Album", "02 - Track.flac");
-  fs.mkdirSync(path.dirname(customFile), { recursive: true });
-  fs.mkdirSync(path.dirname(defaultFile), { recursive: true });
-  fs.writeFileSync(customFile, "fixture");
-  fs.writeFileSync(defaultFile, "fixture");
+test("handleHousekeeping reports monotonic progress and stops promptly when cancelled during pre-maintenance", async () => {
+  const { CommandQueueManager } = await import("./command-queue-manager.js");
+  const { CommandNames } = await import("./command-names.js");
+  const { handleHousekeeping } = await import("./handlers/maintenance-handlers.js");
+  const { persistCommandOutcome } = await import("./command-context.js");
 
-  const metaProfileId = (database.db.prepare("SELECT id FROM MetadataProfiles LIMIT 1").get() as { id: number }).id;
-  const qualityProfileId = (database.db.prepare("SELECT id FROM quality_profiles LIMIT 1").get() as { id: number }).id;
-  const libId = Number(database.db.prepare(`
-    INSERT INTO Libraries (name, root_path, metadata_profile_id, quality_profile_id, enabled)
-    VALUES ('Custom Stereo', ?, ?, ?, 1)
-  `).run(customRoot, metaProfileId, qualityProfileId).lastInsertRowid);
-
-  const customRowId = Number(database.db.prepare(`
-    INSERT INTO TrackFiles (
-      library_id, file_path, filename, relative_path, library_root, extension, file_type, library_slot
-    ) VALUES (?, ?, '01 - Track.flac', 'wrong', 'music', 'flac', 'track', 'stereo')
-  `).run(libId, customFile).lastInsertRowid);
-
-  const defaultRowId = Number(database.db.prepare(`
-    INSERT INTO TrackFiles (
-      file_path, filename, relative_path, library_root, extension, file_type, library_slot
-    ) VALUES (?, '02 - Track.flac', 'wrong', 'music', 'flac', 'track', 'stereo')
-  `).run(defaultFile).lastInsertRowid);
-
-  const summary = await maintenance.runRuntimeMaintenance();
-  assert.equal(summary.libraryRootsRepaired, 2);
-
-  const repairedCustom = database.db.prepare(
-    "SELECT library_root, relative_path FROM TrackFiles WHERE id = ?",
-  ).get(customRowId) as { library_root: string; relative_path: string };
-  assert.equal(repairedCustom.library_root, customRoot);
-  assert.equal(repairedCustom.relative_path, path.join("Artist", "Album", "01 - Track.flac"));
-
-  const repairedDefault = database.db.prepare(
-    "SELECT library_root, relative_path FROM TrackFiles WHERE id = ?",
-  ).get(defaultRowId) as { library_root: string; relative_path: string };
-  assert.equal(repairedDefault.library_root, musicRoot);
-  assert.equal(repairedDefault.relative_path, path.join("Artist", "Album", "02 - Track.flac"));
-
-  // Second run is a no-op once repaired.
-  assert.equal(await maintenance.repairTrackFileLibraryRootLabels(), 0);
-  } finally {
-    if (prevMusicPath === undefined) delete process.env.MUSIC_PATH;
-    else process.env.MUSIC_PATH = prevMusicPath;
-  }
-});
-
-test("a library root set while the repair waits for the write lock is kept", async () => {
-  const filePath = path.join(process.env.MUSIC_PATH ?? root, "Race", "01 - Race.flac");
-  const id = Number(database.db.prepare(`
-    INSERT INTO TrackFiles (file_path, filename, relative_path, library_root, extension, file_type, library_slot)
-    VALUES (?, '01 - Race.flac', 'old-rel', 'music', 'flac', 'track', 'stereo')
-  `).run(filePath).lastInsertRowid);
-  const customRoot = path.join(root, "race-root");
-  database.db.prepare(`
-    INSERT INTO Libraries (name, root_path, metadata_profile_id, quality_profile_id, enabled)
-    SELECT 'Race Lib', ?, (SELECT MIN(id) FROM MetadataProfiles), (SELECT MIN(id) FROM quality_profiles), 1
-  `).run(path.dirname(path.dirname(filePath)));
-  let release!: () => void;
-  const writer = database.withSqliteWriteGateAsyncForTests(async () => {
-    await new Promise<void>((resolve) => { release = resolve; });
-    database.db.prepare("UPDATE TrackFiles SET library_root = ?, relative_path = 'new-rel' WHERE id = ?").run(customRoot, id);
+  const progressUpdates: Array<{ progress?: number; description?: string }> = [];
+  const fullId = CommandQueueManager.push(CommandNames.Housekeeping, {});
+  const fullJob = CommandQueueManager.claimForExecution(fullId, "progress-worker", 60_000)!;
+  let yields = 0;
+  await handleHousekeeping(fullJob as any, {
+    updateCommandDescription: (_job: any, options: { progress?: number; description?: string }) => {
+      progressUpdates.push(options);
+    },
+    formatArtistPhaseDescription: () => "",
+    formatWorkflowCommandLabel: () => "",
+    resolveArtistLabel: () => "",
+    yieldToEventLoop: async () => { yields += 1; },
   });
-  while (!release) await new Promise((resolve) => setImmediate(resolve));
-  const repair = maintenance.repairTrackFileLibraryRootLabels();
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  release();
-  await Promise.all([writer, repair]);
+  assert.ok(yields >= 8, `expected cooperative yields across phases, got ${yields}`);
+  const numericProgress = progressUpdates.map((entry) => entry.progress).filter((p): p is number => typeof p === "number");
+  assert.ok(numericProgress.length >= 10, `expected durable progress updates across phases, got ${numericProgress.length}`);
+  assert.equal(numericProgress[0], 2);
+  assert.equal(numericProgress.at(-1), 100);
+  for (let i = 1; i < numericProgress.length; i++) {
+    assert.ok(numericProgress[i] >= numericProgress[i - 1], `progress regressed: ${numericProgress[i - 1]} -> ${numericProgress[i]}`);
+  }
+  assert.ok(progressUpdates.some((entry) => entry.description?.includes("video cover folders")));
+  CommandQueueManager.complete(fullId, "progress-worker");
+
+  const cancelId = CommandQueueManager.push(CommandNames.Housekeeping, {});
+  const cancelJob = CommandQueueManager.claimForExecution(cancelId, "cancel-mid-pre-worker", 60_000)!;
+  const cancelUpdates: Array<{ progress?: number; description?: string }> = [];
+  let cancelErr: unknown;
   try {
-    assert.deepEqual(
-      database.db.prepare("SELECT library_root, relative_path FROM TrackFiles WHERE id = ?").get(id),
-      { library_root: customRoot, relative_path: "new-rel" },
-    );
+    await handleHousekeeping(cancelJob as any, {
+      updateCommandDescription: (_job: any, options: { progress?: number; description?: string }) => {
+        cancelUpdates.push(options);
+        if (options.progress === 4) {
+          CommandQueueManager.updateState(cancelId, {
+            workerId: cancelJob.worker_id ?? undefined,
+            payloadPatch: { cancelRequested: true },
+          });
+        }
+      },
+      formatArtistPhaseDescription: () => "",
+      formatWorkflowCommandLabel: () => "",
+      resolveArtistLabel: () => "",
+      yieldToEventLoop: async () => {},
+    });
+  } catch (err) {
+    cancelErr = err;
+  }
+  assert.match((cancelErr as Error)?.message || "", /Housekeeping cancellation requested/);
+  assert.equal(cancelUpdates.some((entry) => (entry.progress ?? 0) >= 6), false, "cancelled pre-maintenance must not enter later phases");
+  assert.equal(await persistCommandOutcome(cancelJob, cancelErr), "cancelled");
+  assert.equal(CommandQueueManager.get(cancelId)?.status, "cancelled");
+});
+
+test("runRuntimeMaintenance cancels promptly during video cover relocation and leaves pending intent intact", async () => {
+  const { VIDEO_MEDIA_COVER_RELOCATE_PREFIX } = await import("../catalog/catalog-recording-reconciliation.js");
+  const key = `${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9101`;
+  database.db.prepare("INSERT OR REPLACE INTO Recordings(id, mbid, title, is_video) VALUES (9102, 'vid-cancel-target', 'Target', 1)").run();
+  database.db.prepare("INSERT OR REPLACE INTO config(key, value) VALUES (?, '9102')").run(key);
+  const oldDir = path.join(root, "media-cover", "Videos", "9101");
+  fs.mkdirSync(oldDir, { recursive: true });
+  fs.writeFileSync(path.join(oldDir, "cover-250.jpg"), "proxy-bytes");
+  let cancelled = false;
+  let err: unknown;
+  try {
+    await maintenance.runRuntimeMaintenance({
+      isCancelled: () => cancelled,
+      onProgress: (progress) => {
+        if (progress === 45) cancelled = true;
+      },
+    });
+  } catch (caught) {
+    err = caught;
+  }
+  try {
+    assert.match((err as Error)?.message || "", /Housekeeping cancellation requested/);
+    assert.equal(fs.existsSync(oldDir), true);
+    assert.equal(database.db.prepare("SELECT value FROM config WHERE key = ?").pluck().get(key), "9102");
   } finally {
-    database.db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(id);
-    database.db.prepare("DELETE FROM Libraries WHERE name = 'Race Lib'").run();
+    database.db.prepare("DELETE FROM config WHERE key = ?").run(key);
+    database.db.prepare("DELETE FROM Recordings WHERE id = 9102").run();
+    fs.rmSync(oldDir, { recursive: true, force: true });
   }
 });
 
-test("repairTrackFileLibraryRootLabels never writes escaping relative paths for stale library_id or outside files (#184)", async () => {
-  const prevMusicPath = process.env.MUSIC_PATH;
-  const musicRoot = path.join(root, "containment-music-root");
-  const staleRoot = path.join(root, "containment-stale-root");
-  const customRoot = path.join(root, "containment-custom-root");
-  const outsideRoot = path.join(root, "containment-outside-root");
-  process.env.MUSIC_PATH = musicRoot;
+test("housekeeping relocates merged video MediaCover folders safely across restarts", async (t) => {
+  const { VIDEO_MEDIA_COVER_RELOCATE_PREFIX } = await import("../catalog/catalog-recording-reconciliation.js");
+  const { reconcilePendingVideoMediaCoverFolders } = await import("../metadata/media-cover-cache-retirement.js");
+  const videosRoot = path.join(root, "media-cover", "Videos");
+  fs.mkdirSync(videosRoot, { recursive: true });
+
+  const insertRec = database.db.prepare("INSERT OR REPLACE INTO Recordings(id, mbid, title, is_video) VALUES (?, ?, ?, 1)");
+  const insertPending = database.db.prepare("INSERT OR REPLACE INTO config(key, value) VALUES (?, ?)");
+  const getPending = (fromId: string) =>
+    database.db.prepare("SELECT value FROM config WHERE key = ?").pluck().get(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}${fromId}`);
+
+  // 1. Absent destination: moves folder, preserves bytes, clears pending row
+  insertRec.run(9202, "vid-move-target", "Target 1");
+  const srcMove = path.join(videosRoot, "9201");
+  const dstMove = path.join(videosRoot, "9202");
+  fs.mkdirSync(srcMove, { recursive: true });
+  fs.writeFileSync(path.join(srcMove, "cover-250.jpg"), "moved-proxy");
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9201`, "9202");
+
+  // 2. Destination already exists: leaves BOTH folders and bytes untouched, never deletes live covers
+  insertRec.run(9204, "vid-conflict-target", "Target 2");
+  const srcConflict = path.join(videosRoot, "9203");
+  const dstConflict = path.join(videosRoot, "9204");
+  fs.mkdirSync(srcConflict, { recursive: true });
+  fs.mkdirSync(dstConflict, { recursive: true });
+  fs.writeFileSync(path.join(srcConflict, "cover-250.jpg"), "old-proxy");
+  fs.writeFileSync(path.join(dstConflict, "cover-250.jpg"), "live-target-proxy");
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9203`, "9204");
+
+  // 3. Source still live in Recordings: refuses to touch folder
+  insertRec.run(9205, "vid-still-live", "Live Source");
+  insertRec.run(9206, "vid-live-target", "Target 3");
+  const srcLive = path.join(videosRoot, "9205");
+  fs.mkdirSync(srcLive, { recursive: true });
+  fs.writeFileSync(path.join(srcLive, "cover-250.jpg"), "still-live-proxy");
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9205`, "9206");
+
+  // 4. Missing target recording: leaves source untouched
+  const srcDeadTarget = path.join(videosRoot, "9207");
+  fs.mkdirSync(srcDeadTarget, { recursive: true });
+  fs.writeFileSync(path.join(srcDeadTarget, "cover-250.jpg"), "orphan-proxy");
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9207`, "9299");
+
+  // 5. Missing source folder on disk (ENOENT): clears pending row cleanly
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9208`, "9202");
+
+  // 6. Source still referenced by ArtworkSources: refuses to move
+  const srcOwned = path.join(videosRoot, "9209");
+  fs.mkdirSync(srcOwned, { recursive: true });
+  fs.writeFileSync(path.join(srcOwned, "cover-250.jpg"), "owned-proxy");
+  database.db.prepare("INSERT OR REPLACE INTO ArtworkSources(cover_entity, entity_id, cover_type, source_url) VALUES ('Video', '9209', 'cover', 'https://example.test/9209.jpg')").run();
+  insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9209`, "9202");
+
   try {
-    const fileUnderMusic = path.join(musicRoot, "Artist", "Album", "01 - StaleLib.flac");
-    const fileUnderCustom = path.join(customRoot, "Artist", "Album", "02 - MismatchedLabel.flac");
-    const fileOutside = path.join(outsideRoot, "Artist", "Album", "03 - Outside.flac");
-    for (const filePath of [fileUnderMusic, fileUnderCustom, fileOutside]) {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, "fixture");
-    }
+    const summary = await maintenance.runRuntimeMaintenance();
+    assert.equal(summary.videoCoverFoldersRelocated, 1);
 
-    const metaProfileId = (database.db.prepare("SELECT id FROM MetadataProfiles LIMIT 1").get() as { id: number }).id;
-    const qualityProfileId = (database.db.prepare("SELECT id FROM quality_profiles LIMIT 1").get() as { id: number }).id;
-    const staleLibId = Number(database.db.prepare(`
-      INSERT INTO Libraries (name, root_path, metadata_profile_id, quality_profile_id, enabled)
-      VALUES ('Stale Root Lib', ?, ?, ?, 1)
-    `).run(staleRoot, metaProfileId, qualityProfileId).lastInsertRowid);
-    database.db.prepare(`
-      INSERT INTO Libraries (name, root_path, metadata_profile_id, quality_profile_id, enabled)
-      VALUES ('Custom Containment Lib', ?, ?, ?, 1)
-    `).run(customRoot, metaProfileId, qualityProfileId);
+    assert.equal(fs.existsSync(srcMove), false);
+    assert.equal(fs.readFileSync(path.join(dstMove, "cover-250.jpg"), "utf8"), "moved-proxy");
+    assert.equal(getPending("9201"), undefined);
 
-    // Row 1: stale library_id points to staleRoot, but file actually lives in musicRoot
-    const staleLibRowId = Number(database.db.prepare(`
-      INSERT INTO TrackFiles (
-        library_id, file_path, filename, relative_path, library_root, extension, file_type, library_slot
-      ) VALUES (?, ?, '01 - StaleLib.flac', 'old-rel', 'music', 'flac', 'track', 'stereo')
-    `).run(staleLibId, fileUnderMusic).lastInsertRowid);
+    assert.equal(fs.readFileSync(path.join(srcConflict, "cover-250.jpg"), "utf8"), "old-proxy");
+    assert.equal(fs.readFileSync(path.join(dstConflict, "cover-250.jpg"), "utf8"), "live-target-proxy");
+    assert.equal(getPending("9203"), undefined);
 
-    // Row 2: library_id is NULL and label is 'music', but file sits in customRoot
-    const mismatchedLabelRowId = Number(database.db.prepare(`
-      INSERT INTO TrackFiles (
-        file_path, filename, relative_path, library_root, extension, file_type, library_slot
-      ) VALUES (?, '02 - MismatchedLabel.flac', 'old-rel', 'music', 'flac', 'track', 'stereo')
-    `).run(fileUnderCustom).lastInsertRowid);
+    assert.equal(fs.readFileSync(path.join(srcLive, "cover-250.jpg"), "utf8"), "still-live-proxy");
+    assert.equal(fs.existsSync(path.join(videosRoot, "9206")), false);
+    assert.equal(getPending("9205"), undefined);
 
-    // Row 3: stale library_id points to staleRoot and file sits outside every configured root
-    const outsideRowId = Number(database.db.prepare(`
-      INSERT INTO TrackFiles (
-        library_id, file_path, filename, relative_path, library_root, extension, file_type, library_slot
-      ) VALUES (?, ?, '03 - Outside.flac', 'keep-me', 'music', 'flac', 'track', 'stereo')
-    `).run(staleLibId, fileOutside).lastInsertRowid);
+    assert.equal(fs.readFileSync(path.join(srcDeadTarget, "cover-250.jpg"), "utf8"), "orphan-proxy");
+    assert.equal(getPending("9207"), undefined);
 
-    const repaired = await maintenance.repairTrackFileLibraryRootLabels();
-    assert.equal(repaired, 2);
+    assert.equal(getPending("9208"), undefined);
 
-    const row1 = database.db.prepare(
-      "SELECT library_root, relative_path FROM TrackFiles WHERE id = ?",
-    ).get(staleLibRowId) as { library_root: string; relative_path: string };
-    assert.equal(row1.library_root, musicRoot);
-    assert.equal(row1.relative_path, path.join("Artist", "Album", "01 - StaleLib.flac"));
-    assert.equal(row1.relative_path.startsWith(".."), false);
+    assert.equal(fs.readFileSync(path.join(srcOwned, "cover-250.jpg"), "utf8"), "owned-proxy");
+    assert.equal(getPending("9209"), undefined);
 
-    const row2 = database.db.prepare(
-      "SELECT library_root, relative_path FROM TrackFiles WHERE id = ?",
-    ).get(mismatchedLabelRowId) as { library_root: string; relative_path: string };
-    assert.equal(row2.library_root, customRoot);
-    assert.equal(row2.relative_path, path.join("Artist", "Album", "02 - MismatchedLabel.flac"));
-    assert.equal(row2.relative_path.startsWith(".."), false);
+    // 7. Transient FS error keeps pending intent and retries cleanly
+    insertRec.run(9211, "vid-retry-target", "Retry Target");
+    const srcRetry = path.join(videosRoot, "9210");
+    const dstRetry = path.join(videosRoot, "9211");
+    fs.mkdirSync(srcRetry, { recursive: true });
+    fs.writeFileSync(path.join(srcRetry, "cover-250.jpg"), "retry-proxy");
+    insertPending.run(`${VIDEO_MEDIA_COVER_RELOCATE_PREFIX}9210`, "9211");
 
-    const row3 = database.db.prepare(
-      "SELECT library_root, relative_path FROM TrackFiles WHERE id = ?",
-    ).get(outsideRowId) as { library_root: string; relative_path: string };
-    assert.equal(row3.library_root, "music");
-    assert.equal(row3.relative_path, "keep-me");
+    const origRename = fs.promises.rename;
+    let failOnce = true;
+    t.mock.method(fs.promises, "rename", async (from: fs.PathLike, to: fs.PathLike) => {
+      if (failOnce && String(from) === srcRetry) {
+        failOnce = false;
+        const err = new Error("busy") as NodeJS.ErrnoException;
+        err.code = "EBUSY";
+        throw err;
+      }
+      return origRename(from, to);
+    });
+
+    assert.equal(await reconcilePendingVideoMediaCoverFolders(), 0);
+    assert.equal(getPending("9210"), "9211");
+    assert.equal(fs.existsSync(srcRetry), true);
+
+    assert.equal(await reconcilePendingVideoMediaCoverFolders(), 1);
+    assert.equal(getPending("9210"), undefined);
+    assert.equal(fs.existsSync(srcRetry), false);
+    assert.equal(fs.readFileSync(path.join(dstRetry, "cover-250.jpg"), "utf8"), "retry-proxy");
   } finally {
-    database.db.prepare("DELETE FROM Libraries WHERE name IN ('Stale Root Lib', 'Custom Containment Lib')").run();
-    if (prevMusicPath === undefined) delete process.env.MUSIC_PATH;
-    else process.env.MUSIC_PATH = prevMusicPath;
+    database.db.prepare("DELETE FROM ArtworkSources WHERE cover_entity = 'Video' AND entity_id = '9209'").run();
+    database.db.prepare("DELETE FROM config WHERE key >= ? AND key < 'artwork.video_folder_relocate/'").run(VIDEO_MEDIA_COVER_RELOCATE_PREFIX);
+    database.db.prepare("DELETE FROM Recordings WHERE id IN (9202, 9204, 9205, 9206, 9211)").run();
+    for (const id of ["9201", "9202", "9203", "9204", "9205", "9206", "9207", "9209", "9210", "9211"]) {
+      fs.rmSync(path.join(videosRoot, id), { recursive: true, force: true });
+    }
+  }
+});
+
+test("pruneOrphanDownloadFolders preserves aged active job_<id> folder when payload.path is unset", async () => {
+  const { CommandQueueManager } = await import("./command-queue-manager.js");
+  const { LIBRARY_STAGING_DIR_NAME } = await import("../download/download-routing.js");
+  const { Config } = await import("../config/config.js");
+
+  const musicRoot = path.join(root, "music-staging-test");
+  fs.mkdirSync(musicRoot, { recursive: true });
+  const origGetMusicPath = Config.getMusicPath.bind(Config);
+  Config.getMusicPath = () => musicRoot;
+  const origLibraryRoot = (database.db.prepare("SELECT root_path FROM Libraries WHERE name = 'Stereo'").get() as { root_path: string }).root_path;
+  database.db.prepare("UPDATE Libraries SET root_path = ? WHERE name = 'Stereo'").run(musicRoot);
+
+  const jobId = CommandQueueManager.push("DownloadAlbum", {
+    provider: "deezer",
+    providerId: "693606394",
+    slot: "stereo",
+  });
+  const stagingRoot = path.join(musicRoot, LIBRARY_STAGING_DIR_NAME);
+  const albumDir = path.join(stagingRoot, "albums", "deezer", "693606394");
+  const jobDir = path.join(albumDir, `job_${jobId}`);
+  fs.mkdirSync(jobDir, { recursive: true });
+  const trackFile = path.join(jobDir, "01.flac");
+  fs.writeFileSync(trackFile, "audio-bytes");
+
+  const twentyFiveHoursAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  fs.utimesSync(trackFile, twentyFiveHoursAgo, twentyFiveHoursAgo);
+  fs.utimesSync(jobDir, twentyFiveHoursAgo, twentyFiveHoursAgo);
+  fs.utimesSync(albumDir, twentyFiveHoursAgo, twentyFiveHoursAgo);
+
+  try {
+    maintenance.pruneOrphanDownloadFolders();
+    assert.equal(fs.existsSync(trackFile), true, "active job_<id> media older than 24h must not be deleted via its parent dir");
+    assert.equal(fs.existsSync(jobDir), true, "active job_<id> directory older than 24h must survive housekeeping");
+  } finally {
+    database.db.prepare("DELETE FROM commands WHERE id = ?").run(jobId);
+    database.db.prepare("UPDATE Libraries SET root_path = ? WHERE name = 'Stereo'").run(origLibraryRoot);
+    Config.getMusicPath = origGetMusicPath;
+    fs.rmSync(musicRoot, { recursive: true, force: true });
+  }
+});
+
+test("runRuntimeMaintenance prunes stale download.offer_bug.* rows", async () => {
+  database.db.prepare(`
+    INSERT OR REPLACE INTO config (key, value, description)
+    VALUES ('download.offer_bug.deezer.track.stale-999', ?, 'Download failed after the provider preview still played')
+  `).run(JSON.stringify({
+    provider: "deezer",
+    entityType: "track",
+    providerId: "stale-999",
+    detail: "Deezer requested quality unavailable: no media URL",
+    at: "2026-12-24T00:00:00.000Z",
+  }));
+
+  try {
+    await maintenance.runRuntimeMaintenance();
+    const row = database.db.prepare("SELECT key FROM config WHERE key = 'download.offer_bug.deezer.track.stale-999'").get();
+    assert.equal(row, undefined, "stale offer bug with no matching ProviderItems row must be pruned by housekeeping");
+  } finally {
+    database.db.prepare("DELETE FROM config WHERE key = 'download.offer_bug.deezer.track.stale-999'").run();
   }
 });
 

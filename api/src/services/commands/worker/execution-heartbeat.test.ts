@@ -45,3 +45,23 @@ test("a rejected lease renewal is reported and retried without killing execution
     assert.deepEqual(errors, [failure]);
   } finally { await stop(); }
 });
+
+test("skipInitialRenew emits physical heartbeat immediately without a redundant initial renewal", async () => {
+  let beats = 0;
+  let renewals = 0;
+  let renewed!: () => void;
+  const firstRenew = new Promise<void>(resolve => { renewed = resolve; });
+  const stop = startExecutionHeartbeat({
+    intervalMs: 25,
+    skipInitialRenew: true,
+    onHeartbeat: () => { beats++; },
+    renew: async () => { renewals++; renewed(); },
+    onError: () => assert.fail("renewal should not fail"),
+  });
+  try {
+    assert.equal(beats, 1, "physical IPC heartbeat should still fire immediately");
+    assert.equal(renewals, 0, "initial DB lease renewal must be skipped when caller already holds a fresh lease");
+    await Promise.race([firstRenew, delay(1000).then(() => assert.fail("scheduled renewal did not fire"))]);
+    assert.ok(renewals >= 1, "subsequent interval tick must still renew the lease");
+  } finally { await stop(); }
+});

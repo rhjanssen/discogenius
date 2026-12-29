@@ -250,7 +250,7 @@ router.post("/rename/apply", async (req, res) => {
 });
 
 // Get text content of a file (for lyrics, etc.)
-router.get("/content", (req, res) => {
+router.get("/content", async (req, res) => {
   try {
     const filePath = req.query.path as string | undefined;
     if (!filePath) {
@@ -275,13 +275,15 @@ router.get("/content", (req, res) => {
       relativePath: file.relative_path,
     });
 
-    // Check if file exists
-    if (!fs.existsSync(resolvedPath)) {
-      return res.status(404).json({ detail: "File not found on disk" });
+    let content: string;
+    try {
+      content = await fs.promises.readFile(resolvedPath, "utf-8");
+    } catch (error: any) {
+      if (error?.code === "ENOENT") {
+        return res.status(404).json({ detail: "File not found on disk" });
+      }
+      throw error;
     }
-
-    // Read and return content
-    const content = fs.readFileSync(resolvedPath, "utf-8");
     res.type("text/plain").send(content);
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
@@ -348,12 +350,15 @@ router.get("/stream/:id", async (req, res) => {
       relativePath: file.relative_path,
     });
 
-    // Check if file exists on disk
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ detail: "File not found on disk" });
+    let stat: fs.Stats;
+    try {
+      stat = await fs.promises.stat(filePath);
+    } catch (error: any) {
+      if (error?.code === "ENOENT") {
+        return res.status(404).json({ detail: "File not found on disk" });
+      }
+      throw error;
     }
-
-    const stat = fs.statSync(filePath);
     const fileSize = stat.size;
     const ext = path.extname(filePath).toLowerCase();
     // `compatible=1`: this browser cannot decode the file as it is, such as ALAC in Chrome.

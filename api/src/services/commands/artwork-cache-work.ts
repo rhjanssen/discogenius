@@ -27,7 +27,7 @@ export async function runArtworkCacheWork(job: CommandModelOf<"ConfigPrune">, ct
   const started = performance.now();
   if (await recoverPreparedArtworkRetirements(root,async()=>{
     if (performance.now()-started>=25_000) throw new CommandContinuation({artworkCacheWork:state});
-    if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Artwork cleanup cancelled during recovery");
+    if (CommandQueueManager.stopRequested(job.id)) throw new Error("Artwork cleanup cancelled during recovery");
     ctx.updateCommandDescription({description:"Recovering interrupted artwork cache cleanup"});
     await ctx.yieldToEventLoop?.();
   })) throw new CommandContinuation({artworkCacheWork:state});
@@ -40,12 +40,12 @@ export async function runArtworkCacheWork(job: CommandModelOf<"ConfigPrune">, ct
       for(let family=0;family<4;family++) await validateArtworkFolderInventory({commandId:job.id,family,
         directory:path.join(root,directories[family]),excluded:family===3 ? directories.slice(0,3) : [],
         checkpoint:async()=>{
-          if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Artwork cleanup cancelled before migration");
+          if (CommandQueueManager.stopRequested(job.id)) throw new Error("Artwork cleanup cancelled before migration");
           await ctx.yieldToEventLoop?.();}});
       state.stage="retire";state.family=0;state.after="";delete state.current;folders=[];
       continue;
     }
-    if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Artwork cleanup cancelled at a safe boundary");
+    if (CommandQueueManager.stopRequested(job.id)) throw new Error("Artwork cleanup cancelled at a safe boundary");
     const directory = path.join(root,directories[state.family]);
     try {artworkDirectoryIdentity(directory);} catch (error) {
       if ((error as NodeJS.ErrnoException).code!=="ENOENT") throw error;
@@ -54,7 +54,7 @@ export async function runArtworkCacheWork(job: CommandModelOf<"ConfigPrune">, ct
     await ensureArtworkFolderInventory({commandId:job.id,family:state.family,directory,
       excluded:state.family===3 ? directories.slice(0,3) : [],
       checkpoint:async count=>{
-        if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Artwork cleanup cancelled during inventory");
+        if (CommandQueueManager.stopRequested(job.id)) throw new Error("Artwork cleanup cancelled during inventory");
         ctx.updateCommandDescription({description:`Indexing artwork cache folders - ${count} found`});
         await ctx.yieldToEventLoop?.();
       }});
@@ -111,7 +111,7 @@ export async function runArtworkCacheWork(job: CommandModelOf<"ConfigPrune">, ct
   for(let family=0;family<4;family++) {
     await validateArtworkFolderInventory({commandId:job.id,family,directory:path.join(root,directories[family]),
       excluded:family===3 ? directories.slice(0,3) : [],checkpoint:async()=>{
-        if (CommandQueueManager.get(job.id)?.payload.cancelRequested) throw new Error("Artwork cleanup cancelled before completion");
+        if (CommandQueueManager.stopRequested(job.id)) throw new Error("Artwork cleanup cancelled before completion");
         await ctx.yieldToEventLoop?.();
       }});
   }

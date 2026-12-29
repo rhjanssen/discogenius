@@ -1,10 +1,45 @@
 import type Database from "better-sqlite3";
 
+export function ensureExtraFileLookupIndexes(db: Database.Database): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_metadata_files_canonical_release
+      ON MetadataFiles(canonical_release_mbid, file_type)
+      WHERE canonical_release_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_lyric_files_canonical_track
+      ON LyricFiles(canonical_track_mbid)
+      WHERE canonical_track_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_lyric_files_canonical_release_group
+      ON LyricFiles(canonical_release_group_mbid)
+      WHERE canonical_release_group_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_lyric_files_canonical_release
+      ON LyricFiles(canonical_release_mbid)
+      WHERE canonical_release_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_extra_files_canonical_release
+      ON ExtraFiles(canonical_release_mbid, file_type)
+      WHERE canonical_release_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_extra_files_provider
+      ON ExtraFiles(provider, provider_entity_type, provider_id)
+      WHERE provider_id IS NOT NULL;
+  `);
+}
+
 export function ensureTrackFileForeignKeyTriggers(db: Database.Database): void {
   const installed = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'trg_trackfiles_canonical_fks_ai'")
     .pluck().get() as string | undefined;
   // Up to 2.32.0 the triggers compared provider ids as CAST(...), which read every item of the provider.
-  if (installed?.includes("pi.provider_id = NEW.provider_id")) return;
+  if (
+    installed?.includes("pi.provider_id = NEW.provider_id")
+    && installed.includes("NEW.release_group_id IS NULL")
+  ) return;
+  const missingFkGuard = `
+    WHEN (NEW.release_group_id IS NULL AND NEW.canonical_release_group_mbid IS NOT NULL)
+      OR (NEW.album_edition_id IS NULL AND NEW.canonical_release_mbid IS NOT NULL)
+      OR (NEW.track_id IS NULL AND NEW.canonical_track_mbid IS NOT NULL)
+      OR (NEW.recording_id IS NULL AND (
+        NEW.canonical_recording_mbid IS NOT NULL
+        OR (NEW.file_type = 'video' AND NEW.provider IS NOT NULL AND NEW.provider_id IS NOT NULL)
+      ))
+  `;
   const body = `
     UPDATE TrackFiles SET
       release_group_id = COALESCE(release_group_id, (SELECT id FROM Albums WHERE mbid = NEW.canonical_release_group_mbid)),
@@ -33,12 +68,14 @@ export function ensureTrackFileForeignKeyTriggers(db: Database.Database): void {
     DROP TRIGGER IF EXISTS trg_trackfiles_canonical_fks_au;
     CREATE TRIGGER trg_trackfiles_canonical_fks_ai
     AFTER INSERT ON TrackFiles
+    ${missingFkGuard}
     BEGIN ${body} END;
     CREATE TRIGGER trg_trackfiles_canonical_fks_au
     AFTER UPDATE OF canonical_release_group_mbid, canonical_release_mbid,
                     canonical_track_mbid, canonical_recording_mbid, provider,
                     provider_id, file_type
     ON TrackFiles
+    ${missingFkGuard}
     BEGIN ${body} END;
   `))();
 }
@@ -186,4 +223,5 @@ export function createExtraFileSchema(db: Database.Database): void {
     CREATE INDEX idx_lyric_file_libraries_library ON LyricFileLibraries(library_id, lyric_file_id);
     CREATE INDEX idx_extra_file_libraries_library ON ExtraFileLibraries(library_id, extra_file_id);
   `);
+  ensureExtraFileLookupIndexes(db);
 }

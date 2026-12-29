@@ -1,8 +1,15 @@
 import {
+  BACKUP_RETENTION_COUNT_DEFAULT,
+  BACKUP_RETENTION_COUNT_MAX,
+  BACKUP_RETENTION_COUNT_MIN,
+  BACKUP_RETENTION_DAYS_DEFAULT,
+  BACKUP_RETENTION_DAYS_MAX,
+  BACKUP_RETENTION_DAYS_MIN,
   COMPILATION_POLICY_CONTRACT_VALUES as COMPILATION_POLICY_VALUES,
   CREDITED_SCOPE_VALUES,
   LIBRARY_PATH_ENV_VARIABLES,
   LIBRARY_PATH_KEYS,
+  type BackupConfigContract,
   type CompilationPolicyContract as CompilationPolicy,
   type CreditedScope,
   type LibraryPathKey,
@@ -20,6 +27,8 @@ import { normalizeMbHost } from "../catalog/mb-connection.js";
 import { toRemoteFolder } from "../media-servers/folder-mapping.js";
 import { resolveAlbumArtistMode, type AlbumArtistMode } from "../mediafiles/album-artist-mode.js";
 
+export type BackupConfig = BackupConfigContract;
+
 export interface AppConfig {
   admin_password: string;
   acoustid_api_key?: string; // Optional AcoustID Client API Key
@@ -30,6 +39,7 @@ export interface MonitoringConfig {
   monitor_new_artists: boolean;        // Auto-monitor artists discovered during root scans
   remove_unmonitored_files: boolean;   // Remove files for items no longer monitored
   recycle_bin_days: number;            // Days a deleted library file is kept; 0 deletes at once
+  recycle_bin_path: string;            // Optional custom recycle bin folder; empty uses .discogenius-recycle per library
   remove_stray_files: boolean;         // Remove files no library item uses after a folder scan
 }
 
@@ -254,6 +264,7 @@ export interface NotificationsConfig {
 
 export interface DiscoGeniusConfig {
   app: AppConfig;
+  backup: BackupConfig;
   monitoring: MonitoringConfig;
   filtering: FilteringConfig;
   path: PathConfig;
@@ -278,11 +289,16 @@ export const DEFAULT_CONFIG: DiscoGeniusConfig = {
   app: {
     admin_password: "",
   },
+  backup: {
+    retention_count: BACKUP_RETENTION_COUNT_DEFAULT,
+    retention_days: BACKUP_RETENTION_DAYS_DEFAULT,
+  },
   monitoring: {
     enable_active_monitoring: true,
     monitor_new_artists: false,
     remove_unmonitored_files: false,
     recycle_bin_days: 0,
+    recycle_bin_path: "",
     remove_stray_files: false,
   },
   quality: {
@@ -430,6 +446,19 @@ function cloneConfig<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+function normalizeBackupConfig(raw?: Partial<BackupConfig>): BackupConfig {
+  const count = Number(raw?.retention_count);
+  const days = Number(raw?.retention_days);
+  return {
+    retention_count: Number.isInteger(count) && count >= BACKUP_RETENTION_COUNT_MIN && count <= BACKUP_RETENTION_COUNT_MAX
+      ? count
+      : DEFAULT_CONFIG.backup.retention_count,
+    retention_days: Number.isInteger(days) && days >= BACKUP_RETENTION_DAYS_MIN && days <= BACKUP_RETENTION_DAYS_MAX
+      ? days
+      : DEFAULT_CONFIG.backup.retention_days,
+  };
+}
+
 function normalizeMonitoringConfig(raw?: Partial<MonitoringConfig>): MonitoringConfig {
   return {
     enable_active_monitoring: typeof raw?.enable_active_monitoring === "boolean"
@@ -444,6 +473,9 @@ function normalizeMonitoringConfig(raw?: Partial<MonitoringConfig>): MonitoringC
     recycle_bin_days: Number.isInteger(raw?.recycle_bin_days) && raw!.recycle_bin_days! >= 0
       ? raw!.recycle_bin_days!
       : DEFAULT_CONFIG.monitoring.recycle_bin_days,
+    recycle_bin_path: typeof raw?.recycle_bin_path === "string"
+      ? raw.recycle_bin_path.trim()
+      : DEFAULT_CONFIG.monitoring.recycle_bin_path,
     remove_stray_files: typeof raw?.remove_stray_files === "boolean"
       ? raw.remove_stray_files
       : DEFAULT_CONFIG.monitoring.remove_stray_files,
@@ -653,6 +685,7 @@ function normalizeNotificationsConfig(raw?: Partial<NotificationsConfig> | null)
 function normalizeConfig(config: Partial<DiscoGeniusConfig>): DiscoGeniusConfig {
   return {
     app: { ...DEFAULT_CONFIG.app, ...(config.app || {}) },
+    backup: normalizeBackupConfig(config.backup),
     monitoring: normalizeMonitoringConfig(config.monitoring),
     filtering: normalizeFilteringConfig(config.filtering),
     path: { ...DEFAULT_CONFIG.path, ...(config.path || {}) },
@@ -675,7 +708,7 @@ function normalizeConfig(config: Partial<DiscoGeniusConfig>): DiscoGeniusConfig 
 function readStoredConfig(): DiscoGeniusConfig {
   let rows: Array<{ key: string; value: string }> = [];
   try {
-    rows = db.prepare("SELECT key, value FROM config WHERE key LIKE 'settings.%'").all() as typeof rows;
+    rows = db.prepare("SELECT key, value FROM config WHERE key >= 'settings.' AND key < 'settings/'").all() as typeof rows;
   } catch {
     // The table does not exist before the first boot has made it.
   }
@@ -708,6 +741,7 @@ export function writeConfig(config: DiscoGeniusConfig): void {
     const stmt = db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)");
     const run = db.transaction(() => {
       stmt.run("settings.app", JSON.stringify(normalized.app));
+      stmt.run("settings.backup", JSON.stringify(normalized.backup));
       stmt.run("settings.monitoring", JSON.stringify(normalized.monitoring));
       stmt.run("settings.filtering", JSON.stringify(normalized.filtering));
       stmt.run("settings.path", JSON.stringify(normalized.path));
@@ -747,7 +781,12 @@ export function updateConfig<K extends keyof DiscoGeniusConfig>(
 ): void {
   const config = readConfig();
 
-  if (section === "filtering") {
+  if (section === "backup") {
+    config.backup = normalizeBackupConfig({
+      ...config.backup,
+      ...(updates as Partial<BackupConfig>),
+    });
+  } else if (section === "filtering") {
     config.filtering = normalizeFilteringConfig({
       ...config.filtering,
       ...(updates as Partial<FilteringConfig>),
@@ -852,6 +891,10 @@ export class Config {
 
   static getAppConfig(): AppConfig {
     return getConfigSection("app");
+  }
+
+  static getBackupConfig(): BackupConfig {
+    return getConfigSection("backup");
   }
 
   static getFilteringConfig(): FilteringConfig {

@@ -33,6 +33,10 @@ export type LyricsLookupLimits = {
   lookupTimeoutMs?: number;
   /** Upper bound for every lookup of one prefetch or import together. */
   budgetMs?: number;
+  /** Checked before each file; returning true stops the batch promptly. */
+  isCancelled?: () => boolean;
+  /** Awaited before each file (for example to yield to pending/active imports). */
+  onBeforeFile?: () => Promise<unknown>;
 };
 
 const LOOKUP_TIMED_OUT = Symbol("lyrics-lookup-timed-out");
@@ -260,13 +264,16 @@ export class TrackLyricsMaterializer {
 
     const pending = [...rows];
     const worker = async () => {
-      while (pending.length > 0) {
+      while (pending.length > 0 && !limits?.isCancelled?.()) {
         const row = pending.shift();
         if (!row) continue;
+        await limits?.onBeforeFile?.();
+        if (limits?.isCancelled?.()) break;
         await resolveRow(row);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(4, rows.length) }, () => worker()));
+    const concurrency = limits?.onBeforeFile || limits?.isCancelled ? 1 : Math.min(4, rows.length);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
     if (timedOutLookups > 0) {
       console.warn(
         `[Lyrics] ${timedOutLookups} lyrics lookup(s) did not answer in time; ` +

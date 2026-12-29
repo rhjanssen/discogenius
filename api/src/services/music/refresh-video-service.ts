@@ -17,7 +17,14 @@ import {
     type AudioRecordingCandidateRow,
     type AudioRecordingVideoMatch,
 } from "./refresh-video-support.js";
-import { isExactVideoTwin, scoreVideoIdentityMatch, videosAreSameIdentity } from "./video-match.js";
+import {
+    conflictingIsrc,
+    isExactVideoTwin,
+    namedCutQualifiersConflict,
+    scoreVideoIdentityMatch,
+    variantsCompatible,
+    videosAreSameIdentity,
+} from "./video-match.js";
 import {
     catalogVideoDisplayTitle,
     isMainVideoVariant,
@@ -25,6 +32,7 @@ import {
     parseVideoVariant,
     preferredVideoVariant,
     VIDEO_AUDIO_STUDIO_DURATION_MATCH_MS,
+    VIDEO_CATALOG_BRIDGE_DURATION_MATCH_MS,
     VIDEO_CATALOG_DURATION_MATCH_MS,
     VIDEO_DURATION_MATCH_MS,
     type VideoVariant,
@@ -1579,6 +1587,72 @@ function findVideoRecordingIdByTitle(
     if (catalogHits.length > 0) {
         const plainHits = catalogHits.filter((entry) => !isOtherLiveCut(entry.row));
         return pickPreferred(plainHits.length > 0 ? plainHits : catalogHits);
+    }
+    if (scored.length === 0 && lengthMs != null && comparable && wantedClass !== "live") {
+        // Bridge MB<->YouTube exact-title non-live slates up to 20s only when
+        // no closer 8s catalog hit or standard identity match exists.
+        const bridgeHits = rows
+            .filter(isEligibleCandidate)
+            .filter((row) => {
+                if (!row.mbid && !row.youtube_video_id) return false;
+                if (isOtherLiveCut(row)) return false;
+                const rowTitle = String(row.title || "");
+                if (videoComparableTitle(rowTitle) !== comparable) return false;
+                const rowVariant = coherentStoredVideoVariant(rowTitle, row.video_variant, wantedClass);
+                if (!variantsCompatible(title, rowTitle, wantedClass, rowVariant)) return false;
+                if (namedCutQualifiersConflict(title, rowTitle)) return false;
+                const durations = [
+                    row.length_ms,
+                    ...canonicalOffers(row).map((offer) => offer.duration_ms),
+                ].filter((value): value is number => value != null);
+                if (durations.length === 0) return false;
+                return durations.some((value) => {
+                    const diff = Math.abs(Number(lengthMs) - Number(value));
+                    return diff > VIDEO_CATALOG_DURATION_MATCH_MS && diff <= VIDEO_CATALOG_BRIDGE_DURATION_MATCH_MS;
+                });
+            })
+            .map((row) => {
+                const rowTitle = String(row.title || "");
+                const rowVariant = coherentStoredVideoVariant(rowTitle, row.video_variant, wantedClass);
+                const candidateSignals = [
+                    { title: rowTitle, durationMs: row.length_ms, releaseDate: row.release_date, isrc: null, variant: rowVariant, provider: peerProvider(row) },
+                    ...canonicalOffers(row).map((offer) => ({
+                        title: String(offer.title || rowTitle),
+                        durationMs: offer.duration_ms,
+                        releaseDate: offer.release_date,
+                        isrc: offer.isrc,
+                        variant: parseVideoVariant(offer.title),
+                        provider: offer.provider,
+                    })),
+                ];
+                if (candidateSignals.some((candidate) => conflictingIsrc(exclude?.isrc, candidate.isrc))) {
+                    return null;
+                }
+                const match = candidateSignals
+                    .map((candidate) => scoreVideoIdentityMatch({
+                        titleA: title,
+                        titleB: candidate.title,
+                        lengthMsA: lengthMs,
+                        lengthMsB: candidate.durationMs,
+                        variantA: wantedClass,
+                        variantB: candidate.variant,
+                        releaseDateA: releaseDate,
+                        releaseDateB: candidate.releaseDate,
+                        isrcsA: exclude?.isrc,
+                        isrcsB: candidate.isrc,
+                        providerA: incomingProvider,
+                        providerB: candidate.provider,
+                        catalogIdentityB: Boolean(row.mbid || row.youtube_video_id),
+                    }))
+                    .sort((left, right) => right.score - left.score)[0];
+                if (!match || match.titleScore < 0.98) return null;
+                if (!match.matched && match.reason !== "duration-hard-reject") return null;
+                return { row, match };
+            })
+            .filter((entry): entry is { row: typeof rows[number]; match: ReturnType<typeof scoreVideoIdentityMatch> } => entry != null);
+        if (bridgeHits.length > 0) {
+            return pickPreferred(bridgeHits);
+        }
     }
     if (scored.length === 0) return null;
     scored.sort((left, right) =>

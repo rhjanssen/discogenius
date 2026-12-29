@@ -1,6 +1,7 @@
 import { makeStyles, tokens } from "@fluentui/react-components";
-import { collectionRowPadding } from "@/components/ui/sharedLayoutStyles";
-import { cardSecondarySurfaceStyles, cardSurfaceStyles } from "@/theme/materials";
+import { collectionRowPadding, appBarHeightCssVariable } from "@/components/ui/sharedLayoutStyles";
+import { breakpointMedia } from "@/hooks/useBreakpoint";
+import { cardSecondarySurfaceStyles, cardSurfaceStyles, forcedColorsMedia } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
 
 export const useActivityStyles = makeStyles({
@@ -20,6 +21,7 @@ export const useActivityStyles = makeStyles({
         display: "flex",
         flexDirection: "column",
         gap: tokens.spacingVerticalL,
+        minWidth: 0,
     },
     activityIdleLine: {
         color: tokens.colorNeutralForeground3,
@@ -43,9 +45,61 @@ export const useActivityStyles = makeStyles({
         flexWrap: "wrap",
         minWidth: 0,
     },
+    queueSectionActionsSticky: {
+        position: "sticky",
+        top: `var(${appBarHeightCssVariable}, 48px)`,
+        // Above list content and DataGrid headers (10), below PlayerBar (40) and app bar (50).
+        zIndex: 20,
+        justifyContent: "space-between",
+        rowGap: tokens.spacingVerticalXS,
+        columnGap: tokens.spacingHorizontalS,
+        padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
+        borderRadius: tokens.borderRadiusMedium,
+        backgroundColor: materialTokens.fillSolidBase,
+        border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
+        boxShadow: tokens.shadow8,
+        [forcedColorsMedia]: {
+            backgroundColor: "Canvas",
+            borderTopColor: "CanvasText",
+            borderRightColor: "CanvasText",
+            borderBottomColor: "CanvasText",
+            borderLeftColor: "CanvasText",
+        },
+    },
+    queueSelectionMeta: {
+        display: "flex",
+        alignItems: "center",
+        gap: tokens.spacingHorizontalXS,
+        flexWrap: "wrap",
+        minWidth: 0,
+    },
+    queueSelectionButtons: {
+        display: "flex",
+        alignItems: "center",
+        gap: tokens.spacingHorizontalXS,
+        flexWrap: "wrap",
+        marginLeft: "auto",
+        [breakpointMedia.compactOnly]: {
+            width: "100%",
+            marginLeft: 0,
+            justifyContent: "space-between",
+        },
+    },
+    queueSelectionButton: {
+        [breakpointMedia.compactOnly]: {
+            minHeight: "36px",
+        },
+    },
+    queueSelectionPrimaryButton: {
+        [breakpointMedia.compactOnly]: {
+            flex: "1 1 0",
+            minHeight: "36px",
+        },
+    },
     queueSectionSelectionCount: {
         color: tokens.colorNeutralForeground3,
         whiteSpace: "nowrap",
+        paddingInlineEnd: tokens.spacingHorizontalXXS,
     },
     syncNotice: {
         display: "flex",
@@ -345,6 +399,7 @@ export const useActivityStyles = makeStyles({
     progressText: {
         fontSize: tokens.fontSizeBase200,
         color: tokens.colorNeutralForeground2,
+        fontVariantNumeric: "tabular-nums",
         whiteSpace: "nowrap",
         minWidth: "40px",
         textAlign: "right",
@@ -405,9 +460,9 @@ export const useActivityStyles = makeStyles({
         marginTop: tokens.spacingVerticalXXS,
         minWidth: 0,
     },
-    queueHistoryErrorText: {
+    queueHistoryWarningText: {
         fontSize: tokens.fontSizeBase100,
-        color: tokens.colorPaletteRedForeground1,
+        color: tokens.colorNeutralForeground2,
         overflow: "hidden",
         textOverflow: "ellipsis",
         display: "-webkit-box",
@@ -441,6 +496,9 @@ export const useActivityStyles = makeStyles({
         ...cardSecondarySurfaceStyles,
         display: "flex",
         flexDirection: "column",
+        width: "100%",
+        minWidth: 0,
+        boxSizing: "border-box",
         borderRadius: tokens.borderRadiusMedium,
         overflow: "hidden",
     },
@@ -468,6 +526,7 @@ export const useActivityStyles = makeStyles({
     activityItem: {
         display: "flex",
         alignItems: "center",
+        minWidth: 0,
         gap: tokens.spacingHorizontalS,
         padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`,
         borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
@@ -555,6 +614,26 @@ export const useActivityStyles = makeStyles({
             flex: "1 1 16rem",
         },
     },
+    activityProgressRow: {
+        display: "flex",
+        alignItems: "center",
+        gap: tokens.spacingHorizontalS,
+        flexBasis: "100%",
+        width: "100%",
+        marginTop: tokens.spacingVerticalXS,
+    },
+    activityProgressBar: {
+        flex: 1,
+        minWidth: "60px",
+    },
+    activityProgressText: {
+        fontSize: tokens.fontSizeBase100,
+        color: tokens.colorNeutralForeground2,
+        fontVariantNumeric: "tabular-nums",
+        whiteSpace: "nowrap",
+        minWidth: "32px",
+        textAlign: "right",
+    },
     activityErrorText: {
         color: tokens.colorPaletteRedForeground1,
         whiteSpace: "normal",
@@ -570,9 +649,9 @@ export const useActivityStyles = makeStyles({
         gap: tokens.spacingHorizontalXS,
         flexShrink: 0,
         marginLeft: "auto",
+        minWidth: "52px",
         "@media (max-width: 699px)": {
             alignSelf: "flex-start",
-            minWidth: "52px",
         },
     },
     activityTime: {

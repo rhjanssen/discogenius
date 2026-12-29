@@ -2,6 +2,305 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+## [2.62.0] - 2026-12-29
+
+### Added
+
+- Added reusable pure Fluent UI v9 `VolumeControl` (`SpeakerMute`/`Speaker1`/`Speaker2` toggle button with WAI-ARIA `aria-label="Mute"` + `aria-pressed` + dynamic tooltip and `<Slider>`, hidden on `@media (hover: none)`), shared between `FullPlayer.tsx` and desktop `PlayerBar.tsx`, plus mount-scoped playback keyboard shortcuts (`Space`, `M`, `ArrowLeft`/`ArrowRight`, `Shift+N`, `Shift+P`) ignoring editable/interactive targets.
+- Added 1-click **"Clear filters"** (`MenuDivider` + `MenuItem`) in `FilterMenu.tsx` (across all 5 consumer pages, with `flushSync` for shared-state callers), a `FilterMenu` library-status filter and `ConfirmDialog` on `Unfollow` in `PlaylistPage.tsx`, a `ConfirmDialog` on `"Download all"` in `MissingPage.tsx`, and `SettingsLabelWithHelp` on `PlaylistSyncField` in `MediaServersSettingsSection.tsx`.
+
+### Changed
+
+- Eliminated full scans and N+1 SQL queries across hot paths: scoped `ArtistStatisticsService` `library_state` (removing `LibraryAlbums` from `KNOWN_FULL_SCANS`), upgraded `TrackQueryService`, `VideoQueryService`, and `queryMonitoredVideoDownloadStats` to covering partial indexes (`idx_track_files_audio_completion`, `idx_track_files_video_completion`, `idx_track_files_videos`), batched `listMissingEditions` `commands` error lookups (`<= 1` query per page via `idx_commands_name_status_ref_id`) and collapsed its 3 correlated `TrackLibraryIndex` subqueries into 1 grouped pass, replaced `AlbumPage` `attachCanonicalFilesToTracks` `OR`-scan with an indexed `UNION`, batched `playlist-service.ts` per-artist `findRecordings` lookups via `idx_artist_metadata_name`, and enforced `Libraries.enabled = 1` across playlist and `ArtistPage` top-track probes.
+- Migrated `routes/system-status.ts` `router.param("backup")` to async `backupFileAsync()` (`fsp.stat`), eliminating synchronous `fs.existsSync` from the Express request handler.
+
+### Removed
+
+- Subtracted dead no-op cache invalidation, worker IPC, zero-caller exports, and sync/legacy wrappers: deleted all 5 `invalidate*DownloadStatus`/`invalidate*DownloadState` functions, `CacheInvalidateTarget`/`forwardCacheInvalidate`/`cacheInvalidate` IPC, `getReleaseGroupDownloadStatsWithArtistAudioSummary`, `ARTIST_WANTED_RELEASE_GROUPS_SQL`, `mergeExtraDeletionResults`, `mediaCoverFileSha256Async`, `hasSpatialAudioQuality`, `listBackups()`, `resolveWaitingAcquisitionPlan()`, `curateArtistVideos()`, and `releaseExtrasOfReplacedTrackFiles()`.
+
+## [2.61.0] - 2026-12-29
+
+### Added
+
+- Added structured Plex/Jellyfin `comparisonReport` persistence (capped at 200 entries per bucket with exact totals) on `ReconcileMediaServers` and a collapsible pure Fluent UI v9 `Accordion` (`ComparisonDetailsAccordion`) in `MediaServersSettingsSection.tsx` grouping `split`, `misidentified`, `mixed` (with manual-split callout), and `errors`.
+- Added global `/` (unmodified, outside editable inputs) and `Ctrl+K`/`Cmd+K` keyboard shortcuts, `Escape` dialog dismissal, and `aria-keyshortcuts="/ Control+k"` on `GlobalSearch`.
+- Added `{ kind: "mediaServerChange" }` IPC bridge from command worker threads to the main thread (`command-worker-protocol.ts` + `command-worker-pool.ts`), ancestor-folder collapsing, serialized non-overlapping `tellMediaServers()` flushes with mid-flush follow-up rescheduling, and `flushMediaServerNotifications()` on graceful shutdown in `server.ts`.
+
+### Changed
+
+- Eliminated the remaining multi-second SQLite write-lock holds across curation, import commit, and unmonitored-file settlement: split `curateArtistVideos` into read-only `planArtistVideoCuration` + diff-only `applyArtistVideoCuration` (0 write-gate grants on no-op), removed the `decide()` fallback inside `"curation:audio-library"`, upgraded `LibraryFilesService.prepareLibraryFileUpsertAsync()` and `OrganizerService.releaseReplacedTrackExtrasAsync()` so `"import:media-commit"` and `"import:replaced-track-extras"` execute zero `fs.*Sync` inside `sqliteWriteGate`, and preloaded destination/sidecar state outside `"unmonitored-files:move"` with single `UPDATE TrackFiles` and chunk size `10`.
+- Upgraded `buildTrackFileCompletionExistsPredicate()` (`track-file-completion.ts`) to covering partial index `idx_track_files_audio_completion` (zero `TrackFiles` heap reads) and upgraded `getAlbumLocalQualitiesMap()` to query by integer `tf.release_group_id` (`idx_track_files_release_group_id`) + `tf.file_class = 'audio'`.
+
+### Removed
+
+- Deleted dead `updateAlbumDownloadStatus`, `updateArtistDownloadStatus`, `updateArtistDownloadStatusFromAlbum`, and `updateArtistDownloadStatusFromMedia` (4-way `UNION`) and all call sites including wasted `download:album-status` and `manual-import:status` write-gate locks.
+
+## [2.60.0] - 2026-12-29
+
+### Added
+
+- Added `relinkUnresolvedPlaylistTracks()` to relink followed playlist tracks whose `recording_id` became resolvable via provider matches or catalog updates (skipping the write gate when 0 matches exist) and extracted shared `resolveBestAudioFilesByRecording()` across `.m3u8` export and Plex/Jellyfin playlist sync.
+- Added `ensureIndexDefinition()` on boot so upgraded covering index definitions (`idx_commands_album_outcome`, `idx_commands_failed`) are rebuilt cleanly in place without manual migrations.
+- Added `albumVideoCovers[]` coalescing on `EnrichImportedFiles` for same-provider TIDAL/Apple Music imports (backwards-compatible with singular `albumVideoCover`) with per-cover error isolation.
+
+### Changed
+
+- Eliminated multi-second SQLite write-lock stalls during file deletion (`library-delete:folder` and `library-delete:statistics`): removed all `fs.*Sync` calls from inside `sqliteWriteGate`, enforced strict `albumFolderLock -> hddIoPermit -> sqliteWriteGate` ordering with crash-safe `FileMutationJournal` phases, switched folder-extra cleanup to indexed queries, and moved `ArtistStatisticsService` refreshes to `refreshAsync()` outside the write gate.
+- Sped up live SQLite backups and health checks: opened backup source `{ readonly: true }`, ran off-thread `PRAGMA wal_checkpoint(PASSIVE)` after closing the source handle, tuned private `auditCopy` (`locking_mode = EXCLUSIVE`, `cache_size = -131072`, `temp_store = MEMORY`), added 4-phase progress + cancellation, recorded integrity under `"backup:record-integrity"`, made `idx_commands_album_outcome` and `idx_commands_failed` covering indexes, and reused the 7-day health pass for 24-hour counts.
+- Added 404 fallback to stored `{ title, image }` when re-syncing rotated followed mixes, and updated `PlaylistPage.tsx` to always dispatch `dispatchActivityRefresh()` with a concise Fluent info toast.
+
+### Removed
+
+- Subtracted dead legacy API routes, history shims, and one-off pre-v2.50 repair helpers (`+1/-931` in routes/history and `+6/-448` in repairs): removed `/metadata/*`, legacy `/monitoring/{start,stop,download-missing,check-upgrades}`, `GET /v1/history/events`, `GET /api/retag/derivative-sources`, `activityEvents`, `getActivityEventsPage`, `repairTrackFileLibraryRootLabels`, `correctVideoQualitiesFromDimensions`, `drop-downconvert-setting.ts`, and retired `idx_track_files_root_labels`.
+
+## [2.59.0] - 2026-12-29
+
+### Added
+
+- Added optional `albumVideoCovers?: boolean` capability on `ProviderCapabilities` (`tidal` and `apple-music`: `true`; `deezer`, `youtube-music`, and `soundcloud`: `false`) so non-supporting providers omit dummy `albumVideoCover` payloads, skip unnecessary `getAlbum()` calls, and coalesce cleanly in `EnrichImportedFiles`.
+- Added discoverable native Fluent `Select` toggle, sticky `role="toolbar"` selection bar, and `Move to top` / `Remove selected` actions in `QueueList.tsx` (with balanced compact-mobile wrapping and `36px` touch targets).
+- Added `clearOfferBugsForImportedMedia()` (called on import) and `pruneStaleOfferBugs()` (called during housekeeping) to clear resolved or unmonitored `download.offer_bug.*` warnings automatically.
+- Added distinct `aria-label`s for Settings > Monitoring cleanup preview links, real `<Label htmlFor>` / `id` / `name` wiring across `GlobalSearch`, `SettingsToggle`, and `MonitoringSettingsSection`, and compact-mobile inset margins on `StrayFilesDialog`.
+
+### Changed
+
+- Split `scan:rebind-monitored-editions` into `scan:follow-recordings` + read-only collection outside `withSqliteWriteGate` + `<= 50`-row commit chunks; chunked `scan:prune-duplicates` (`<= 25` groups) and pre-statted/precomputed `expectedPaths` + warmed `caseSensitivityCache` outside the write gate so `metadata-backfill:file` and `scan:prune-duplicates` execute zero `fs.*Sync` inside SQLite write locks.
+- Rewrote `getSidecarIdentity` (`OR` to covering-index `UNION`), `AudioTagService.getAffectedArtistIds` (`json_each` driving `TrackFiles` PK seeks), `buildScope(albumId)`, `readStoredConfig()` (`WHERE key >= 'settings.' AND key < 'settings/'` PK range seek replacing case-insensitive `LIKE 'settings.%'`), and `ArtistQueryService.getArtistPage` (`idx_metadata_files_artist` / `idx_extra_files_artist`, `idx_track_files_audio_completion`, removed dead `provider_albums` CTE and N+1 `Albums.images` lookups, 3-branch `wanted_groups` `UNION`, and `idx_track_files_videos`).
+- Hardened Plex/Jellyfin reconciliation and playlist sync for 194k-track libraries: paginated `PlexClient.listByType()` and `JellyfinClient.listAlbums()` (`2000`/page), replaced per-album `isEditionOf` IPC loops with single-read `editionReleaseGroups`, threaded cancellation/progress/yielding, marked `ReconcileMediaServers` non-retry-safe in `isInfrastructureRetrySafe()`, matched `ref_id IN (?, 'all')` for `lastPlaylistSync`, gated `Repair in {name}` on `repairableCount`, and isolated per-folder `scanFolder()` errors.
+- Switched `HistoryPage.tsx` `completedWithWarning` warning messages from error red to neutral secondary text (`tokens.colorNeutralForeground2`) and improved `ExpandableMetadataBlock` ellipsis truncation.
+
+### Fixed
+
+- Fixed `playlist-sync.ts` deleting existing managed Plex/Jellyfin playlists when `filePaths.length > 0` and 0 tracks were indexed on the media server yet; playlists are now deleted only when unfollowed or genuinely empty.
+- Fixed `pruneOrphanDownloadFolders()` in `runtime-maintenance.ts` deleting parent directories that contained active `job_<id>` staging workspaces after 24h, wrapped `download:import-handoff` in an atomic transaction clearing `entry.downloadPath` immediately, and cleanly re-queued vanished pre-mutation staging imports via `MissingImportFilesError`.
+
+## [2.58.0] - 2026-12-28
+
+### Added
+
+- Added `flushAlbum()` on `AudioTagService.createRetagSession()` so library-wide `RetagFiles` cleans up prepared-cover temp directories per completed album instead of holding them open across the entire run.
+- Added `retireSupersededCleanupCandidates()` on full `RescanFolders` completion so resolved stray-file candidates are cleared automatically.
+- Added a nested native Fluent UI v9 `ConfirmDialog` guarding permanent "Remove all stray files" actions in `StrayFilesDialog.tsx`.
+
+### Changed
+
+- Replaced `O(N^2)` scope-album scanning in `nextScopeAlbum()` with an `O(1)` `afterPath` / `ORDER BY ordinal DESC LIMIT 1` cursor, and replaced `O(N^2)` candidate selection in `rename-work.ts` with an `O(album)` in-memory `plannedSet`, `scanOffset`, and 64-id `json_each` cursor.
+- Shared one lazy per-album `RetagSession` inside `ConvertLossless` (`convertAlbum`) so multi-track ALAC albums warm prepared covers and sync credits once per album instead of per track, while durably persisting `fileFacts`.
+
+## [2.57.0] - 2026-12-28
+
+### Added
+
+- Added native Fluent subtle `Dismiss20` cancel buttons on `running` (guarded by `ConfirmDialog`) and `queued` (immediate) rows in `CommandList.tsx`, backed by `api.cancelCommand(id)` (`DELETE /api/v1/command/:id`).
+- Added `GET/POST /api/v1/config/media-servers/:server/playlists-sync` (`lastPlaylistSync` + `queueMediaServerPlaylistSync`) and `PlaylistSyncField` (`Sync playlists` button with live status polling) in Settings > Media Servers.
+- Added `CommandQueueManager.coalesceQueuedRetagFiles()` and `CommandQueueManager.coalesceQueuedEnrichImportedFiles()` (invoked once in `CommandExecutor.start()` under `commands:coalesce-retag` and `commands:coalesce-enrich`) plus `CommandQueueManager.enqueueOrCoalesceEnrichImportedFiles()` (`ENRICH_COALESCE_MAX_FILES = 250`, per-provider merging skipping `albumVideoCover`/`started`/malformed rows).
+- Added `rebindFilesToMonitoredEditionsAsync()`, `restoreEditionLinkageFromPathAsync()`, and `pruneDuplicateTrackedAssetsAsync()` committing multi-file updates in single labeled transactions (`scan:rebind-monitored-editions`, `scan:prune-duplicates`).
+
+### Changed
+
+- Replaced `groupmod`/`usermod` in `docker/entrypoint.sh` with O(1) numeric-validated atomic `awk` (`mawk`-compatible) `/etc/passwd` + `/etc/group` rewrite, added `--no-log-init --no-create-home --home-dir /home/node` to `Dockerfile`, and fixed `normalize_tree` ordering so recursive `chown` runs only when the pre-`chown` owner differed and shallow `chown` succeeded.
+- Guarded `Repair in Plex/Jellyfin` in Settings > Media Servers with `ConfirmDialog` before sending `fix: true`.
+- Included `EnrichImportedFiles`, `ReconcileLyrics`, `ReconcileMediaServers`, and `SyncMediaServerPlaylists` in the Activity `metadata` filter.
+- Hoisted `Recordings` + redirect-old-MBID lookups once per release group (sorted binary code-unit order) and pre-diffed `AlbumEditions` outside `"servarr:release-group-header"` while keeping `collectCatalogRedirects` cross-edition conflict validation.
+- Blocked scheduled `root-scan` in `scheduler.ts` while `hasActiveArtistWorkflowJobs()` is true (manual **Run now** still runs immediately).
+- Replaced `monitored_tracks AS MATERIALIZED` + 4 `COUNT(DISTINCT ...)` temp B-tree sorts in `library-stats-reader.ts` with a streaming co-routine (`GROUP BY`/`ORDER BY album_id, track_id` + `MAX(NOT EXISTS ...)`), and skipped warm background recounts in `LibraryStatsQueryService.getSnapshot()` while `sqliteWritePressure()` is true.
+
+## [2.56.0] - 2026-12-28
+
+### Added
+
+- Exported `runAdaptivePool` (sharing `runManagedPool` with `runPool`) and `maxFilePassWorkers()` in `api/src/services/mediafiles/file-pass-pool.ts` for hardware-class-generic closed-loop AIMD background file-pass concurrency (starts at `1`, ramps `+1` every 3 consecutive fast completions `< 200 ms`, halves immediately on `> 1000 ms`, I/O waiters, SQLite write pressure, or active/pending imports).
+- Exported `mediaIoLatencyEwmaMs()`, `mediaIoWaiters()`, `effectiveIoLimit()`, and `sqliteWritePressure()` on existing `SharedArrayBuffer` headers to adapt media-tier and DB-tier concurrency independently (including split-tier SSD `/config` + HDD `/library` hosts), while honoring explicit `quality.file_pass_workers` and `DISCOGENIUS_HDD_IO_LIMIT` overrides.
+- Exported `EMBEDDED_AUDIO_COVER_PROFILE = "jpeg-420-q4-v1"` and added `coverResolution` + `coverProfile` to `AudioTagService.retagFingerprint()` (when `embed_cover` is enabled) so library-wide `RetagFiles` converges oversized embedded covers in one clean pass and skips them on pass 2.
+- Added `CommandQueueManager.enqueueOrCoalesceRetagFiles()` (`RETAG_FILES_COALESCE_MAX_IDS = 2000`, atomic `WHERE status = 'queued'`, leaving `started` and scoped/optioned/described rows untouched) and migrated `unmonitored-file-settlement.ts` and `download-processor.ts` to coalesce queued `RetagFiles` batches.
+
+### Changed
+
+- Replaced OS/sysfs `/sys/dev/block/.../queue/rotational` probing and `ROTATIONAL_WORKER_CAP` with generic 2-tier AIMD adaptive concurrency across `ConvertLossless`, `BackfillReplayGain`, and `CheckFlacCompression`, and gated concurrent `RefreshArtist` runs on `!sqliteWritePressure()` in both `command-registry.ts` and `command-executor.ts`.
+- Switched `prepareEmbeddedAudioCover` encoding to universal `-pix_fmt yuvj420p` and `-q:v` stepping `[4, 6, 8]`, removing any arbitrary byte passthrough cutoff: only `maxResolution === 'origin' && isJpeg && bytes <= EMBEDDED_AUDIO_COVER_MAX_BYTES` (`2 MiB`) passes through verbatim, while numeric caps (default `1200`) always derive deterministically from the untouched archival sidecar.
+- Reused one prepared embedded cover per album (`{ coverPrepared: true }`) across evaluation, writing, and verification in `audio-tag-service.ts` and `audioUtils.ts`.
+- Split `AcquisitionPlanningService.compute()` into read-only `preparePlan()` (outside `withSqliteWriteGate`) and no-op-skipping `commitPreparedPlan()`, added `replanMonitoredEditionsAsync()` with per-edition `AcquisitionPlanInUseError` deferral, and moved monitored-edition replanning out of `rematch-stored-release` (retaining `assertAcquisitionPlansQuiescent` inside the gate).
+- Pre-flushed additive `recordingsToWrite` in chunk-25 gates before atomic edition swaps in `servarr:edition-tracks`, restricted atomic transactions strictly to editions needing redirect/reconcile/position-prep/recording changes, pre-checked `onlyFirstArtist` outside the gate, and lowered `artistsToUpsert` (`50 -> 25`) and `creditWrites` (`100 -> 25`) chunk sizes.
+- Pre-resolved catalog, library, and existing-row lookups outside `withSqliteWriteGate` across all 4 `import:media-commit` sites (`prepareLibraryFileUpsert` / `prepareMediaFileWrite`), using `INSERT ... ON CONFLICT(file_path) DO UPDATE ... WHERE ... RETURNING id` with cross-library conflict guard.
+- Unified `RetagFiles` progress on `PassProgress` with upfront scope count (`countScopeFiles`), monotonic %, `retagged/unchanged` counts, `files/hour`, `ETA`, and current album folder, and surfaced live `savedBytes` in `ConvertLossless`.
+
+### Fixed
+
+- Added a NULL-safe `IS NOT` change predicate in `ProviderTrackTagSupplementService.refresh()`, skipped queueing `EnrichImportedFiles` when nothing is enabled (`shouldQueueImportEnrichment`), and skipped the redundant second `AudioTagService.apply()` in `enrichImportedFiles()` when neither supplements nor embeddable lyrics changed.
+
+## [2.55.0] - 2026-12-27
+
+### Added
+
+- Exported `computeAvailableCommandSlots` in `CommandExecutor` to reserve 1 `CommandWorkerPool` worker thread whenever a live `importPending` download handoff is waiting and no import is actively executing (`poolTotalWorkers > 1`), preventing background `RefreshArtist` bursts from starving imports and halting downloads.
+- Created `.ignore` and `.plexignore` (`*\n`) markers inside `.discogenius-recycle` and custom recycle bins (`flag: "wx"`, skipped during purge/cleanup) and added `isRecycleBinPath()` filtering across compare/repair and playlist sync.
+
+### Changed
+
+- Moved `GET /health`, `GET /provider/auth-state`, and `GET /api/v1/status` database reads onto the `STATUS_READS` worker pool.
+- Chunked `unmonitored-file-settlement.ts` move assignments to `<= 25` rows per `withSqliteWriteGate` call and moved physical recycle/unlink, extra-file, and leftover folder cleanup outside `withSqliteWriteGate` under strict `albumFolderLock -> hddIoPermit -> sqliteWriteGate` order.
+- Split `nameArtistCredits` out of `servarr:release-group-header` and `servarr:artist-metadata` write gates and added a `WHERE` diff guard to `insertRelease`.
+- Removed the blocking startup `countPendingLyricsFiles` scan and replaced `listPendingLyricsFileIds` with the 3-branch covering cursor `listPendingLyricsFilePage` (`idx_track_files_lyrics_state`, 0 heap reads).
+- Paginated Jellyfin `listAudioItems` at `2000` items per request and switched Jellyfin playlist metadata/rename updates to read-modify-write `POST /Items/{id}` (`updateItemMetadata`) so API-key sync succeeds without `403`.
+- Filtered disabled `Stereo`/`Spatial`/`Video` library roots out of media-server compare/repair and playlist sync (`enabledOnly: true`).
+
+### Fixed
+
+- Unblocked concurrent folder-scoped `ImportDownload` and `RenameFiles` during `ApplyCuration` by making `FileMutationJournal.hasPending({ ignoreLiveOwners })` and `ArtworkMutationJournal.hasBlocking({ ignoreLiveOwners })` skip live-owned intents (with cross-thread ownership tracking in `commitArtworkSidecar`), while global disk commands and abandoned intents remain strictly guarded.
+- Aligned `DownloadQueue` `heldCount` / `stampHeld` with `idx_download_queue_unclaimed_provider` (`LOWER(COALESCE(provider, '')) = ?`, 0 heap reads) and replaced `config` `LIKE` scans for `download.offer_bug.` / `download.offer_failure.` with primary-key range seeks.
+- Enforced `skip_single_versions` (`singleVersionsAreDuplicates`) and `unwantedUnitIds` cleanup in `unmonitored-file-policy.ts` while preserving stale-match, user-lock, and video-file guards.
+- Allowed missing `remix`/`mix` qualifiers on same-place `gap <= 2000 ms` twins in `sameSongOnAlbum`, stripped MusicBrainz `part of ... dj mix` boilerplate in `statedOccasionOf`, and blocked dispreferred clean editions from outranking or `gap_fill`ing non-dispreferred same-release-group representatives.
+- Fixed media-server playlist sync idempotency (adopting unmarked playlists after partial create/marker failure, deduplicating managed playlists), expanded followed-playlist track lookup across `loadCoverageUnitsForRecordings`, added `missing_since IS NULL` in `identified-files.ts`, added multi-disc ancestor + `isEditionOf` matching in `compareJellyfin`, and unified POSIX case sensitivity in `folder-mapping.ts`.
+
+## [2.54.0] - 2026-12-27
+
+### Added
+
+- After switching catalog mode (online MusicBrainz vs. local MusicBrainz DB), Settings > Metadata Source shows a dismissible `MessageBar` reassuring that existing library data and manual choices stay intact and offering an optional **Refresh monitored artists now** button (no auto-flush or deletion).
+- Deferred edition refresh notices on album pages now offer **Retry refresh**, **Re-evaluate plan**, and **Review editions** actions while keeping standing manual choices and imported file identities intact.
+- Added `POST /api/v1/unmapped/suggest` with multi-disc grouping, Picard margin ranking, and loose-track lookup wired into `ManualImportModal`, plus shared `<QualityBadge />` local-file quality tooltips on `UnmappedFilesPage`.
+- Added 2×2 `PlaylistCoverCollage` artwork and UltraBlur for library mixes on Discover.
+- Added cross-thread `SharedArrayBuffer` live `FileMutationJournal` ownership tracking, active in-place tag undo guards, and `withDiskAdmissionCommand` so disk-admission waits report real command IDs instead of `0`.
+
+### Changed
+
+- Lowered `ROTATIONAL_WORKER_CAP` from `4` to `1` so spinning HDD pools run one background FLAC/maintenance stream at a time (manual `quality.file_pass_workers` overrides remain available).
+- `yieldToPendingImports` now yields while an import is actively executing on a live lease instead of resuming mid-import after 30 seconds on busy disks.
+- Heavy library file passes (`ConvertLossless`, `ReconcileLyrics`, `BackfillReplayGain`, `CheckFlacCompression`) now serialize to one active pass at a time without setting `isExclusive`.
+- Cancelled scheduled tasks now apply their cancellation timestamp as a cooldown anchor so cancelling `ConvertLossless` does not immediately re-queue it on the next scheduler tick (manual **Run now** still starts immediately).
+- Chunked `lyrics:reconciled`, `refresh-artist:search-miss`, and `provider-auth:stamp-held` writes to 25-row batches via `runGatedChunkedWrite` / `AUTH_HOLD_QUEUE_CHUNK_SIZE = 25`.
+- Automatically retired unclaimed `DownloadQueue` waiting rows whose acquisition wait reason is definitively obsolete (`edition_unmonitored` or `offer_superseded`), keeping monitored `offer_refresh_required` and `offer_unavailable` rows visible and leaving claimed rows untouched.
+
+### Fixed
+
+- Fixed the live P0 AB-BA deadlock between `RenameTrackFileService.executeRenameFiles` and `retagUnderDiskAdmission` by enforcing one global lock order (`albumFolderLock -> hddIoPermit -> mediaFileLock -> sqliteWriteGate`), throwing on inversion, setting `diskScope: "folder"` with safe-point stop checks on `ApplyCuration`, `CurateArtist`, and `Housekeeping`, preventing `recoverAbandonedFileMutations()` from hijacking live intents, and fixing the `IMPORT_RESERVED` lane leak on dead import waiters.
+- Added per-file `isCancelled` and `onBeforeFile` hooks in `reconcileLyricsBatch` so cancelling `ReconcileLyrics` stops promptly instead of waiting for an entire 100-file batch.
+- Split `scan:root-review-file` ownership checks into indexed exact (`UNIQUE(file_path)`) and expression-indexed folded queries with `fs.promises.stat`, eliminating full table scans on `MetadataFiles`, `LyricFiles`, and `ExtraFiles` (0 `SCAN` nodes on 5.5 GB lab DB, `2.28 ms` cold / `0.04 ms` warm).
+- Prevented `EnrichImportedFiles` and long background maintenance tasks from starving `RefreshArtist` (`shouldDeferCatalogHydration` ignores background maintenance and `shouldDeferBackgroundMaintenance` yields the last slot to queued hydration).
+- Eliminated cold HDD heap reads in `GET /api/v1/stats` (`monitored_albums AS MATERIALIZED` covering scans + partial index `idx_track_files_artist_audio`), artist `/page` `wanted_groups` / `ranked_library_state` (`selected_quality` derived in JS, `library_classes AS MATERIALIZED`, `CASE WHEN` matched-release join skipping same-edition `SeekRowid`), and `ArtistTopTracks` (`library_meta` / `selected_editions` / `track_files` materialized CTEs with gated `idx_track_files_recording_id` lookup).
+- Excluded `.discogenius-staging/` from unmapped discovery with `pruneReservedUnmappedFiles()`, backfilled filename `detected_track` + probed `audio_quality`, refused 0-byte/0-duration/corrupt audio in `/unmapped/suggest`, and deleted dead provider manual-import fallback code.
+- Improved UI contrast and responsive layout across Discover, grids, Top Tracks (`showCover` + `showArtist`), compact phone margins (`8px`), `playerEdge` z-index (`35`), consistent 6 cards/row on Full HD, and light-mode `SeekBar` waveform contrast (`0.50 -> 0.60`, gated >= 3:1 in both themes).
+
+## [2.53.0] - 2026-12-26
+
+### Added
+
+- `Housekeeping` now reports monotonic durable progress (`2 -> 4 -> 6 -> 8 -> 10..100`), yields cooperatively to the event loop, and honors cancellation/timeouts across all pre-maintenance and runtime-maintenance phases without swallowing cancellation errors.
+- Restart-safe relocation of merged video `MediaCover` cache folders (`Videos/{fromId}` -> `Videos/{toId}`) via pending intents in `config` (zero schema changes, merge-chain collapse `A -> B -> C`, atomic rollback, destination-absent / live-recording / `ArtworkSources` / symlink / `EBUSY` safety, never deleting covers).
+
+### Fixed
+
+- `writeMetadataWithCover` and `AudioTagService.applyToStagedFiles` now prepare bounded JPEG derivatives using `metadata.album_cover_resolution` and `EMBEDDED_AUDIO_COVER_MAX_BYTES` (2 MiB) across FLAC, MP3, M4A, OGG, and Opus without ever mutating original sidecars; fixed `Math.floor` off-by-one rounding (`1700x1700` -> `1200x1200`), removed the redundant recursive self-call in `compareEmbeddedAudioCover`, and dropped `extname` from the container-independent embedded-cover cache key.
+
+## [2.52.0] - 2026-12-26
+
+### Fixed
+
+- Eliminated full table scans on `MetadataFiles`, `LyricFiles`, and `ExtraFiles` during `metadata-backfill:file` and `import:file-record` by adding partial `WHERE ... IS NOT NULL` lookup indexes (`ensureExtraFileLookupIndexes`).
+- Added a `WHEN` guard to `trg_trackfiles_canonical_fks_ai` and `trg_trackfiles_canonical_fks_au` so populated `TrackFiles` rows skip redundant follow-up `UPDATE`s (existing databases upgrade automatically).
+- Removed synchronous `fs.*` calls and redundant sidecar rewrites inside `import:file-record`, wrapped `import:file-record` and `metadata-backfill:file` in single transactions, pre-warmed `warmCaseSensitivityCache` before `import:media-commit`, and replaced `fs.statSync` + ungated `UPDATE TrackFiles` in video-thumbnail backfill and upgrade conform with async `readLibraryFileStat` inside `withSqliteWriteGate`.
+- Skipped redundant initial `command:heartbeat` DB lease renewal when `claimForExecution` just stamped a fresh lease (keeping IPC heartbeats immediate).
+- Eliminated slow read-worker `Tracks WHERE mbid IN (json_each)` lookups by passing preloaded track rows and integer `album_edition_id` lookups (`idx_tracks_edition_recording`).
+- Replaced `SCAN DownloadQueue` payload reads in upgrade counts and `nextMissingRank` with partial index `idx_download_queue_upgrades`, and removed per-batch `json_each CROSS JOIN Recordings` queries in `refreshListenerCounts` via in-memory diffing.
+
+## [2.51.0] - 2026-12-26
+
+### Added
+
+- Configurable backup retention (`GET/POST /api/v1/config/backup`, Settings on Backups page) with safer defaults (`retention_count = 3`, `retention_days = 30`), protecting the newest and any restore-queued backup while cleaning stale `.db.partial{,-journal,-wal,-shm}` files.
+- Non-blocking `GET /api/v1/system/status/storage` breakdown (database + WAL/SHM, backups + partials, and `media-cover` originals vs 250/500px proxies; archival library covers stay separate) rendered in Fluent UI v9 on System > Status.
+- Deferred edition refreshes now persist `refresh_deferred_reason` and `refresh_deferred_at` on `AlbumEditions` (cleared automatically once the edition refreshes normally) and surface a concise warning `MessageBar` on the album page without deleting files or substituting providers.
+- Music video imports now queue a batched Plex artist refresh (matching MusicBrainz ID first, then exact case-insensitive title with no conflicting MBID) via the existing 30s media-server debounce timer, even when videos live outside Plex music roots.
+- Health issue `files.damaged` on System > Status links directly to `/settings/monitoring`.
+
+### Changed
+
+- `MoveArtist` now runs asynchronously with `fs.promises`, batched `readLibraryFileStat` checks, bounded 25-row write-gated transactions with event-loop yields, and reverse-order chunk rollback on failure.
+- Reduced live-measured SQLite write-lock holds on `listener-counts` (chunked via `runGatedChunkedWrite`), `servarr:artist-albums`, and `credited-release-groups` (diffed outside the write gate with hoisted SQL writers and 25-row chunks).
+- Clarified UI copy across Library, Tasks, Monitoring, Artist, Activity, and bulk maintenance dialogs so **Check Upgrades** clearly means acquiring higher-quality media from providers while **Scan Folders** reconciles disk inventory and sidecars (without rewriting tags or downloading upgrades).
+- Tightened Fluent UI v9 responsive layout, empty/loading/error states, and narrow-screen wrapping on Tasks and Backups pages while preserving existing material tokens.
+- Consolidated remaining duplicate `parseJsonObject` helpers in `download-wait-queue`, `organizer`, `media-cover-service`, and `refresh-artist-support` onto `api/src/utils/json.ts`.
+
+### Fixed
+
+- Hardened embedded tag, artwork, HLS artwork, NFO, lyric sidecar, playlist, and artwork-followup writes with crash-safe atomic temp + `fsync` + `rename` + directory `fsync`, full-write short-write checks, mode preservation, `COPYFILE_EXCL` on TagLib working copies, and cleanup on error; wrapped `carryMediaTags` FLAC writes in `rewriteMediaCopy` and deleted duplicate `writeFileInPlace` / `durableWrite` helpers.
+- Fixed `copyAndCheck()` backup worker race where the audit posted before the worker closed the target file and exited.
+- Closed remaining canonical-vs-provider fallback leaks outside tag builders (`library-scan-metadata-match`, `library-files`, `library-bulk-actions`, `manual-import-service`, `library-metadata-backfill`, `organizer`) and ensured local `TrackFiles.quality` precedes provider capability on top tracks while preserving gated `provider_catalog` video fallbacks.
+- `capPathComponent` now preserves trailing spatial suffixes (`[Dolby Atmos]`, `[360 Reality Audio]`, `[Spatial]`) alongside MusicBrainz IDs, and inline `-video.mp4` paths stay within 255 UTF-8 bytes without losing the `-video` suffix.
+
+## [2.50.0] - 2026-12-26
+
+### Added
+
+- Followed playlists sync directly to Plex and Jellyfin through their APIs (marking managed playlists via description/overview so user playlists are never touched).
+- Album pages show a collapsible "Why other services weren't chosen" disclosure with structured provider rejection reasons and curation outcomes.
+- Settings > Monitoring adds an explicit "Use recycle bin" toggle (off deletes permanently at once, on shows cleanup days) and an optional custom recycle bin folder, matching Lidarr's model.
+- System > Status shows the active metadata mode (*MusicBrainz metadata through Servarr* or *Local MusicBrainz database*) and warns when unrepairable damaged files remain; "Upgrade existing files" replaces damaged files once a provider offer exists.
+
+### Changed
+
+- Track and album API responses, video tags, NFO files, and audio tags now read canonical MusicBrainz `TrackArtistCredits` and `RecordingArtistCredits` directly, matching audio tagging and removing provider metadata `COALESCE` fallbacks for canonical title, duration, ISRC, UPC, and release date fields (while keeping allowed supplements such as copyright, ReplayGain, peak, and artwork).
+- On a phone, the artist and album of a track stay on one line (also on playlist tracks), and a track you have shows the quality of your file instead of what the service offers.
+- Activity, Tasks, and Queue share one progress-status contract (rounded percentages only when totals are known, durable counts, indeterminate bars otherwise), and Settings > Metadata Source moves verbose host/port transport details into a help popover.
+- Blocked queue items distinguish "Edition is no longer monitored" and "Offer was replaced by another provider" from genuine "Waiting for an available offer".
+- `GET /api/v1/command` supports bounded `liveLimit`/`liveOffset`/`type`/`status` filtering with `X-Live-Total-Count` and runs off the main event loop via `runRead`; read workers are split into isolated status, page, and heavy lanes.
+- `GET /api/v1/system/status` caps `sqliteWriteLock.byLabel` to the top 25 labels unless `?verbose=1` is requested.
+- Removed unused dead code (`cards/index.ts`, `commands/handlers/index.ts`, `WarningBadge.tsx`), consolidated shared JSON parsing helpers, and fixed both pre-existing ESLint warnings.
+
+### Fixed
+
+- Prepared catalog, credit, provider-release, and album-offer diffs outside `withSqliteWriteGate` and bounded dynamic write-lock labels, eliminating multi-second write-lock stalls and SAB label exhaustion during full-library refreshes.
+- Moved cover/sidecar SHA-256 hashing and `path-utils` case-sensitivity disk probes outside SQLite write gates, removed all `fs.*Sync` calls from API routes, and moved `/api/v1/search` local SQLite queries onto `runRead`.
+- Eliminated N+1 queries and duplicate scans in `GET /api/v1/queue`, `GET /api/v1/artist/:mbid/page`, playlists, library mixes (keeping round-robin fairness across batches), and cold `/api/v1/stats`.
+- An album that a service took down (404) counts as unavailable at once and clears back to available when the service lists it again.
+- Stereo-only library imports now hard-reject spatial/Dolby Atmos files even when stereo tracks succeed in the same album.
+- Video imports verify container/stream readability via `ffprobe`, and catalog video dedup bridges exact-title non-live MusicBrainz/YouTube entries up to 20 s apart (e.g. Bastille *Bad Blood*).
+- Unrepairable decode failures during FLAC conversion record `damage_reason`/`damaged_at` instead of looping forever; transient `ffprobe` timeouts/empty JSON retry once cleanly; leftover MP4 brand tags (`MAJOR_BRAND`, `MINOR_VERSION`, `COMPATIBLE_BRANDS`) are stripped during FLAC conversion.
+- Apple Music downloads serialize access to the shared `config.yaml` file.
+- Storing listener counts writes in small steps so other work is not stalled on a slow disk.
+- Fixed Artists table header alignment, `CompletionProgressPill` contrast (3.3:1 to 10:1 in light mode), invisible `DownloadedBadge` checkmark in light mode, Discover album cover proxy consistency, and the Monitoring silent override that re-enabled the recycle bin when turning on "Remove unmonitored files".
+- Fixed a missing `idx_artist_top_tracks_recording` index in standalone projection schema creation.
+
+## [2.49.0] - 2026-12-25
+
+### Added
+
+- "Upgrade existing files" also replaces a file that holds other music than its track, such as a long version cut short
+  or a performance by somebody else, once a service has the right one. A file from a source that still counts as that
+  recording is left alone.
+
+### Fixed
+
+- Featured artists and duet partners were missing on many tracks, and some duet albums named the wrong singer: when an
+  album was first seen, all its songs got the album's artist. With a local MusicBrainz every track now gets the credit
+  MusicBrainz prints for it, and with the online catalogue the track's own first artist. An artist's next refresh
+  corrects what is stored, without rewriting the tracks. Tags follow with the next retag.
+- Top Tracks and sorting songs by popularity used old numbers of several services on different scales, which put a remix
+  of "Pompeii" above "Pompeii". Songs now go by their number of listeners on ListenBrainz, as artists and albums already
+  did, and are asked for at each refresh of the artist.
+- A classical album by other performers could stand in for yours when the service names the composer too. Matches with
+  music by somebody else are now looked for every day instead of once after an update.
+- Searching the songs of a large library read every match from the disk to put them in order.
+- A pause you chose yourself no longer shows as a warning on the status page.
+
+## [2.48.0] - 2026-12-25
+
+### Added
+
+- System > Tasks: pause everything Discogenius does by itself, such as refreshing, curation, conversion and maintenance,
+  for example to give the disks of a NAS a quiet evening. Running work goes back in the queue and continues when you
+  resume, also after a restart. Downloads keep their own pause.
+
+### Fixed
+
+- Cancelling "Store lossless as FLAC", the lyrics pass, "Measure ReplayGain" or "Check FLAC compression" stopped it in
+  the middle of a file. It now finishes that file first.
+- Opus files imported by older versions had no duration or bitrate in the library. A scan now measures them.
+- The library's counts could lag behind for some seconds on a small library, right after Discogenius started.
+- A clean album was kept next to the explicit one because "clean edit" was read as a shorter version of the song.
+
 ## [2.47.0] - 2026-12-25
 
 ### Added

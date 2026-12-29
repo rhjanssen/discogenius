@@ -539,6 +539,42 @@ test("a changed album writes only the tracks, recordings and credits that change
   assert.deepEqual(db.prepare("SELECT name FROM CreditWrites").pluck().all(), ["Second (edit)", "Second (edit)"]);
 });
 
+test("a guessed track credit is replaced by the published one, without rewriting the tracks", async () => {
+  const { db } = dbModule;
+  resetCatalog();
+  const lead = { id: "artist-mbid", artistname: "Vic Mensa" };
+  const [release] = DOOM_DAYS_PAYLOAD.Releases;
+  const album = (track: object) => ({
+    ...DOOM_DAYS_PAYLOAD, artists: [lead], Releases: [{ ...release, Tracks: [{ ...release.Tracks[0], ...track }] }],
+  });
+  const storeGuess = () => {
+    db.prepare("INSERT OR IGNORE INTO ArtistMetadata (mbid, name) VALUES ('ye', 'Ye')").run();
+    for (const table of ["TrackArtistCredits", "RecordingArtistCredits"]) {
+      db.prepare(`UPDATE ${table} SET credited_name = 'Ye', artist_id = (SELECT id FROM ArtistMetadata WHERE mbid = 'ye')`).run();
+    }
+    db.prepare("UPDATE Albums SET content_hash = substr(content_hash, 1, instr(content_hash, ':') - 1)").run();
+    db.prepare("UPDATE Tracks SET title = 'untouched'").run();
+  };
+  const sync = async (track: object) => {
+    fetchReturning(album(track));
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+    return ["TrackArtistCredits", "RecordingArtistCredits"].map((table) => (
+      db.prepare(`SELECT credited_name || join_phrase FROM ${table} ORDER BY ordinal`).pluck().all().join("")
+    ));
+  };
+  const full = [
+    { artistId: "artist-mbid", artistName: "Vic Mensa", creditedName: "Vic Mensa", joinPhrase: " feat. " },
+    { artistId: "ye", artistName: "Ye", creditedName: "Kanye West", joinPhrase: "" },
+  ];
+
+  assert.deepEqual(await sync({ ArtistId: lead.id }), ["Vic Mensa", "Vic Mensa"]);
+  storeGuess();
+  assert.deepEqual(await sync({ ArtistId: lead.id }), ["Vic Mensa", "Vic Mensa"]);
+  assert.deepEqual(await sync({ ArtistId: lead.id, ArtistCredits: full }), ["Vic Mensa feat. Kanye West", "Vic Mensa feat. Kanye West"]);
+  assert.deepEqual(await sync({ ArtistId: lead.id }), ["Vic Mensa feat. Kanye West", "Vic Mensa feat. Kanye West"]);
+  assert.equal(db.prepare("SELECT title FROM Tracks").pluck().get(), "untouched");
+});
+
 test("syncReleaseGroup re-hydrates missing releases even when the hash matches", async () => {
   const { db } = dbModule;
   resetCatalog();
@@ -561,10 +597,12 @@ test("syncReleaseGroup persists recording ISRCs when the catalog source supplies
   fetchReturning({
     ...DOOM_DAYS_PAYLOAD,
     title: "Doom Days (ISRC)",
+    artists: [{ id: "artist-mbid", artistname: "Bastille" }],
     Releases: [{
       ...DOOM_DAYS_PAYLOAD.Releases[0],
       Tracks: [{
         ...DOOM_DAYS_PAYLOAD.Releases[0].Tracks[0],
+        ArtistId: "artist-mbid",
         Isrcs: ["GBUM71902200", "USUM70809583"],
         IsVideo: true,
       }],
@@ -1221,7 +1259,7 @@ const POMPEII_ALBUM = {
   artists: [{ id: "7808accb-6395-4b25-858c-678bbb73896b", artistname: "Bastille", sortname: "Bastille" }],
   Releases: [{
     Id: "bad-blood-gb", Title: "Bad Blood", Status: "Official", Country: ["GB"], Label: [], Media: [], TrackCount: 1,
-    Tracks: [{ Id: "pompeii-track", RecordingId: "pompeii", TrackName: "Pompeii", TrackNumber: "1", TrackPosition: 1, MediumNumber: 1, DurationMs: 214000 }],
+    Tracks: [{ Id: "pompeii-track", ArtistId: "7808accb-6395-4b25-858c-678bbb73896b", RecordingId: "pompeii", TrackName: "Pompeii", TrackNumber: "1", TrackPosition: 1, MediumNumber: 1, DurationMs: 214000 }],
   }],
 };
 
@@ -1273,3 +1311,902 @@ function creditedNames(): unknown[] {
     UNION ALL SELECT credited_name FROM TrackArtistCredits WHERE track_id = (SELECT id FROM Tracks WHERE mbid = 'pompeii-track')
   `).pluck().all();
 }
+
+test("unchanged tracks and credits avoid servarr:edition-tracks and servarr:release-group-credits write gates when album hash changes", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const { db } = dbModule;
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  db.prepare("INSERT OR REPLACE INTO ArtistMetadata (mbid, name, sort_name) VALUES (?, 'Bastille', 'Bastille')").run(artistMbid);
+  const credits = [{ artistId: artistMbid, artistName: "Bastille", artistSortName: "Bastille", creditedName: "Bastille", joinPhrase: "" }];
+  const makePayload = (ratingCount: number, tracks: Array<{ Id: string; RecordingId: string; TrackPosition: number; TrackName: string }>) => ({
+    id: "lock-rg",
+    title: "Lock Album",
+    type: "Album",
+    secondarytypes: [] as string[],
+    rating: { Count: ratingCount, Value: 7 },
+    images: [] as unknown[],
+    artistid: artistMbid,
+    artists: [{ id: artistMbid, artistname: "Bastille", sortname: "Bastille" }],
+    ArtistCredits: credits,
+    Releases: [{
+      Id: "lock-ed-1",
+      Title: "Lock Album",
+      Status: "Official",
+      Country: ["GB"],
+      Label: [],
+      Media: [],
+      ArtistCredits: credits,
+      TrackCount: tracks.length,
+      Tracks: tracks.map((track) => ({
+        ...track,
+        ArtistId: artistMbid,
+        ArtistCredits: credits,
+        RecordingArtistCredits: credits,
+        TrackNumber: String(track.TrackPosition),
+        MediumNumber: 1,
+        DurationMs: 200000,
+      })),
+    }],
+  });
+  const baseTracks = [
+    { Id: "lock-trk-1", RecordingId: "lock-rec-1", TrackPosition: 1, TrackName: "One" },
+    { Id: "lock-trk-2", RecordingId: "lock-rec-2", TrackPosition: 2, TrackName: "Two" },
+  ];
+
+  fetchReturning(makePayload(1, baseTracks));
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("lock-rg", artistMbid);
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  fetchReturning(makePayload(2, baseTracks));
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("lock-rg", artistMbid);
+  const labels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+
+  assert.equal(labels.filter((label) => label === "servarr:edition-tracks").length, 0, `unexpected edition-tracks lock: ${labels.join(", ")}`);
+  assert.equal(labels.filter((label) => label === "servarr:release-group-credits").length, 0, `unexpected release-group-credits lock: ${labels.join(", ")}`);
+
+  // Cross-edition track move still commits atomically without losing either row.
+  const swappedPayload = {
+    ...makePayload(3, [baseTracks[0]]),
+    Releases: [
+      {
+        ...makePayload(3, [baseTracks[0]]).Releases[0],
+        Id: "lock-ed-1",
+        Tracks: [{
+          ...baseTracks[0],
+          ArtistId: artistMbid,
+          ArtistCredits: credits,
+          RecordingArtistCredits: credits,
+          TrackNumber: "1",
+          MediumNumber: 1,
+          DurationMs: 200000,
+        }],
+      },
+      {
+        ...makePayload(3, [baseTracks[1]]).Releases[0],
+        Id: "lock-ed-2",
+        Title: "Lock Album Bonus",
+        Tracks: [{
+          ...baseTracks[1],
+          TrackPosition: 1,
+          ArtistId: artistMbid,
+          ArtistCredits: credits,
+          RecordingArtistCredits: credits,
+          TrackNumber: "1",
+          MediumNumber: 1,
+          DurationMs: 200000,
+        }],
+      },
+    ],
+  };
+  fetchReturning(swappedPayload);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("lock-rg", artistMbid);
+  assert.deepEqual(
+    db.prepare("SELECT mbid, release_mbid, position FROM Tracks WHERE mbid IN ('lock-trk-1', 'lock-trk-2') ORDER BY mbid").all(),
+    [
+      { mbid: "lock-trk-1", release_mbid: "lock-ed-1", position: 1 },
+      { mbid: "lock-trk-2", release_mbid: "lock-ed-2", position: 1 },
+    ],
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("servarr:artist-albums chunks writes into 25-item batches and skips lock when albums are unchanged", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  const makeArtist = (overview: string) => ({
+    id: artistMbid,
+    artistname: "Bastille",
+    sortname: "Bastille",
+    overview,
+    images: [],
+    Albums: Array.from({ length: 60 }, (_, index) => ({
+      Id: `artist-chunk-rg-${index}`,
+      Title: `Artist Chunk Album ${index}`,
+      Type: "Album",
+      SecondaryTypes: [],
+      ReleaseDate: "2020-01-01",
+    })),
+  });
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  fetchReturning(makeArtist("Initial bio"));
+  await servarrMetadataModule.servarrMetadata.syncArtist(artistMbid);
+  const firstLabels = takeSqliteWriteLockLabels();
+  assert.ok(
+    firstLabels.filter((label) => label === "servarr:artist-albums").length >= 3,
+    `expected >= 3 servarr:artist-albums chunks for 60 new albums, got: ${firstLabels.filter((label) => label === "servarr:artist-albums").length}`,
+  );
+
+  takeSqliteWriteLockLabels();
+  fetchReturning(makeArtist("Updated bio only"));
+  await servarrMetadataModule.servarrMetadata.syncArtist(artistMbid);
+  const secondLabels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+  assert.equal(
+    secondLabels.filter((label) => label === "servarr:artist-albums").length,
+    0,
+    `expected zero servarr:artist-albums locks when only artist overview changed, got: ${secondLabels.join(", ")}`,
+  );
+});
+
+test("deferred edition refresh persists reason/timestamp, exposes it in album page payload, and clears on success", async () => {
+  const { MusicBrainzReleaseGroupReadService } = await import("./musicbrainz-release-group-read-service.js");
+  const { parseAlbumPageContract } = await import("../../contracts/pages.js");
+  const { migrateDeferredEditionRefresh } = await import("../../database/schema/deferred-edition-refresh.js");
+  const Database = (await import("better-sqlite3")).default;
+
+  // Additive migration works idempotently on a legacy AlbumEditions table lacking the columns.
+  const legacyDb = new Database(":memory:");
+  legacyDb.exec("CREATE TABLE AlbumEditions (id INTEGER PRIMARY KEY, mbid TEXT, title TEXT)");
+  migrateDeferredEditionRefresh(legacyDb);
+  migrateDeferredEditionRefresh(legacyDb);
+  const legacyColumns = new Set(
+    (legacyDb.prepare("PRAGMA table_info(AlbumEditions)").all() as Array<{ name: string }>).map((column) => column.name),
+  );
+  assert.ok(legacyColumns.has("refresh_deferred_reason"));
+  assert.ok(legacyColumns.has("refresh_deferred_at"));
+  legacyDb.close();
+
+  resetCatalog();
+  const { db } = dbModule;
+  const payload = twoTrackPayload();
+  fetchReturning(payload);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  addOwnedTrack("trk-1");
+
+  const corrected = {
+    ...payload,
+    Releases: [{ ...payload.Releases[0], TrackCount: 1, Tracks: [{ ...payload.Releases[0].Tracks[1], TrackPosition: 1 }] }],
+  };
+  fetchReturning(corrected);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+
+  const firstRow = db.prepare("SELECT refresh_deferred_reason, refresh_deferred_at FROM AlbumEditions WHERE mbid = 'rel-1'")
+    .get() as { refresh_deferred_reason: string | null; refresh_deferred_at: string | null };
+  assert.match(String(firstRow.refresh_deferred_reason ?? ""), /trk-1/);
+  assert.ok(firstRow.refresh_deferred_at);
+
+  const page = MusicBrainzReleaseGroupReadService.getPage("rg-skip");
+  assert.ok(page);
+  const parsed = parseAlbumPageContract(page);
+  assert.equal(parsed.deferredRefreshes?.length, 1);
+  assert.equal(parsed.deferredRefreshes?.[0].editionMbid, "rel-1");
+  assert.match(String(parsed.deferredRefreshes?.[0].reason), /trk-1/);
+  assert.equal(parsed.deferredRefreshes?.[0].deferredAt, firstRow.refresh_deferred_at);
+
+  // Repeating while still blocked preserves the original deferred_at timestamp.
+  db.prepare("UPDATE AlbumEditions SET refresh_deferred_at = '2026-01-02 03:04:05' WHERE mbid = 'rel-1'").run();
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  const repeatedRow = db.prepare("SELECT refresh_deferred_at FROM AlbumEditions WHERE mbid = 'rel-1'")
+    .get() as { refresh_deferred_at: string | null };
+  assert.equal(repeatedRow.refresh_deferred_at, "2026-01-02 03:04:05");
+
+  // Once the holding file is gone, the next refresh commits and clears the notice.
+  db.prepare("DELETE FROM TrackFiles WHERE file_path='/library/owned.flac'").run();
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  const clearedRow = db.prepare("SELECT refresh_deferred_reason, refresh_deferred_at FROM AlbumEditions WHERE mbid = 'rel-1'")
+    .get() as { refresh_deferred_reason: string | null; refresh_deferred_at: string | null };
+  assert.equal(clearedRow.refresh_deferred_reason, null);
+  assert.equal(clearedRow.refresh_deferred_at, null);
+  assert.deepEqual(MusicBrainzReleaseGroupReadService.getPage("rg-skip")?.deferredRefreshes, []);
+});
+
+test("writeArtistCredits reuses preloaded Tracks and avoids random-UUID mbid IN lookups", async () => {
+  const { db } = dbModule;
+  const Database = (await import("better-sqlite3")).default;
+  const artistMbid = "a1a2a3a4-b1b2-4c3c-8d4d-e1e2e3e4e5e6";
+  const credits = [{ artistId: artistMbid, artistName: "Bastille", creditedName: "Bastille", joinPhrase: "" }];
+  const payload = (creditName: string) => ({
+    id: "credits-plan-rg",
+    artistid: artistMbid,
+    title: "Credits Plan Album",
+    type: "Album",
+    secondarytypes: [],
+    releasedate: "2020-01-01",
+    ArtistCredits: [{ ...credits[0], creditedName: creditName }],
+    images: [],
+    Releases: [{
+      Id: "credits-plan-ed",
+      Title: "Credits Plan Album",
+      Status: "Official",
+      Country: ["GB"],
+      ReleaseDate: "2020-01-01",
+      TrackCount: 1,
+      MediaCount: 1,
+      ArtistCredits: [{ ...credits[0], creditedName: creditName }],
+      Media: [{ Position: 1, Format: "Digital", Name: "" }],
+      Tracks: [{
+        Id: "credits-plan-trk",
+        RecordingId: "credits-plan-rec",
+        ArtistId: artistMbid,
+        TrackName: "Track 1",
+        TrackNumber: "1",
+        TrackPosition: 1,
+        MediumNumber: 1,
+        DurationMs: 180000,
+        ArtistCredits: [{ ...credits[0], creditedName: creditName }],
+        RecordingArtistCredits: [{ ...credits[0], creditedName: creditName }],
+      }],
+    }],
+  });
+
+  const captureSql = async (run: () => Promise<void>) => {
+    const seen: string[] = [];
+    const originalPrepare = Database.prototype.prepare;
+    Database.prototype.prepare = function (this: typeof db, source: string) {
+      seen.push(source.replace(/\s+/g, " ").trim());
+      return originalPrepare.call(this, source);
+    } as typeof originalPrepare;
+    try {
+      await run();
+    } finally {
+      Database.prototype.prepare = originalPrepare;
+    }
+    return seen;
+  };
+
+  fetchReturning(payload("Bastille"));
+  const initialSql = await captureSql(() => servarrMetadataModule.servarrMetadata.syncReleaseGroup("credits-plan-rg", artistMbid));
+  assert.equal(
+    initialSql.some((sql) => /SELECT id, mbid, recording_id FROM Tracks WHERE mbid IN/i.test(sql)),
+    false,
+    `unexpected Tracks.mbid IN lookup: ${initialSql.join("\n")}`,
+  );
+  const byEditionSql = initialSql.find((sql) => /SELECT id, mbid, recording_id FROM Tracks WHERE album_edition_id IN/i.test(sql));
+  assert.ok(byEditionSql, "expected initial track load for credits to group by album_edition_id");
+  const plan = (db.prepare(`EXPLAIN QUERY PLAN ${byEditionSql}`).all("[1]") as Array<{ detail: string }>)
+    .map((row) => row.detail)
+    .join("\n");
+  assert.match(plan, /idx_tracks_edition_recording/);
+
+  // Complete fast-path with updated credits must reuse preloaded Tracks (zero extra Tracks.album_edition_id/mbid lookup).
+  fetchReturning(payload("Bastille (Alt)"));
+  const fastPathSql = await captureSql(() => servarrMetadataModule.servarrMetadata.syncReleaseGroup("credits-plan-rg", artistMbid));
+  assert.equal(
+    fastPathSql.some((sql) => /SELECT id, mbid, recording_id FROM Tracks WHERE (mbid|album_edition_id) IN/i.test(sql)),
+    false,
+    `unexpected extra Tracks lookup on complete fast path: ${fastPathSql.join("\n")}`,
+  );
+  assert.deepEqual(
+    db.prepare(`
+      SELECT credited_name FROM TrackArtistCredits
+      WHERE track_id = (SELECT id FROM Tracks WHERE mbid = 'credits-plan-trk')
+    `).pluck().all(),
+    ["Bastille (Alt)"],
+  );
+});
+
+test("servarr:edition-tracks pre-flushes recordings and chunks clean sibling editions at <= 25 while keeping redirect/swap atomic", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels } = await import("../commands/worker/sqlite-write-lock.js");
+  const { db } = dbModule;
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  db.prepare("INSERT OR REPLACE INTO ArtistMetadata (mbid, name, sort_name) VALUES (?, 'Bastille', 'Bastille')").run(artistMbid);
+
+  const makeTrack = (id: string, recordingId: string, position: number, extra: Record<string, unknown> = {}) => ({
+    Id: id,
+    RecordingId: recordingId,
+    ArtistId: artistMbid,
+    TrackName: `Track ${id}`,
+    TrackNumber: String(position),
+    TrackPosition: position,
+    MediumNumber: 1,
+    DurationMs: 200000,
+    ...extra,
+  });
+
+  // Initial state: edition 1 has trk-a1 (will redirect) + trk-a2; edition 2 has trk-move (will move to edition 1) + trk-b0.
+  const initialPayload = {
+    id: "chunk-atomic-rg",
+    title: "Box Set",
+    type: "Album",
+    secondarytypes: [] as string[],
+    images: [] as unknown[],
+    artistid: artistMbid,
+    artists: [{ id: artistMbid, artistname: "Bastille", sortname: "Bastille" }],
+    Releases: [
+      {
+        Id: "chunk-ed-1",
+        Title: "Disc 1",
+        Status: "Official",
+        Country: ["GB"],
+        Label: [],
+        Media: [{ Position: 1, Format: "CD", Name: "" }],
+        TrackCount: 2,
+        Tracks: [
+          makeTrack("chunk-trk-a1", "chunk-rec-a1-old", 1),
+          makeTrack("chunk-trk-a2", "chunk-rec-a2", 2),
+        ],
+      },
+      {
+        Id: "chunk-ed-2",
+        Title: "Disc 2",
+        Status: "Official",
+        Country: ["GB"],
+        Label: [],
+        Media: [{ Position: 1, Format: "CD", Name: "" }],
+        TrackCount: 2,
+        Tracks: [
+          makeTrack("chunk-trk-move", "chunk-rec-move", 1),
+          makeTrack("chunk-trk-b0", "chunk-rec-b0", 2),
+        ],
+      },
+    ],
+  };
+
+  fetchReturning(initialPayload);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("chunk-atomic-rg", artistMbid);
+
+  // Attach video artwork onto chunk-rec-a1-old so redirect atomicity is also verified.
+  const oldRec = db.prepare("SELECT id FROM Recordings WHERE mbid = 'chunk-rec-a1-old'").get() as { id: number };
+  db.prepare("INSERT INTO ArtworkSources(cover_entity,entity_id,cover_type,source_url) VALUES('Video',?,'cover','https://example.test/chunk-art.jpg')").run(String(oldRec.id));
+  db.prepare("INSERT INTO ArtworkLibraryLinks(cover_entity,entity_id,cover_type,file_path,content_hash) VALUES('Video',?,'cover','/library/chunk-art.jpg','hash-chunk')").run(String(oldRec.id));
+
+  // Updated payload:
+  // - chunk-ed-1 (atomic): redirects chunk-rec-a1-old -> chunk-rec-a1-new AND receives chunk-trk-move from chunk-ed-2 (connecting both editions into one group!).
+  // - chunk-ed-2 (clean sibling): leaves slot 1 empty, keeps chunk-trk-b0 at slot 2, and adds 55 clean tracks at slots 3..57 (55 new recordings + 55 new tracks).
+  const cleanSiblingTracks = [
+    makeTrack("chunk-trk-b0", "chunk-rec-b0", 2),
+    ...Array.from({ length: 55 }, (_, i) => makeTrack(`chunk-trk-b-${i + 1}`, `chunk-rec-b-${i + 1}`, i + 3)),
+  ];
+  const updatedPayload = {
+    ...initialPayload,
+    Releases: [
+      {
+        ...initialPayload.Releases[0],
+        TrackCount: 3,
+        Tracks: [
+          makeTrack("chunk-trk-a1", "chunk-rec-a1-new", 1, { OldRecordingIds: ["chunk-rec-a1-old"] }),
+          makeTrack("chunk-trk-a2", "chunk-rec-a2", 2),
+          makeTrack("chunk-trk-move", "chunk-rec-move", 3),
+        ],
+      },
+      {
+        ...initialPayload.Releases[1],
+        TrackCount: cleanSiblingTracks.length,
+        Tracks: cleanSiblingTracks,
+      },
+    ],
+  };
+
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  fetchReturning(updatedPayload);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("chunk-atomic-rg", artistMbid);
+  const labels = takeSqliteWriteLockLabels();
+  captureSqliteWriteLockLabels(false);
+
+  const editionTrackLocks = labels.filter((label) => label === "servarr:edition-tracks");
+  // 56 new recordings (ceil(56/25) = 3 chunks) + 55 clean sibling tracks (ceil(55/25) = 3 chunks) + 1 atomic edition tx = 7 locks.
+  assert.ok(
+    editionTrackLocks.length >= 7,
+    `expected chunked recordings + clean sibling tracks (<= 25 each) + 1 atomic tx (>= 7 locks), got ${editionTrackLocks.length}: ${labels.join(", ")}`,
+  );
+  assert.equal(db.prepare("SELECT id FROM Recordings WHERE mbid = 'chunk-rec-a1-old'").get(), undefined);
+  const newRec = db.prepare("SELECT id FROM Recordings WHERE mbid = 'chunk-rec-a1-new'").get() as { id: number };
+  assert.deepEqual(
+    db.prepare("SELECT entity_id, source_url FROM ArtworkSources WHERE cover_entity='Video' AND source_url='https://example.test/chunk-art.jpg'").get(),
+    { entity_id: String(newRec.id), source_url: "https://example.test/chunk-art.jpg" },
+  );
+  assert.equal(
+    (db.prepare("SELECT release_mbid FROM Tracks WHERE mbid = 'chunk-trk-move'").get() as { release_mbid: string }).release_mbid,
+    "chunk-ed-1",
+  );
+  assert.equal(
+    Number(db.prepare("SELECT COUNT(*) FROM Tracks WHERE release_mbid = 'chunk-ed-2'").pluck().get()),
+    56,
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("servarr:release-group-credits chunks writes at <= 25 and pre-checks onlyFirstArtist outside the write gate", async () => {
+  const { captureSqliteWriteLockLabels, takeSqliteWriteLockLabels, writeLockDiagnostics } = await import("../commands/worker/sqlite-write-lock.js");
+  const Database = (await import("better-sqlite3")).default;
+  const { db } = dbModule;
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  const featArtistMbid = "8909bccd-6395-4b25-858c-678bbb73896c";
+  db.prepare("INSERT OR REPLACE INTO ArtistMetadata (mbid, name, sort_name) VALUES (?, 'Bastille', 'Bastille')").run(artistMbid);
+  db.prepare("INSERT OR REPLACE INTO ArtistMetadata (mbid, name, sort_name) VALUES (?, 'Guest', 'Guest')").run(featArtistMbid);
+
+  const makePayload = (ratingCount: number, withFullCredits: boolean, trackArtistMbid = artistMbid) => ({
+    id: "credits-chunk-rg",
+    title: "Credits Chunk Album",
+    type: "Album",
+    secondarytypes: [] as string[],
+    rating: { Count: ratingCount, Value: 8 },
+    images: [] as unknown[],
+    artistid: artistMbid,
+    artists: [
+      { id: artistMbid, artistname: "Bastille", sortname: "Bastille" },
+      { id: featArtistMbid, artistname: "Guest", sortname: "Guest" },
+    ],
+    Releases: [{
+      Id: "credits-chunk-ed",
+      Title: "Credits Chunk Album",
+      Status: "Official",
+      Country: ["GB"],
+      Label: [],
+      Media: [{ Position: 1, Format: "Digital", Name: "" }],
+      TrackCount: 60,
+      Tracks: Array.from({ length: 60 }, (_, index) => ({
+        Id: `credits-chunk-trk-${index + 1}`,
+        RecordingId: `credits-chunk-rec-${index + 1}`,
+        ArtistId: trackArtistMbid,
+        ...(withFullCredits
+          ? {
+              ArtistCredits: [
+                { artistId: artistMbid, artistName: "Bastille", creditedName: "Bastille", joinPhrase: " feat. " },
+                { artistId: featArtistMbid, artistName: "Guest", creditedName: "Guest", joinPhrase: "" },
+              ],
+              RecordingArtistCredits: [
+                { artistId: artistMbid, artistName: "Bastille", creditedName: "Bastille", joinPhrase: " feat. " },
+                { artistId: featArtistMbid, artistName: "Guest", creditedName: "Guest", joinPhrase: "" },
+              ],
+            }
+          : {}),
+        TrackName: `Track ${index + 1}`,
+        TrackNumber: String(index + 1),
+        TrackPosition: index + 1,
+        MediumNumber: 1,
+        DurationMs: 180000,
+      })),
+    }],
+  });
+
+  // 60 tracks -> 60 TrackArtistCredits + 60 RecordingArtistCredits = 120 creditWrites.
+  // At chunk size 25, ceil(120 / 25) = 5 servarr:release-group-credits locks (old chunk size 100 gave only 2).
+  captureSqliteWriteLockLabels(true);
+  takeSqliteWriteLockLabels();
+  fetchReturning(makePayload(1, true));
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("credits-chunk-rg", artistMbid);
+  const initialLabels = takeSqliteWriteLockLabels();
+  const creditLocks = initialLabels.filter((label) => label === "servarr:release-group-credits");
+  assert.ok(
+    creditLocks.length >= 5,
+    `expected >= 5 servarr:release-group-credits chunks for 120 credit writes at <= 25/chunk, got ${creditLocks.length}: ${initialLabels.join(", ")}`,
+  );
+
+  // Re-sync with onlyFirstArtist (no ArtistCredits, only ArtistId = artistMbid) and changed rating.
+  // Fuller stored credits begin with artistMbid, so pre-check outside the gate must acquire 0 credit locks.
+  takeSqliteWriteLockLabels();
+  fetchReturning(makePayload(2, false, artistMbid));
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("credits-chunk-rg", artistMbid);
+  const onlyFirstLabels = takeSqliteWriteLockLabels();
+  assert.equal(
+    onlyFirstLabels.filter((label) => label === "servarr:release-group-credits").length,
+    0,
+    `expected 0 credit locks when onlyFirstArtist matches fuller stored credits, got: ${onlyFirstLabels.join(", ")}`,
+  );
+  assert.equal(
+    Number(db.prepare(`
+      SELECT COUNT(*) FROM TrackArtistCredits
+      WHERE track_id = (SELECT id FROM Tracks WHERE mbid = 'credits-chunk-trk-1')
+    `).pluck().get()),
+    2,
+    "fuller stored credits must be preserved",
+  );
+
+  // Now change ArtistId to featArtistMbid (still onlyFirstArtist=true, but first artist differs).
+  // Verify NO selectFirst SELECT executes inside the write gate.
+  const selectFirstInsideGate: boolean[] = [];
+  const originalPrepare = Database.prototype.prepare;
+  Database.prototype.prepare = function (this: typeof db, source: string) {
+    const stmt = originalPrepare.call(this, source);
+    if (/SELECT artist_id FROM (?:Release|Track|Recording)ArtistCredits WHERE/i.test(source)) {
+      const originalGet = stmt.get.bind(stmt);
+      stmt.get = (...args: unknown[]) => {
+        if (writeLockDiagnostics().held) selectFirstInsideGate.push(true);
+        return originalGet.apply(stmt, args as never);
+      };
+    }
+    return stmt;
+  } as typeof originalPrepare;
+  try {
+    takeSqliteWriteLockLabels();
+    fetchReturning(makePayload(3, false, featArtistMbid));
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("credits-chunk-rg", artistMbid);
+    const changedLabels = takeSqliteWriteLockLabels();
+    assert.ok(
+      changedLabels.filter((label) => label === "servarr:release-group-credits").length >= 5,
+      `expected >= 5 chunked credit locks when first artist changed, got: ${changedLabels.join(", ")}`,
+    );
+    assert.deepEqual(selectFirstInsideGate, [], "onlyFirstArtist SELECT must not run inside the write gate");
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+    captureSqliteWriteLockLabels(false);
+  }
+});
+
+test("reconcileReleaseGroupDetail queries Recordings once per RG with sorted combined MBIDs and preserves redirects", async () => {
+  const Database = (await import("better-sqlite3")).default;
+  const { db } = dbModule;
+  const artistMbid = "9809ccde-6395-4b25-858c-678bbb73896d";
+  db.prepare("INSERT OR REPLACE INTO ArtistMetadata (mbid, name, sort_name) VALUES (?, 'Bastille', 'Bastille')").run(artistMbid);
+
+  const makeTrack = (id: string, recordingId: string, title: string, pos: number, extra: Record<string, unknown> = {}) => ({
+    Id: id,
+    RecordingId: recordingId,
+    TrackName: title,
+    TrackNumber: String(pos),
+    TrackPosition: pos,
+    MediumNumber: 1,
+    DurationMs: 200000,
+    ...extra,
+  });
+
+  // Seed initial state: 3 unconnected editions sharing recordings in unsorted order.
+  const initialPayload = {
+    id: "hoist-rec-rg",
+    title: "Hoist Recordings Album",
+    type: "Album",
+    secondarytypes: [] as string[],
+    rating: { Count: 1, Value: 7 },
+    images: [] as unknown[],
+    artistid: artistMbid,
+    Releases: [
+      {
+        Id: "hoist-ed-1",
+        Title: "Edition 1",
+        Status: "Official",
+        Country: ["GB"],
+        Media: [{ Position: 1, Format: "Digital", Name: "" }],
+        TrackCount: 2,
+        Tracks: [
+          makeTrack("hoist-trk-1z", "hoist-rec-z", "Old Title Z", 1),
+          makeTrack("hoist-trk-1b", "hoist-rec-old-b", "Title A", 2),
+        ],
+      },
+      {
+        Id: "hoist-ed-2",
+        Title: "Edition 2",
+        Status: "Official",
+        Country: ["US"],
+        Media: [{ Position: 1, Format: "CD", Name: "" }],
+        TrackCount: 2,
+        Tracks: [
+          makeTrack("hoist-trk-2m", "hoist-rec-m", "Title M", 1),
+          makeTrack("hoist-trk-2z", "hoist-rec-z", "Old Title Z", 2),
+        ],
+      },
+      {
+        Id: "hoist-ed-3",
+        Title: "Edition 3",
+        Status: "Official",
+        Country: ["DE"],
+        Media: [{ Position: 1, Format: "Vinyl", Name: "" }],
+        TrackCount: 2,
+        Tracks: [
+          makeTrack("hoist-trk-3z", "hoist-rec-z", "Old Title Z", 1),
+          makeTrack("hoist-trk-3m", "hoist-rec-m", "Title M", 2),
+        ],
+      },
+    ],
+  };
+
+  fetchReturning(initialPayload);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("hoist-rec-rg", artistMbid);
+
+  const oldRecB = db.prepare("SELECT id FROM Recordings WHERE mbid = 'hoist-rec-old-b'").get() as { id: number };
+  db.prepare("INSERT INTO ArtworkSources(cover_entity,entity_id,cover_type,source_url) VALUES('Video',?,'cover','https://example.test/hoist-b.jpg')").run(String(oldRecB.id));
+  db.prepare("INSERT INTO ArtworkLibraryLinks(cover_entity,entity_id,cover_type,file_path,content_hash) VALUES('Video',?,'cover','/library/hoist-b.jpg','hash-hoist-b')").run(String(oldRecB.id));
+
+  // Cross-edition conflicting redirect must still fail before any write.
+  const conflictingPayload = {
+    ...initialPayload,
+    rating: { Count: 2, Value: 7 },
+    Releases: [
+      {
+        ...initialPayload.Releases[0],
+        Tracks: [
+          makeTrack("hoist-trk-1z", "hoist-rec-z", "New Title Z", 1, { OldRecordingIds: ["hoist-shared-old"] }),
+          makeTrack("hoist-trk-1b", "hoist-rec-a", "Title A", 2),
+        ],
+      },
+      {
+        ...initialPayload.Releases[1],
+        Tracks: [
+          makeTrack("hoist-trk-2m", "hoist-rec-m", "Title M", 1, { OldRecordingIds: ["hoist-shared-old"] }),
+          makeTrack("hoist-trk-2z", "hoist-rec-z", "New Title Z", 2),
+        ],
+      },
+      initialPayload.Releases[2],
+    ],
+  };
+  fetchReturning(conflictingPayload);
+  await assert.rejects(
+    servarrMetadataModule.servarrMetadata.syncReleaseGroup("hoist-rec-rg", artistMbid),
+    /Conflicting catalogue OldRecordingIds/,
+  );
+
+  // Valid update: 3 unconnected editions with unsorted recording IDs + redirects.
+  const updatedPayload = {
+    ...initialPayload,
+    rating: { Count: 3, Value: 8 },
+    Releases: [
+      {
+        ...initialPayload.Releases[0],
+        Tracks: [
+          makeTrack("hoist-trk-1z", "hoist-rec-z", "New Title Z", 1),
+          makeTrack("hoist-trk-1b", "hoist-rec-a", "Title A", 2, { OldRecordingIds: ["hoist-rec-old-b"] }),
+        ],
+      },
+      {
+        ...initialPayload.Releases[1],
+        Tracks: [
+          makeTrack("hoist-trk-2m", "hoist-rec-m", "Title M", 1),
+          makeTrack("hoist-trk-2z", "hoist-rec-z", "New Title Z", 2),
+        ],
+      },
+      {
+        ...initialPayload.Releases[2],
+        Tracks: [
+          makeTrack("hoist-trk-3z", "hoist-rec-z", "New Title Z", 1),
+          makeTrack("hoist-trk-3m", "hoist-rec-m", "Title M", 2, { OldRecordingIds: ["hoist-rec-old-y"] }),
+        ],
+      },
+    ],
+  };
+
+  const { writeLockDiagnostics } = await import("../commands/worker/sqlite-write-lock.js");
+  const recordingLookupArgs: string[][] = [];
+  const originalPrepare = Database.prototype.prepare;
+  Database.prototype.prepare = function (this: typeof db, source: string) {
+    const stmt = originalPrepare.call(this, source);
+    if (/FROM\s+Recordings\s+WHERE\s+mbid\s+IN/i.test(source)) {
+      const originalAll = stmt.all.bind(stmt);
+      stmt.all = (...args: unknown[]) => {
+        if (!writeLockDiagnostics().held && typeof args[0] === "string") {
+          recordingLookupArgs.push(JSON.parse(args[0]) as string[]);
+        }
+        return originalAll.apply(stmt, args as never);
+      };
+    }
+    return stmt;
+  } as typeof originalPrepare;
+
+  try {
+    fetchReturning(updatedPayload);
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("hoist-rec-rg", artistMbid);
+  } finally {
+    Database.prototype.prepare = originalPrepare;
+  }
+
+  assert.equal(
+    recordingLookupArgs.length,
+    1,
+    `expected 1 combined Recordings lookup per release group, got ${recordingLookupArgs.length}: ${JSON.stringify(recordingLookupArgs)}`,
+  );
+  assert.deepEqual(
+    recordingLookupArgs[0],
+    ["hoist-rec-a", "hoist-rec-m", "hoist-rec-old-b", "hoist-rec-old-y", "hoist-rec-z"],
+  );
+  assert.equal(db.prepare("SELECT id FROM Recordings WHERE mbid = 'hoist-rec-old-b'").get(), undefined);
+  const newRecA = db.prepare("SELECT id FROM Recordings WHERE mbid = 'hoist-rec-a'").get() as { id: number };
+  assert.deepEqual(
+    db.prepare("SELECT entity_id, source_url FROM ArtworkSources WHERE cover_entity='Video' AND source_url='https://example.test/hoist-b.jpg'").get(),
+    { entity_id: String(newRecA.id), source_url: "https://example.test/hoist-b.jpg" },
+  );
+  assert.equal(
+    (db.prepare("SELECT title FROM Recordings WHERE mbid = 'hoist-rec-z'").get() as { title: string }).title,
+    "New Title Z",
+  );
+  assert.equal(
+    (db.prepare("SELECT title FROM Recordings WHERE mbid = 'hoist-rec-m'").get() as { title: string }).title,
+    "Title M",
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("servarr:release-group-header skips unchanged AlbumEditions while updating changed and new editions", async () => {
+  const { writeLockDiagnostics } = await import("../commands/worker/sqlite-write-lock.js");
+  const Database = (await import("better-sqlite3")).default;
+  const { db } = dbModule;
+  const artistMbid = "a809ddef-6395-4b25-858c-678bbb73896e";
+  db.prepare("INSERT OR REPLACE INTO ArtistMetadata (mbid, name, sort_name) VALUES (?, 'Bastille', 'Bastille')").run(artistMbid);
+
+  const initialPayload = {
+    id: "prediff-ed-rg",
+    title: "Pre-diff Editions Album",
+    type: "Album",
+    secondarytypes: [] as string[],
+    images: [] as unknown[],
+    artistid: artistMbid,
+    Releases: [
+      {
+        Id: "prediff-ed-unchanged",
+        Title: "Unchanged Edition",
+        Status: "Official",
+        Country: ["GB"],
+        ReleaseDate: "2020-01-01",
+        Barcode: "111111111111",
+        CatalogNumbers: ["CAT-1"],
+        Asin: "B0001",
+        Script: "Latn",
+        Language: "eng",
+        Media: [{ Position: 1, Format: "Digital", Name: "" }],
+        TrackCount: 0,
+        Tracks: [],
+      },
+      {
+        Id: "prediff-ed-changed",
+        Title: "Changed Edition",
+        Status: "Official",
+        Country: ["US"],
+        ReleaseDate: "2020-01-02",
+        Barcode: "222222222222",
+        CatalogNumbers: ["CAT-2"],
+        Asin: "B0002",
+        Script: "Latn",
+        Language: "eng",
+        Media: [{ Position: 1, Format: "CD", Name: "" }],
+        TrackCount: 0,
+        Tracks: [],
+      },
+    ],
+  };
+
+  fetchReturning(initialPayload);
+  await servarrMetadataModule.servarrMetadata.syncReleaseGroup("prediff-ed-rg", artistMbid);
+
+  const runWithEditionSpy = async (payload: unknown) => {
+    const writtenEditionMbids: string[] = [];
+    const editionSelectInsideGate: boolean[] = [];
+    const originalPrepare = Database.prototype.prepare;
+    Database.prototype.prepare = function (this: typeof db, source: string) {
+      const stmt = originalPrepare.call(this, source);
+      if (/INSERT\s+INTO\s+AlbumEditions/i.test(source)) {
+        const originalRun = stmt.run.bind(stmt);
+        stmt.run = (...args: unknown[]) => {
+          if (writeLockDiagnostics().held) {
+            writtenEditionMbids.push(String(args[0]));
+          }
+          return originalRun.apply(stmt, args as never);
+        };
+      } else if (/FROM\s+AlbumEditions\s+WHERE\s+mbid\s+IN/i.test(source)) {
+        const originalAll = stmt.all.bind(stmt);
+        stmt.all = (...args: unknown[]) => {
+          if (writeLockDiagnostics().held) {
+            editionSelectInsideGate.push(true);
+          }
+          return originalAll.apply(stmt, args as never);
+        };
+      }
+      return stmt;
+    } as typeof originalPrepare;
+
+    try {
+      fetchReturning(payload);
+      await servarrMetadataModule.servarrMetadata.syncReleaseGroup("prediff-ed-rg", artistMbid);
+    } finally {
+      Database.prototype.prepare = originalPrepare;
+    }
+    return { writtenEditionMbids, editionSelectInsideGate };
+  };
+
+  // Update 1:
+  // - prediff-ed-unchanged: omits barcode + carried fields (must keep stored values AND be skipped inside write gate!)
+  // - prediff-ed-changed: explicitly clears carried fields to null via []/null and updates barcode
+  // - prediff-ed-new: newly added edition
+  const { Barcode: _b, CatalogNumbers: _c, Asin: _a, Script: _s, Language: _l, ...unchangedWithoutOptional } = initialPayload.Releases[0];
+  const update1 = await runWithEditionSpy({
+    ...initialPayload,
+    title: "Pre-diff Editions Album (v2)",
+    Releases: [
+      unchangedWithoutOptional,
+      {
+        ...initialPayload.Releases[1],
+        Barcode: "999999999999",
+        CatalogNumbers: [],
+        Asin: null,
+        Script: null,
+        Language: null,
+      },
+      {
+        Id: "prediff-ed-new",
+        Title: "New Edition",
+        Status: "Official",
+        Country: ["JP"],
+        ReleaseDate: "2020-02-01",
+        Barcode: "333333333333",
+        CatalogNumbers: ["CAT-3"],
+        Asin: "B0003",
+        Script: "Jpan",
+        Language: "jpn",
+        Media: [{ Position: 1, Format: "CD", Name: "" }],
+        TrackCount: 0,
+        Tracks: [],
+      },
+    ],
+  });
+
+  assert.deepEqual(update1.editionSelectInsideGate, [], "AlbumEditions pre-diff SELECT must run outside the write gate");
+  assert.deepEqual(
+    update1.writtenEditionMbids,
+    ["prediff-ed-changed", "prediff-ed-new"],
+    `expected only changed and new editions written inside write gate, got: ${JSON.stringify(update1.writtenEditionMbids)}`,
+  );
+
+  const readEdition = (mbid: string) => db.prepare(`
+    SELECT barcode, catalog_numbers, asin, script, language
+    FROM AlbumEditions WHERE mbid = ?
+  `).get(mbid) as { barcode: string | null; catalog_numbers: string | null; asin: string | null; script: string | null; language: string | null };
+
+  assert.deepEqual(readEdition("prediff-ed-unchanged"), {
+    barcode: "111111111111",
+    catalog_numbers: JSON.stringify(["CAT-1"]),
+    asin: "B0001",
+    script: "Latn",
+    language: "eng",
+  });
+  assert.deepEqual(readEdition("prediff-ed-changed"), {
+    barcode: "999999999999",
+    catalog_numbers: null,
+    asin: null,
+    script: null,
+    language: null,
+  });
+  assert.deepEqual(readEdition("prediff-ed-new"), {
+    barcode: "333333333333",
+    catalog_numbers: JSON.stringify(["CAT-3"]),
+    asin: "B0003",
+    script: "Jpan",
+    language: "jpn",
+  });
+
+  // Update 2: repeat cleared fields ([]/null against stored NULL) and unchanged editions.
+  // Zero AlbumEditions writes should run inside the write gate.
+  const update2 = await runWithEditionSpy({
+    ...initialPayload,
+    title: "Pre-diff Editions Album (v3)",
+    Releases: [
+      unchangedWithoutOptional,
+      {
+        ...initialPayload.Releases[1],
+        Barcode: "999999999999",
+        CatalogNumbers: [],
+        Asin: null,
+        Script: null,
+        Language: null,
+      },
+      {
+        Id: "prediff-ed-new",
+        Title: "New Edition",
+        Status: "Official",
+        Country: ["JP"],
+        ReleaseDate: "2020-02-01",
+        Barcode: "333333333333",
+        CatalogNumbers: ["CAT-3"],
+        Asin: "B0003",
+        Script: "Jpan",
+        Language: "jpn",
+        Media: [{ Position: 1, Format: "CD", Name: "" }],
+        TrackCount: 0,
+        Tracks: [],
+      },
+    ],
+  });
+  assert.deepEqual(update2.editionSelectInsideGate, []);
+  assert.deepEqual(update2.writtenEditionMbids, []);
+});

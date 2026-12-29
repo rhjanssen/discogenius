@@ -6,20 +6,22 @@ import { db } from '../../database.js';
 import { streamingProviderManager } from "../providers/index.js";
 import { VIDEO_ALBUM_ASSOCIATION_KIND_SQL } from "../music/video-album-association.js";
 import { resolveFfmpegBinary } from "./audioUtils.js";
-import { mediaRewritePath } from "./media-file-rewrite.js";
+import { fsyncDirectory, fsyncFile, mediaRewritePath, writeFileAtomic } from "./media-file-rewrite.js";
 import {
     mediaCoverIdentityFromLocalUrl,
-    parseJsonObject,
     resolveMediaCoverProxyUrl,
     type MediaCoverSidecarSyncResult,
 } from "../metadata/media-cover-service.js";
 import { materializeMediaCoverToFile } from "../metadata/media-cover-materialization.js";
+import { MusicBrainzArtistCreditService, parseFallbackArtistCredits, toArtistCreditEntries } from "../metadata/musicbrainz-artist-credit-service.js";
+import { parseJsonStringList } from "../../utils/json.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 
 type VideoNfoRow = {
     title: string;
     release_date: string | null;
     credits: string | null;
+    recording_id: number | null;
     recording_mbid: string | null;
     artist_name: string | null;
     artist_mbid: string | null;
@@ -60,36 +62,10 @@ function xmlElement(name: string, value: unknown): string | null {
     return text ? `  <${name}>${escapeXml(text)}</${name}>` : null;
 }
 
-/** Parse Albums.genres / AlbumEditions.label / Recordings.isrcs JSON arrays. */
-function parseJsonStringList(raw: string | null | undefined): string[] {
-    if (!raw) return [];
-    try {
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [];
-        return parsed
-            .map((item) => (typeof item === "string" ? item.trim() : ""))
-            .filter((item) => item.length > 0);
-    } catch {
-        return [];
-    }
-}
-
 function xmlUniqueId(type: string, value: unknown, isDefault = false): string | null {
     const text = String(value ?? "").trim();
     if (!text) return null;
     return `  <uniqueid type="${escapeXml(type)}" default="${isDefault ? "true" : "false"}">${escapeXml(text)}</uniqueid>`;
-}
-
-/** A crash leaves the old sidecar or none, never half of one. */
-function writeFileInPlace(outputPath: string, content: string | Uint8Array): void {
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    const temporaryPath = mediaRewritePath(outputPath);
-    try {
-        fs.writeFileSync(temporaryPath, content);
-        fs.renameSync(temporaryPath, outputPath);
-    } finally {
-        fs.rmSync(temporaryPath, { force: true });
-    }
 }
 
 function writeXmlFile(outputPath: string, xml: string): boolean {
@@ -103,7 +79,7 @@ function writeXmlFile(outputPath: string, xml: string): boolean {
             /* best effort */
         }
     }
-    writeFileInPlace(outputPath, xml);
+    writeFileAtomic(outputPath, xml);
     return true;
 }
 
@@ -119,9 +95,10 @@ function textOrNull(...values: unknown[]): string | null {
 function loadVideoForNfo(provider: string, providerId: string): VideoNfoRow | undefined {
     return db.prepare(`
         SELECT
-            COALESCE(recording.title, item.title) AS title,
-            CAST(COALESCE(recording.release_date, item.release_date) AS TEXT) AS release_date,
+            recording.title AS title,
+            CAST(recording.release_date AS TEXT) AS release_date,
             recording.credits,
+            recording.id AS recording_id,
             recording.mbid AS recording_mbid,
             artist.name AS artist_name,
             artist.mbid AS artist_mbid,
@@ -144,28 +121,6 @@ function loadVideoForNfo(provider: string, providerId: string): VideoNfoRow | un
         ORDER BY a.id IS NULL, ${VIDEO_ALBUM_ASSOCIATION_KIND_SQL}, release.date IS NULL, release.date, release.id
         LIMIT 1
     `).get(provider, providerId) as VideoNfoRow | undefined;
-}
-
-function parseRecordingCredits(value: unknown): Array<{ id?: string; name?: string; join_phrase?: string }> {
-    const parsed = parseJsonObject(value);
-    const credits = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed?.["artist-credit"])
-            ? parsed["artist-credit"]
-            : Array.isArray(parsed?.artistCredits)
-                ? parsed.artistCredits
-                : Array.isArray(parsed?.artist_credits)
-                    ? parsed.artist_credits
-                    : [];
-
-    return credits
-        .filter((credit): credit is Record<string, any> => Boolean(credit && typeof credit === "object"))
-        .map((credit) => ({
-            id: textOrNull(credit.id, credit.artist?.id) || undefined,
-            name: textOrNull(credit.name, credit.artist?.name) || undefined,
-            join_phrase: textOrNull(credit.join_phrase, credit.joinPhrase, credit.joinphrase) || "",
-        }))
-        .filter((credit) => Boolean(credit.name));
 }
 
 type VideoThumbnailResolution =
@@ -221,7 +176,7 @@ async function downloadProviderArtwork(
     }
 
     const buffer = await response.arrayBuffer();
-    writeFileInPlace(outputPath, Buffer.from(buffer));
+    writeFileAtomic(outputPath, Buffer.from(buffer));
 
     console.log(`✅ [METADATA] ${label} saved: ${outputPath}`);
     return true;
@@ -304,56 +259,53 @@ function isHlsArtworkUrl(url: string): boolean {
 
 async function downloadHlsArtworkToFile(url: string, outputPath: string, label: string): Promise<boolean> {
     const ffmpegBin = resolveFfmpegBinary();
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    const tempPath = `${outputPath}.partial.mp4`;
+    const destDir = path.dirname(outputPath);
+    fs.mkdirSync(destDir, { recursive: true });
+    const tempPath = mediaRewritePath(outputPath, "rewrite");
+    let committed = false;
+
     try {
-        if (fs.existsSync(tempPath)) {
-            fs.unlinkSync(tempPath);
+        console.log(`📥 [METADATA] Remuxing HLS ${label}: ${url}`);
+        const ok = await new Promise<boolean>((resolve) => {
+            const child = spawn(ffmpegBin, [
+                "-y",
+                "-loglevel", "error",
+                "-i", url,
+                "-c", "copy",
+                "-bsf:a", "aac_adtstoasc",
+                tempPath,
+            ], { windowsHide: true });
+            let stderr = "";
+            child.stderr?.on("data", (chunk) => {
+                stderr += String(chunk);
+            });
+            child.on("error", (error) => {
+                console.warn(`⚠️ [METADATA] Failed to remux ${label}: ${error.message}`);
+                resolve(false);
+            });
+            child.on("close", (code) => {
+                if (code === 0 && fs.existsSync(tempPath) && fs.statSync(tempPath).size > 0) {
+                    resolve(true);
+                    return;
+                }
+                console.warn(`⚠️ [METADATA] Failed to remux ${label}: ${stderr.trim() || `ffmpeg exited with code ${code}`}`);
+                resolve(false);
+            });
+        });
+
+        if (!ok) {
+            return false;
         }
-    } catch {
-        // ignore
+
+        fsyncFile(tempPath);
+        fs.renameSync(tempPath, outputPath);
+        committed = true;
+        fsyncDirectory(destDir);
+        console.log(`✅ [METADATA] ${label} saved: ${outputPath}`);
+        return true;
+    } finally {
+        if (!committed) fs.rmSync(tempPath, { force: true });
     }
-
-    console.log(`📥 [METADATA] Remuxing HLS ${label}: ${url}`);
-    const ok = await new Promise<boolean>((resolve) => {
-        const child = spawn(ffmpegBin, [
-            "-y",
-            "-loglevel", "error",
-            "-i", url,
-            "-c", "copy",
-            "-bsf:a", "aac_adtstoasc",
-            tempPath,
-        ], { windowsHide: true });
-        let stderr = "";
-        child.stderr?.on("data", (chunk) => {
-            stderr += String(chunk);
-        });
-        child.on("error", (error) => {
-            console.warn(`⚠️ [METADATA] Failed to remux ${label}: ${error.message}`);
-            resolve(false);
-        });
-        child.on("close", (code) => {
-            if (code === 0 && fs.existsSync(tempPath)) {
-                resolve(true);
-                return;
-            }
-            console.warn(`⚠️ [METADATA] Failed to remux ${label}: ${stderr.trim() || `ffmpeg exited with code ${code}`}`);
-            resolve(false);
-        });
-    });
-
-    if (!ok) {
-        try {
-            if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-        } catch {
-            // ignore
-        }
-        return false;
-    }
-
-    fs.renameSync(tempPath, outputPath);
-    console.log(`✅ [METADATA] ${label} saved: ${outputPath}`);
-    return true;
 }
 
 export async function downloadAlbumVideoCover(
@@ -875,7 +827,10 @@ export async function saveAlbumNfoFile(
 export function saveVideoNfoFile(provider: string, providerId: string, outputPath: string): void {
     const video = loadVideoForNfo(provider, providerId);
     if (!video) throw new Error(`Video ${provider}:${providerId} is not in the catalogue`);
-    const credits = parseRecordingCredits(video.credits).filter((credit) => credit.name?.trim());
+    const canonicalCredits = video.recording_id != null
+        ? toArtistCreditEntries(MusicBrainzArtistCreditService.getRecordingArtistCreditsMap([video.recording_id]).get(video.recording_id) ?? [])
+        : [];
+    const credits = canonicalCredits.length > 0 ? canonicalCredits : parseFallbackArtistCredits(video.credits);
     const artists = credits.length > 0 ? credits : [{ id: video.artist_mbid ?? undefined, name: video.artist_name ?? "Unknown Artist" }];
 
     const elements = [

@@ -1,43 +1,21 @@
-import { makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import { ProgressBar, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 
 const useStyles = makeStyles({
-  track: {
-    position: "relative",
+  root: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: tokens.spacingVerticalXXS,
     width: "100%",
     minWidth: "56px",
     maxWidth: "120px",
-    height: "18px",
-    borderRadius: tokens.borderRadiusCircular,
-    overflow: "hidden",
-    backgroundColor: `color-mix(in srgb, ${tokens.colorBrandBackgroundStatic} 20%, transparent)`,
-  },
-  trackComplete: {
-    backgroundColor: `color-mix(in srgb, ${tokens.colorPaletteGreenBackground3} 20%, transparent)`,
-  },
-  fill: {
-    position: "absolute",
-    insetBlock: 0,
-    left: 0,
-    borderRadius: tokens.borderRadiusCircular,
-    backgroundColor: tokens.colorBrandBackgroundStatic,
-    transition: `width ${tokens.durationSlow} ${tokens.curveEasyEase}`,
-  },
-  fillComplete: {
-    backgroundColor: tokens.colorPaletteGreenBackground3,
   },
   label: {
-    position: "relative",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    height: "100%",
-    paddingInline: tokens.spacingHorizontalXXS,
-    fontSize: tokens.fontSizeBase100,
-    fontWeight: tokens.fontWeightSemibold,
     fontVariantNumeric: "tabular-nums",
-    color: tokens.colorNeutralForeground1,
+    color: tokens.colorNeutralForeground2,
     whiteSpace: "nowrap",
-    textShadow: "0 1px 2px rgba(0,0,0,0.35)",
+    textAlign: "center",
+    lineHeight: tokens.lineHeightBase100,
   },
 });
 
@@ -55,27 +33,27 @@ export function CompletionProgressPill({
   const styles = useStyles();
   const normalizedValue = Number.isFinite(value) ? Math.max(0, value) : 0;
   const normalizedTotal = Number.isFinite(total) ? Math.max(0, total) : 0;
-  const percent = normalizedTotal > 0
-    ? Math.min(100, Math.round((normalizedValue / normalizedTotal) * 100))
+  const fraction = normalizedTotal > 0
+    ? Math.min(1, normalizedValue / normalizedTotal)
     : 0;
   const complete = normalizedTotal > 0 && normalizedValue >= normalizedTotal;
   const accessibleTitle = title || `${normalizedValue} of ${normalizedTotal}`;
 
   return (
-    <div
-      className={mergeClasses(styles.track, complete ? styles.trackComplete : undefined, className)}
-      role="progressbar"
-      aria-valuenow={normalizedValue}
-      aria-valuemin={0}
-      aria-valuemax={normalizedTotal}
-      aria-label={accessibleTitle}
-      title={accessibleTitle}
-    >
-      <div
-        className={mergeClasses(styles.fill, complete ? styles.fillComplete : undefined)}
-        style={{ width: `${percent}%` }}
+    <div className={mergeClasses(styles.root, className)} title={accessibleTitle}>
+      <Text size={100} className={styles.label}>
+        {normalizedValue} / {normalizedTotal}
+      </Text>
+      <ProgressBar
+        shape="rounded"
+        thickness="medium"
+        color={complete ? "success" : "brand"}
+        value={fraction}
+        aria-valuenow={normalizedValue}
+        aria-valuemin={0}
+        aria-valuemax={normalizedTotal}
+        aria-label={accessibleTitle}
       />
-      <span className={styles.label}>{normalizedValue} / {normalizedTotal}</span>
     </div>
   );
 }

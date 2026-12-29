@@ -25,6 +25,7 @@ import { getDownloadQueueControlState } from "../download/download-queue-control
 import { listProviderAuthPublic, type ProviderAuthPublic } from "../providers/provider-auth-state.js";
 import { CommandNames } from "./command-names.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
+import { getRuntimeControl, isBackgroundWorkPaused, setRuntimeControl } from "./runtime-control.js";
 import { providerLabel } from "./failure-presentation.js";
 import { importAdmissionStallMs, listStrandedImportHandoffs } from "./import-admission.js";
 
@@ -465,7 +466,10 @@ function parseSqliteTimestamp(value: string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCheckResult {
+function collectCommandQueueCheck(
+  runtime: RuntimeDiagnosticsSnapshot,
+  getSupersededAlbumFailureIds7d: () => number[],
+): HealthCheckResult {
   try {
     const active = db.prepare(`
       SELECT
@@ -484,9 +488,9 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
       oldest_eligible_created_at: string | null;
     };
     const commandNames = Object.values(CommandNames);
-    const supersededIds24h = findSupersededAlbumFailureIds("-24 hours");
-    const supersededClause24h = supersededIds24h.length > 0
-      ? `OR f.id IN (${supersededIds24h.map(() => "?").join(", ")})`
+    const supersededIds = getSupersededAlbumFailureIds7d();
+    const supersededClause = supersededIds.length > 0
+      ? `OR f.id IN (${supersededIds.map(() => "?").join(", ")})`
       : "";
     const failed = db.prepare(`
       SELECT COUNT(*) AS count
@@ -507,9 +511,9 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
                 AND ${SUPERSEDED_AFTER_SQL}
             )
           )
-          ${supersededClause24h}
+          ${supersededClause}
         )
-    `).get(...commandNames, ...supersededIds24h) as { count: number };
+    `).get(...commandNames, ...supersededIds) as { count: number };
 
     const queued = Number(active.queued) || 0;
     const started = Number(active.started) || 0;
@@ -569,7 +573,8 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
         drainingWave = true;
       }
     }
-    const agingWarning = isAging && !drainingWave;
+    const paused = isBackgroundWorkPaused();
+    const agingWarning = isAging && !drainingWave && !paused;
 
     const details = {
       queued,
@@ -617,7 +622,9 @@ function collectCommandQueueCheck(runtime: RuntimeDiagnosticsSnapshot): HealthCh
     return {
       scope: "commands.queue",
       status: "ok",
-      message: drainingWave
+      message: paused
+        ? `Tasks are paused: ${queued} waiting${failureNote}`
+        : drainingWave
         ? `Artists are being refreshed: ${started} tasks running, ${queued} waiting${failureNote}`
         : queued > 0 || started > 0
           ? `Tasks run normally: ${started} running, ${queued} waiting${failureNote}`
@@ -661,6 +668,7 @@ function collectScheduledTaskCheck(runtime: RuntimeDiagnosticsSnapshot): HealthC
     }
 
     const now = Date.now();
+    const paused = isBackgroundWorkPaused();
     const overdue = tasks.filter((task) => {
       if (!task.enabled) return false;
       const intervalMs = Math.max(1, Number(task.interval_minutes)) * 60_000;
@@ -688,8 +696,10 @@ function collectScheduledTaskCheck(runtime: RuntimeDiagnosticsSnapshot): HealthC
 
     return {
       scope: "scheduler.tasks",
-      status: overdue.length > 0 ? "warning" : "ok",
-      message: overdue.length > 0
+      status: overdue.length > 0 && !paused ? "warning" : "ok",
+      message: paused
+        ? "Scheduled tasks are paused"
+        : overdue.length > 0
         ? `Scheduled tasks are late: ${overdue.map((task) => task.name).join(", ")}`
         : "Scheduled tasks run on time",
       details,
@@ -704,7 +714,7 @@ function collectScheduledTaskCheck(runtime: RuntimeDiagnosticsSnapshot): HealthC
   }
 }
 
-function collectImportCheck(): HealthCheckResult {
+function collectImportCheck(getSupersededAlbumFailureIds7d: () => number[]): HealthCheckResult {
   const staleImportMs = readNumberEnv("DISCOGENIUS_IMPORT_STALE_MS", 2 * 60 * 60_000, 60_000);
   const importCommandNames = [
     "ImportDownload",
@@ -716,7 +726,7 @@ function collectImportCheck(): HealthCheckResult {
   const placeholders = importCommandNames.map(() => "?").join(", ");
 
   try {
-    const supersededIds7d = findSupersededAlbumFailureIds("-7 days");
+    const supersededIds7d = getSupersededAlbumFailureIds7d();
     const supersededClause7d = supersededIds7d.length > 0
       ? `OR f.id IN (${supersededIds7d.map(() => "?").join(", ")})`
       : "";
@@ -835,11 +845,7 @@ function collectImportCheck(): HealthCheckResult {
 
 function readLastDeepHealthResult(): DeepDatabaseHealthResult | null {
   try {
-    const row = db.prepare(`
-      SELECT value
-      FROM runtime_controls
-      WHERE control_key = ?
-    `).get(LAST_DEEP_HEALTH_CONTROL_KEY) as { value: string } | undefined;
+    const row = getRuntimeControl(LAST_DEEP_HEALTH_CONTROL_KEY);
     if (!row) return null;
     const parsed = JSON.parse(row.value) as Partial<DeepDatabaseHealthResult>;
     if (
@@ -901,13 +907,7 @@ function persistDeepHealthResult(
 ): { result: DeepDatabaseHealthResult; error?: string } {
   const persistedResult: DeepDatabaseHealthResult = { ...result, persisted: true };
   try {
-    db.prepare(`
-      INSERT INTO runtime_controls (control_key, value, updated_at)
-      VALUES (?, ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(control_key) DO UPDATE SET
-        value = excluded.value,
-        updated_at = CURRENT_TIMESTAMP
-    `).run(LAST_DEEP_HEALTH_CONTROL_KEY, JSON.stringify(persistedResult));
+    setRuntimeControl(LAST_DEEP_HEALTH_CONTROL_KEY, JSON.stringify(persistedResult));
     return { result: persistedResult };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -1109,9 +1109,16 @@ export function collectHealthDiagnosticsSnapshot(
   ]);
   const lastDeepResult = options.deepResult ?? readLastDeepHealthResult();
   const deepCheck = deepHealthCheckResult(lastDeepResult);
-  const commandQueueCheck = collectCommandQueueCheck(runtime);
+  let cachedSupersededAlbumFailureIds7d: number[] | null = null;
+  const getSupersededAlbumFailureIds7d = (): number[] => {
+    if (cachedSupersededAlbumFailureIds7d === null) {
+      cachedSupersededAlbumFailureIds7d = findSupersededAlbumFailureIds("-7 days");
+    }
+    return cachedSupersededAlbumFailureIds7d;
+  };
+  const commandQueueCheck = collectCommandQueueCheck(runtime, getSupersededAlbumFailureIds7d);
   const scheduledTaskCheck = collectScheduledTaskCheck(runtime);
-  const importCheck = collectImportCheck();
+  const importCheck = collectImportCheck(getSupersededAlbumFailureIds7d);
   const providerAuth = readProviderAuthRows();
   const providerAuthCheck = providerAuthCheckFrom(providerAuth);
 
@@ -1135,7 +1142,7 @@ export function collectHealthDiagnosticsSnapshot(
     providerAuthCheck,
     safeCheck("downloads.offerBugs", "Download failures after a working preview", () => {
       const row = db.prepare(
-        "SELECT COUNT(*) AS count FROM config WHERE key LIKE 'download.offer_bug.%'",
+        "SELECT COUNT(*) AS count FROM config WHERE key >= 'download.offer_bug.' AND key < 'download.offer_bug/'",
       ).get() as { count: number };
       const count = Number(row?.count) || 0;
       return {
@@ -1163,6 +1170,26 @@ export function collectHealthDiagnosticsSnapshot(
         scope: "files.recovery", status: failures.count > 0 ? "error" : "ok",
         message: failures.count > 0 ? `${failures.count === 1 ? "One file change was" : `${failures.count} file changes were`} cut short and could not be repaired. Tasks that change library files wait` : "No file change was cut short",
         details: { count: failures.count },
+      };
+    }),
+    safeCheck("files.damaged", "Damaged library files", () => {
+      const row = db.prepare(
+        "SELECT COUNT(*) AS count FROM TrackFiles INDEXED BY idx_track_files_damaged WHERE damage_reason IS NOT NULL",
+      ).get() as { count: number };
+      const count = Number(row?.count) || 0;
+      const upgradeEnabled = getConfigSection("quality").upgrade_existing_files === true;
+      const subject = count === 1 ? "One library file is" : `${count} library files are`;
+      const pronoun = count === 1 ? "it" : "them";
+      const nextStep = upgradeEnabled
+        ? `Check upgrades will replace ${pronoun} when available`
+        : `Turn on Upgrade existing files to replace ${pronoun} automatically`;
+      return {
+        scope: "files.damaged",
+        status: count > 0 ? "warning" : "ok",
+        message: count > 0
+          ? `${subject} damaged and could not be decoded. ${nextStep}`
+          : "No damaged library files",
+        details: { count },
       };
     }),
   ].filter((check) => check.status !== "ok");

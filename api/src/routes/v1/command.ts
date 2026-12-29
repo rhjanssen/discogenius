@@ -3,7 +3,7 @@ import { isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../.
 import { mapJob } from "../../services/commands/command-history.js";
 import { runRead } from "../../services/database/read-workers.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
-import { DOWNLOAD_OR_IMPORT_COMMAND_NAMES } from "../../services/commands/command-names.js";
+import { DOWNLOAD_OR_IMPORT_COMMAND_NAMES, isCommandName, type CommandName } from "../../services/commands/command-names.js";
 import { runCommandByName } from "../../services/commands/system-task-service.js";
 import { getObjectBody, getRequiredString, isRequestValidationError } from "../../utils/request-validation.js";
 import { cancelNonDownloadCommand } from "../../services/commands/command-control-service.js";
@@ -23,18 +23,45 @@ function commandMutationHttpStatus(error: unknown): number {
   return 500;
 }
 
+function parseBoundedInt(raw: unknown, fallback: number, min: number, max: number): number {
+  if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
+  const parsed = Number.parseInt(String(raw), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
+
+function parseCsvList(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  return String(raw).split(",").map((part) => part.trim()).filter(Boolean);
+}
+
 router.get("/", async (req, res) => {
   try {
     // Query queued/started directly. `all("%","%",200)` sorted by created_at
     // DESC, so a burst of finished history hid the live backlog (321
     // RefreshArtist rows vanished behind the newest 200 cancelled/completed).
-    const active = CommandQueueManager.listLive(200)
-      .map((job) => mapJob(job));
-    const historyLimit = Math.max(0, parseInt(String(req.query.limit || "50"), 10) || 50);
-    const historyOffset = Math.max(0, parseInt(String(req.query.offset || "0"), 10) || 0);
-    const history = await runRead("commandHistory", historyLimit, historyOffset);
+    const requestedTypes = parseCsvList(req.query.type);
+    const types = requestedTypes.length > 0 ? requestedTypes.filter(isCommandName) : undefined;
+    const requestedStatuses = parseCsvList(req.query.status).map((value) => value.toLowerCase());
+    const liveStatuses: Array<"queued" | "started"> = requestedStatuses.length > 0
+      ? requestedStatuses.filter((value): value is "queued" | "started" => value === "queued" || value === "started")
+      : ["queued", "started"];
+    const liveLimit = parseBoundedInt(req.query.liveLimit, 200, 0, 1000);
+    const liveOffset = parseBoundedInt(req.query.liveOffset, 0, 0, Number.MAX_SAFE_INTEGER);
+    const liveFilters = { types: types as CommandName[] | undefined, statuses: liveStatuses };
+    const wantsOnlyLive = requestedStatuses.length > 0
+      && requestedStatuses.every((value) => value === "queued" || value === "started");
+    const historyLimit = parseBoundedInt(req.query.limit, 50, 0, 1000);
+    const historyOffset = parseBoundedInt(req.query.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+    const [live, history] = await Promise.all([
+      runRead("liveCommands", liveLimit, liveOffset, liveFilters),
+      (wantsOnlyLive || historyLimit === 0 || types !== undefined)
+        ? Promise.resolve([])
+        : runRead("commandHistory", historyLimit, historyOffset),
+    ]);
+    res.setHeader?.("X-Live-Total-Count", String(live.total));
 
-    res.json([...active, ...history]);
+    res.json([...live.items, ...history]);
   } catch (error: any) {
     res.status(commandMutationHttpStatus(error)).json({ detail: error.message });
   }

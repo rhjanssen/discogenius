@@ -124,9 +124,8 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   credited artists are not on the album in MusicBrainz (`isByAnotherArtist`;
   the album's barcode overrules it, and so do four or more tracks that all
   have the same length): automatic matches refuse it, and stored
-  ones are dropped once by the local replay. An artist's own karaoke
-  or tribute release does match. `listDerivativeSourceFiles` lists on-disk files
-  from refused sources and deletes nothing. Provider album art
+  ones are dropped daily by the local replay. An artist's own karaoke
+  or tribute release does match. On-disk files from refused sources are never deleted. Provider album art
   and the album provider id are used only when that provider item is this
   edition (single-source plan, or relation `exact` / `source_superset`).
   Overlap and source_subset donors fall back to Cover Art Archive. A short

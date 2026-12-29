@@ -10,7 +10,7 @@ import { ensureEmptyArtistFoldersIfEnabled } from "../music/artist-paths.js";
 import { recordDeliveredQuality } from "./downloaded-tracks-import-service.js";
 import { clearUnmappedFilesForKnownPaths, isUnmappedFileCheckCurrent, UNMAPPED_CLEAR_BATCH_SIZE, type KnownLibraryPath } from "./unmapped-files.js";
 import {
-    AUDIO_EXTENSIONS, isUnreadableAudio, measureUnmappedMedia, NO_CATALOG_RELEASE_REASON, saveUnmappedFile, titleFromFileName,
+    AUDIO_EXTENSIONS, hasReservedDirectorySegment, measureUnmappedMedia, NO_CATALOG_RELEASE_REASON, saveUnmappedFile, titleFromFileName, unreadableAudioReason,
     type UnmappedMetrics,
 } from "./library-scan-root-review.js";
 import { relinkUnresolvedLibraryFiles } from "./library-scan-relink.js";
@@ -36,10 +36,6 @@ type ProviderItemIdentity = {
     providerId: string;
 };
 import { isMissingLibraryFile, libraryRootKeyForFile, resolveLibraryRootKey, resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
-import {
-    updateAlbumDownloadStatus,
-    updateArtistDownloadStatusFromMedia,
-} from "../download/download-state.js";
 import { getManagedArtists, isArtistLibraryMonitored, loadArtistMetadataIdentity, resolveArtistMetadataId, resolveArtistMbid, syncLibraryArtistMonitoring } from "../music/managed-artists.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { saveArtistPictures } from "./artist-pictures.js";
@@ -481,6 +477,9 @@ export class DiskScanService {
             const rows = read.all(cursor) as Array<{ id: number; file_path: string; relative_path: string | null; library_root: string }>;
             if (!rows.length) break;
             const pruneRows = rows.filter(row => {
+                if (hasReservedDirectorySegment(row.file_path, row.library_root, row.relative_path)) {
+                    return true;
+                }
                 if (isMissingLibraryFile({
                     filePath: row.file_path, relativePath: row.relative_path, libraryRoot: row.library_root,
                 })) {
@@ -493,12 +492,13 @@ export class DiskScanService {
                 unmappedOrphans += await withSqliteWriteGate(() => db.transaction(() => {
                     let removed = 0;
                     for (const row of batch) {
-                        const isMissing = isMissingLibraryFile({
+                        const isReserved = hasReservedDirectorySegment(row.file_path, row.library_root, row.relative_path);
+                        const isMissing = !isReserved && isMissingLibraryFile({
                             filePath: row.file_path,
                             relativePath: row.relative_path,
                             libraryRoot: row.library_root,
                         });
-                        if (isMissing || linkedLibraryPathExists(row.file_path)) {
+                        if (isReserved || isMissing || linkedLibraryPathExists(row.file_path)) {
                             removed += remove.run(row.id, row.file_path).changes;
                         }
                     }
@@ -616,8 +616,8 @@ export class DiskScanService {
             result.filesUpdated += phaseE.healed;
         }
 
-        timer.timeSync("pruneDuplicatesMs", () => LibraryFilesService.pruneDuplicateTrackedAssets(scanArtistId));
-        timer.timeSync("rebindMonitoredEditionsMs", () => LibraryFilesService.rebindFilesToMonitoredEditions(scanArtistId));
+        await timer.time("pruneDuplicatesMs", () => LibraryFilesService.pruneDuplicateTrackedAssetsAsync(scanArtistId));
+        await timer.time("rebindMonitoredEditionsMs", () => LibraryFilesService.rebindFilesToMonitoredEditionsAsync(scanArtistId));
         timer.finish();
 
         if (result.orphansRemoved > 0 || result.filesIndexed > 0 || result.filesUpdated > 0) {
@@ -644,6 +644,7 @@ export class DiskScanService {
                 OR imported_quality IS NULL OR TRIM(imported_quality) = ''
                 OR codec IS NULL OR TRIM(codec) = ''
                 OR sample_rate < 8000
+                OR duration IS NULL
               )
             ORDER BY id
         `).all(artistId) as Array<{
@@ -751,7 +752,6 @@ export class DiskScanService {
         if (brokenRows.length === 0) return { healed: 0 };
 
         let healed = 0;
-        const touchedReleaseGroups = new Set<string>();
 
         for (const row of brokenRows) {
             const filePath = resolveStoredLibraryPath({
@@ -803,13 +803,8 @@ export class DiskScanService {
             }, "scan:backfill-canonical-links");
             if (healedLink) {
                 healed += 1;
-                if (healedLink.releaseGroupMbid) touchedReleaseGroups.add(healedLink.releaseGroupMbid);
             }
             await yieldToEventLoop();
-        }
-
-        for (const releaseGroupMbid of touchedReleaseGroups) {
-            updateAlbumDownloadStatus(releaseGroupMbid);
         }
 
         if (healed > 0) {
@@ -922,8 +917,6 @@ export class DiskScanService {
         const rows = db.prepare(`
       SELECT id, file_path, relative_path, library_root,
              provider_id AS media_id,
-             provider AS media_provider,
-             canonical_release_group_mbid,
              file_type,
              missing_since,
              missing_since < datetime('now', '-10 minutes') AS missed_before
@@ -934,26 +927,13 @@ export class DiskScanService {
             file_path: string;
             relative_path: string | null;
             library_root: string;
-            media_provider: string | null;
             media_id: number | null;
-            canonical_release_group_mbid: string | null;
             file_type: string;
             missing_since: string | null;
             missed_before: number | null;
         }>;
 
         let removed = 0;
-        let flagsReset = 0;
-        // Release groups touched by removals — invalidates album + RG + artist
-        // download-status caches. Canonical linking always writes
-        // canonical_release_group_mbid alongside the track/recording mbid (they
-        // are resolved and stored as a set), so the RG mbid is present on every
-        // canonically-linked row, including provider-free ones with a null
-        // provider_id. Provider-only rows are covered by provider_id below.
-        const affectedReleaseGroupMbids = new Set<string>();
-        // Keyed by provider + provider_id, never provider_id alone: two providers
-        // may legitimately use the same id for unrelated resources.
-        const affectedMedia = new Map<string, { mediaId: string; provider: string | null }>();
 
         for (const row of rows) {
             const resolvedPath = resolveStoredLibraryPath({
@@ -998,31 +978,9 @@ export class DiskScanService {
             });
             removed++;
             if (removed % 25 === 0) await yieldToEventLoop();
-
-            if (row.canonical_release_group_mbid) {
-                affectedReleaseGroupMbids.add(String(row.canonical_release_group_mbid));
-            }
-            if (row.media_id) {
-                const mediaId = String(row.media_id);
-                const provider = row.media_provider ?? null;
-                affectedMedia.set(`${provider ?? ""}|${mediaId}`, { mediaId, provider });
-            }
         }
 
-        // updateAlbumDownloadStatus(rgMbid) invalidates the album, RG-scoped, and
-        // owning-artist caches — the fix for deleted albums lingering as
-        // "downloaded" until an incidental cache expiry.
-        for (const releaseGroupMbid of affectedReleaseGroupMbids) {
-            updateAlbumDownloadStatus(releaseGroupMbid);
-            flagsReset += 1;
-        }
-
-        for (const { mediaId, provider } of affectedMedia.values()) {
-            updateArtistDownloadStatusFromMedia(mediaId, provider);
-            flagsReset += 1;
-        }
-
-        return { removed, flagsReset };
+        return { removed, flagsReset: 0 };
     }
 
     /**
@@ -1292,7 +1250,7 @@ export class DiskScanService {
                             const stats = fs.statSync(resolved);
                             const isInsensitive = isCaseInsensitivePath(resolved);
                             const existingUnmapped = db.prepare(`
-                                SELECT file_size, file_mtime_ms, ignored, updated_at
+                                SELECT file_size, file_mtime_ms, ignored, updated_at, detected_track, codec, audio_quality
                                 FROM UnmappedFiles
                                 WHERE file_path = ?
                                    OR (LOWER(file_path) = LOWER(?) AND ? = 1)
@@ -1302,12 +1260,17 @@ export class DiskScanService {
                                 file_mtime_ms: number | null;
                                 ignored: number;
                                 updated_at: string | null;
+                                detected_track: string | null;
+                                codec: string | null;
+                                audio_quality: string | null;
                             } | undefined;
                             if (existingUnmapped) {
                                 if (existingUnmapped.ignored) {
                                     continue;
                                 }
-                                if (isUnmappedFileCheckCurrent({
+                                const missingDerivedFields = !existingUnmapped.detected_track?.trim()
+                                    || (Boolean(existingUnmapped.codec?.trim()) && !existingUnmapped.audio_quality?.trim());
+                                if (!missingDerivedFields && isUnmappedFileCheckCurrent({
                                     fileSize: existingUnmapped.file_size,
                                     fileMtimeMs: existingUnmapped.file_mtime_ms,
                                     updatedAt: existingUnmapped.updated_at,
@@ -1335,7 +1298,7 @@ export class DiskScanService {
                                 const metadata = await mm.parseFile(resolved, { duration: true, skipCovers: true });
                                 if (metadata.common.artist) detectedArtist = metadata.common.artist;
                                 if (metadata.common.album) detectedAlbum = metadata.common.album;
-                                if (metadata.common.title) detectedTrack = metadata.common.title;
+                                if (metadata.common.title?.trim()) detectedTrack = metadata.common.title.trim();
                                 musicbrainzRecordingId = metadata.common.musicbrainz_recordingid || null;
                                 // music-metadata maps the MUSICBRAINZ_RELEASETRACKID tag
                                 // (Discogenius' "MusicBrainz Release Track Id" = the track
@@ -1350,7 +1313,7 @@ export class DiskScanService {
                                 // Fall back to folder guesses when tags are unreadable.
                             }
                             const metrics = await measureUnmappedMedia(resolved, format);
-                            detectedTrack ??= titleFromFileName(resolved);
+                            detectedTrack ||= titleFromFileName(resolved);
 
                             parsedForUnmapped = {
                                 detectedArtist,
@@ -1373,7 +1336,9 @@ export class DiskScanService {
                                     || extractNamingMbid(path.basename(path.dirname(resolved))),
                                 durationSeconds: metrics.duration || null,
                             };
-                            if (isUnreadableAudio(resolved, metrics)) {
+                            const damageReason = unreadableAudioReason(resolved, metrics, stats.size);
+                            if (damageReason) {
+                                console.warn(`[LibraryScan] Marking unmapped audio damaged (${damageReason}): ${resolved}`);
                                 unmappedReason = DAMAGED_FILE_REASON;
                             } else if (AUDIO_EXTENSIONS.has(ext)) {
                                 key = libraryRootKeyForFile(rootPath, resolved, metrics.audioQuality);
@@ -1581,12 +1546,6 @@ export class DiskScanService {
                                       updated_at = CURRENT_TIMESTAMP
                                 `).run(providerItem.release_group_id, rootPath);
                             }
-                            updateAlbumDownloadStatus(match.albumId);
-                        } else if (match.mediaId) {
-                            // matchProvider is the resolved provider identity for this
-                            // stem; pass it so the recompute cannot hit a same-id
-                            // resource belonging to a different provider.
-                            updateArtistDownloadStatusFromMedia(match.mediaId, matchProvider);
                         }
                     }
 

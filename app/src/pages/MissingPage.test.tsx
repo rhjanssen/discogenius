@@ -130,3 +130,37 @@ it("says that no service is connected, instead of that every album is unavailabl
   expect(screen.queryByText("Not available from a connected service")).toBeNull();
   expect(screen.getByRole("button", { name: "Download all" }).getAttribute("aria-disabled")).toBe("true");
 });
+
+it("keeps artist and reason on one compact metadata line for mobile rows", async () => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+  renderPage([edition(1, { reason: "available", provider: "tidal" })]);
+  const matches = await screen.findAllByText(
+    (_content, element) => element?.tagName === "DIV" && element.textContent === "Bastille · Available on TIDAL",
+  );
+  expect(matches.length).toBeGreaterThanOrEqual(1);
+});
+
+it("confirms before queueing Download all and aborts on Cancel", async () => {
+  renderPage([edition(1, { reason: "available", provider: "tidal" })]);
+  await screen.findByText("Album 1");
+  const runTask = vi.spyOn(api, "runSystemTask").mockResolvedValue({ id: 42 });
+
+  const downloadAllButton = screen.getByRole("button", { name: "Download all" });
+  fireEvent.click(downloadAllButton);
+
+  expect(runTask).not.toHaveBeenCalled();
+  const dialog = await screen.findByRole("dialog", { hidden: true });
+  expect(within(dialog).getByText("Download all missing albums?")).toBeInTheDocument();
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel", hidden: true }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+  expect(runTask).not.toHaveBeenCalled();
+
+  fireEvent.click(downloadAllButton);
+  const confirmDialog = await screen.findByRole("dialog", { hidden: true });
+  fireEvent.click(within(confirmDialog).getByRole("button", { name: "Download all", hidden: true }));
+
+  await waitFor(() => expect(runTask).toHaveBeenCalledWith("download-missing"));
+  expect(runTask).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.queryByRole("dialog", { hidden: true })).toBeNull());
+});

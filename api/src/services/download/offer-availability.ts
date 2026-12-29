@@ -430,14 +430,19 @@ const RETRYABLE_UNAVAILABLE_SQL = `
 export async function releaseUnconfirmedDownloadUnavailability(
   database: Database.Database,
   yieldToEventLoop: () => Promise<void>,
+  options?: { isCancelled?: () => boolean; isTimedOut?: () => boolean },
 ): Promise<{ items: number; streaks: number }> {
   const ids: number[] = [];
   for (const rows of readIdWindows<{ id: number }>(database, "ProviderItems", 10_000, `
     SELECT id FROM ProviderItems WHERE id > ? AND id <= ? AND ${RETRYABLE_UNAVAILABLE_SQL}
   `)) {
+    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+    if (options?.isTimedOut?.()) return { items: 0, streaks: 0 };
     for (const row of rows) ids.push(row.id);
     await yieldToEventLoop();
   }
+  if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+  if (options?.isTimedOut?.()) return { items: 0, streaks: 0 };
   return withSqliteWriteGate(() => {
     const items = database.prepare(`
       UPDATE ProviderItems
@@ -445,9 +450,408 @@ export async function releaseUnconfirmedDownloadUnavailability(
       WHERE id IN ${SQL_JSON_LIST} AND ${RETRYABLE_UNAVAILABLE_SQL}
     `).run(new Date().toISOString(), jsonList(ids)).changes;
     const streaks = database.prepare(
-      "DELETE FROM config WHERE key LIKE 'download.offer_failure.%'",
+      "DELETE FROM config WHERE key >= 'download.offer_failure.' AND key < 'download.offer_failure/'",
     ).run().changes;
     if (items > 0) markAcquisitionPlanningStale();
     return { items, streaks };
   }, "housekeeping:release-unavailable");
+}
+
+const OFFER_BUG_RANGE_END = "download.offer_bug/";
+
+function parseOfferBugRow(key: string, value: string | null | undefined): OfferFailureTarget | null {
+  if (value) {
+    try {
+      const parsed = JSON.parse(value) as {
+        provider?: unknown;
+        entityType?: unknown;
+        providerId?: unknown;
+      };
+      const provider = String(parsed.provider ?? "").trim().toLowerCase();
+      const rawType = String(parsed.entityType ?? "").trim().toLowerCase();
+      const providerId = String(parsed.providerId ?? "").trim();
+      if (provider && providerId && (rawType === "track" || rawType === "album" || rawType === "release" || rawType === "video")) {
+        return { provider, entityType: normalizeOfferEntityType(rawType), providerId };
+      }
+    } catch {
+      // Fall back to parsing the config key below.
+    }
+  }
+  if (!key.startsWith(DOWNLOAD_BUG_KEY_PREFIX)) return null;
+  const rest = key.slice(DOWNLOAD_BUG_KEY_PREFIX.length);
+  const firstDot = rest.indexOf(".");
+  if (firstDot <= 0) return null;
+  const secondDot = rest.indexOf(".", firstDot + 1);
+  if (secondDot <= firstDot + 1 || secondDot >= rest.length - 1) return null;
+  const provider = rest.slice(0, firstDot).trim().toLowerCase();
+  const rawType = rest.slice(firstDot + 1, secondDot).trim().toLowerCase();
+  const providerId = rest.slice(secondDot + 1).trim();
+  if (!provider || !providerId) return null;
+  if (rawType !== "track" && rawType !== "album" && rawType !== "release" && rawType !== "video") return null;
+  return { provider, entityType: normalizeOfferEntityType(rawType), providerId };
+}
+
+function librarySlotFromAllowedFormats(allowedSourceFormats: string | null | undefined): "stereo" | "spatial" | null {
+  try {
+    const parsed = JSON.parse(String(allowedSourceFormats || "[]"));
+    if (!Array.isArray(parsed)) return null;
+    const formats = new Set(parsed.map((value) => String(value || "").trim().toLowerCase()));
+    if (formats.has("spatial")) return "spatial";
+    if (["lossy", "lossless", "hires-lossless"].some((format) => formats.has(format))) {
+      return "stereo";
+    }
+  } catch {
+    // Ignore malformed quality profiles.
+  }
+  return null;
+}
+
+function loadAudioLibrarySlots(database: Database.Database): Map<number, "stereo" | "spatial"> {
+  const slots = new Map<number, "stereo" | "spatial">();
+  const rows = database.prepare(`
+    SELECT library.id, qp.allowed_source_formats
+    FROM Libraries library
+    JOIN quality_profiles qp ON qp.id = library.quality_profile_id
+    WHERE library.enabled = 1
+  `).all() as Array<{ id: number; allowed_source_formats: string | null }>;
+  for (const row of rows) {
+    const slot = librarySlotFromAllowedFormats(row.allowed_source_formats);
+    if (slot) slots.set(Number(row.id), slot);
+  }
+  return slots;
+}
+
+function variantCompatibility(
+  database: Database.Database,
+  providerItemId: number,
+): { hasVariants: boolean; hasStereo: boolean; hasSpatial: boolean } {
+  const row = database.prepare(`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN quality_class = 'spatial' THEN 1 ELSE 0 END) AS spatial_count,
+      SUM(CASE WHEN quality_class != 'spatial' THEN 1 ELSE 0 END) AS stereo_count
+    FROM ProviderItemAudioVariants
+    WHERE provider_item_id = ?
+  `).get(providerItemId) as { total: number; spatial_count: number | null; stereo_count: number | null };
+  const total = Number(row?.total) || 0;
+  return {
+    hasVariants: total > 0,
+    hasSpatial: Number(row?.spatial_count) > 0,
+    hasStereo: Number(row?.stereo_count) > 0,
+  };
+}
+
+function isSlotCompatibleWithOffer(
+  slot: "stereo" | "spatial" | undefined,
+  compat: { hasVariants: boolean; hasStereo: boolean; hasSpatial: boolean },
+): boolean {
+  if (!slot || !compat.hasVariants) return true;
+  return slot === "spatial" ? compat.hasSpatial : compat.hasStereo;
+}
+
+function editionHasMissingAudioTracks(
+  database: Database.Database,
+  editionId: number,
+  libraryId: number,
+): boolean {
+  const row = database.prepare(`
+    SELECT 1
+    FROM Tracks t
+    WHERE t.album_edition_id = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM TrackFiles tf
+        WHERE tf.library_id = ?
+          AND tf.track_id = t.id
+          AND tf.file_class = 'audio'
+      )
+    LIMIT 1
+  `).get(editionId, libraryId);
+  return Boolean(row);
+}
+
+/**
+ * Clear `download.offer_bug.*` warnings resolved by an import, across ALL
+ * providers (e.g. a Deezer `_NoMediaUrl` warning clears once TIDAL delivers the
+ * same track or recording in the same audio slot).
+ */
+export function clearOfferBugsForImportedMedia(
+  database: Database.Database,
+  input: {
+    trackIds?: readonly number[];
+    recordingIds?: readonly number[];
+    editionIds?: readonly number[];
+    libraryId?: number | null;
+  },
+): number {
+  const bugRows = database.prepare(`
+    SELECT key, value FROM config
+    WHERE key >= ? AND key < ?
+  `).all(DOWNLOAD_BUG_KEY_PREFIX, OFFER_BUG_RANGE_END) as Array<{ key: string; value: string }>;
+  if (bugRows.length === 0) return 0;
+
+  const trackIdSet = new Set((input.trackIds ?? []).filter((id) => Number.isInteger(id) && id > 0));
+  const recordingIdSet = new Set((input.recordingIds ?? []).filter((id) => Number.isInteger(id) && id > 0));
+  const editionIdSet = new Set((input.editionIds ?? []).filter((id) => Number.isInteger(id) && id > 0));
+  if (trackIdSet.size === 0 && recordingIdSet.size === 0 && editionIdSet.size === 0) return 0;
+
+  const importedSlot = input.libraryId != null
+    ? loadAudioLibrarySlots(database).get(Number(input.libraryId))
+    : undefined;
+
+  const findItem = database.prepare(`
+    SELECT id FROM ProviderItems
+    WHERE provider = ? AND entity_type = ? AND provider_id = ?
+  `);
+  const findTrackMatches = database.prepare(`
+    SELECT track_id, recording_id FROM ProviderTrackMatches
+    WHERE provider_track_item_id = ? AND match_state = 'accepted'
+  `);
+  const findVideoMatches = database.prepare(`
+    SELECT recording_id FROM ProviderVideoMatches
+    WHERE provider_video_item_id = ? AND match_state = 'accepted'
+  `);
+  const findEditionMatches = database.prepare(`
+    SELECT edition_id FROM ProviderEditionMatches
+    WHERE provider_edition_item_id = ? AND match_state = 'accepted'
+  `);
+
+  const keysToDelete: string[] = [];
+  for (const row of bugRows) {
+    const target = parseOfferBugRow(row.key, row.value);
+    if (!target) continue;
+    const item = findItem.get(target.provider, target.entityType, target.providerId) as { id: number } | undefined;
+    if (!item) continue;
+
+    if (target.entityType === "track") {
+      if (trackIdSet.size === 0 && recordingIdSet.size === 0) continue;
+      if (!isSlotCompatibleWithOffer(importedSlot, variantCompatibility(database, item.id))) continue;
+      const matches = findTrackMatches.all(item.id) as Array<{ track_id: number | null; recording_id: number }>;
+      if (matches.some((match) => (match.track_id != null && trackIdSet.has(match.track_id)) || recordingIdSet.has(match.recording_id))) {
+        keysToDelete.push(row.key);
+      }
+    } else if (target.entityType === "video") {
+      if (recordingIdSet.size === 0) continue;
+      const matches = findVideoMatches.all(item.id) as Array<{ recording_id: number }>;
+      if (matches.some((match) => recordingIdSet.has(match.recording_id))) {
+        keysToDelete.push(row.key);
+      }
+    } else if (target.entityType === "release") {
+      if (editionIdSet.size === 0 || input.libraryId == null) continue;
+      if (!isSlotCompatibleWithOffer(importedSlot, variantCompatibility(database, item.id))) continue;
+      const matches = findEditionMatches.all(item.id) as Array<{ edition_id: number }>;
+      if (matches.some((match) => editionIdSet.has(match.edition_id) && !editionHasMissingAudioTracks(database, match.edition_id, Number(input.libraryId)))) {
+        keysToDelete.push(row.key);
+      }
+    }
+  }
+
+  if (keysToDelete.length === 0) return 0;
+  const deleteStmt = database.prepare("DELETE FROM config WHERE key = ?");
+  let deleted = 0;
+  for (const key of keysToDelete) {
+    deleted += deleteStmt.run(key).changes;
+  }
+  return deleted;
+}
+
+function collectActiveOfferReferences(database: Database.Database): Set<string> {
+  const active = new Set<string>();
+  const addRef = (provider: unknown, providerId: unknown) => {
+    const p = String(provider ?? "").trim().toLowerCase();
+    const id = String(providerId ?? "").trim();
+    if (p && id) active.add(`${p}:${id}`);
+  };
+  const addOffersFromPayload = (rawPayload: string | null) => {
+    if (!rawPayload) return;
+    try {
+      const parsed = JSON.parse(rawPayload) as {
+        provider?: unknown;
+        providerId?: unknown;
+        trackOffers?: Array<{ provider?: unknown; providerTrackId?: unknown }>;
+      };
+      addRef(parsed.provider, parsed.providerId);
+      if (Array.isArray(parsed.trackOffers)) {
+        for (const offer of parsed.trackOffers) {
+          addRef(offer.provider, offer.providerTrackId);
+        }
+      }
+    } catch {
+      // Ignore malformed payloads.
+    }
+  };
+
+  const commandRows = database.prepare(`
+    SELECT payload FROM commands WHERE status IN ('queued', 'started')
+  `).all() as Array<{ payload: string | null }>;
+  for (const row of commandRows) addOffersFromPayload(row.payload);
+
+  const waitRows = database.prepare(`
+    SELECT provider, provider_id, payload FROM DownloadQueue
+  `).all() as Array<{ provider: string | null; provider_id: string | null; payload: string | null }>;
+  for (const row of waitRows) {
+    addRef(row.provider, row.provider_id);
+    addOffersFromPayload(row.payload);
+  }
+  return active;
+}
+
+function isTrackOfferStillNeeded(
+  database: Database.Database,
+  providerItemId: number,
+  librarySlots: ReadonlyMap<number, "stereo" | "spatial">,
+): boolean {
+  const compat = variantCompatibility(database, providerItemId);
+  const matches = database.prepare(`
+    SELECT ptm.track_id, ptm.recording_id
+    FROM ProviderTrackMatches ptm
+    WHERE ptm.provider_track_item_id = ? AND ptm.match_state = 'accepted'
+  `).all(providerItemId) as Array<{ track_id: number | null; recording_id: number }>;
+  if (matches.length === 0) return false;
+
+  const findEditionForTrack = database.prepare(`
+    SELECT le.library_id, le.edition_id
+    FROM Tracks t
+    JOIN LibraryEditions le ON le.edition_id = t.album_edition_id
+    WHERE t.id = ?
+  `);
+  const findEditionsForRecording = database.prepare(`
+    SELECT le.library_id, le.edition_id, t.id AS track_id
+    FROM Tracks t
+    JOIN LibraryEditions le ON le.edition_id = t.album_edition_id
+    WHERE t.recording_id = ?
+  `);
+  const hasTrackFile = database.prepare(`
+    SELECT 1 FROM TrackFiles
+    WHERE library_id = ? AND track_id = ? AND file_class = 'audio'
+    LIMIT 1
+  `);
+
+  for (const match of matches) {
+    if (match.track_id != null) {
+      const editions = findEditionForTrack.all(match.track_id) as Array<{ library_id: number; edition_id: number }>;
+      for (const edition of editions) {
+        const slot = librarySlots.get(Number(edition.library_id));
+        if (!isSlotCompatibleWithOffer(slot, compat)) continue;
+        if (!hasTrackFile.get(edition.library_id, match.track_id)) return true;
+      }
+    } else {
+      const editions = findEditionsForRecording.all(match.recording_id) as Array<{
+        library_id: number;
+        edition_id: number;
+        track_id: number;
+      }>;
+      for (const edition of editions) {
+        const slot = librarySlots.get(Number(edition.library_id));
+        if (!isSlotCompatibleWithOffer(slot, compat)) continue;
+        if (!hasTrackFile.get(edition.library_id, edition.track_id)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isReleaseOfferStillNeeded(
+  database: Database.Database,
+  providerItemId: number,
+  librarySlots: ReadonlyMap<number, "stereo" | "spatial">,
+): boolean {
+  const compat = variantCompatibility(database, providerItemId);
+  const editions = database.prepare(`
+    SELECT le.library_id, le.edition_id
+    FROM ProviderEditionMatches pem
+    JOIN LibraryEditions le ON le.edition_id = pem.edition_id
+    WHERE pem.provider_edition_item_id = ? AND pem.match_state = 'accepted'
+  `).all(providerItemId) as Array<{ library_id: number; edition_id: number }>;
+  for (const edition of editions) {
+    const slot = librarySlots.get(Number(edition.library_id));
+    if (!isSlotCompatibleWithOffer(slot, compat)) continue;
+    if (editionHasMissingAudioTracks(database, edition.edition_id, edition.library_id)) return true;
+  }
+  return false;
+}
+
+function isVideoOfferStillNeeded(
+  database: Database.Database,
+  providerItemId: number,
+): boolean {
+  const row = database.prepare(`
+    SELECT 1
+    FROM ProviderVideoMatches pvm
+    JOIN LibraryVideos lv ON lv.video_recording_id = pvm.recording_id
+    WHERE pvm.provider_video_item_id = ?
+      AND pvm.match_state = 'accepted'
+      AND NOT EXISTS (
+        SELECT 1 FROM TrackFiles tf
+        WHERE tf.recording_id = pvm.recording_id
+          AND tf.file_class = 'video'
+      )
+    LIMIT 1
+  `).get(providerItemId);
+  return Boolean(row);
+}
+
+/**
+ * Remove stale `download.offer_bug.*` warnings during housekeeping when the
+ * provider item vanished or became unavailable, lost its accepted match, was
+ * unmonitored, or has already been fulfilled by any provider.
+ */
+export async function pruneStaleOfferBugs(
+  database: Database.Database,
+  yieldToEventLoop: () => Promise<void>,
+  options?: { isCancelled?: () => boolean; isTimedOut?: () => boolean },
+): Promise<number> {
+  const bugRows = database.prepare(`
+    SELECT key, value FROM config
+    WHERE key >= ? AND key < ?
+  `).all(DOWNLOAD_BUG_KEY_PREFIX, OFFER_BUG_RANGE_END) as Array<{ key: string; value: string }>;
+  if (bugRows.length === 0) return 0;
+
+  const activeRefs = collectActiveOfferReferences(database);
+  const librarySlots = loadAudioLibrarySlots(database);
+  const findItem = database.prepare(`
+    SELECT id, provider, availability FROM ProviderItems
+    WHERE provider = ? AND entity_type = ? AND provider_id = ?
+  `);
+
+  const staleKeys: string[] = [];
+  for (const row of bugRows) {
+    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+    if (options?.isTimedOut?.()) return 0;
+    const target = parseOfferBugRow(row.key, row.value);
+    if (!target) {
+      staleKeys.push(row.key);
+      continue;
+    }
+    const item = findItem.get(target.provider, target.entityType, target.providerId) as
+      | { id: number; provider: string; availability: string | null }
+      | undefined;
+    if (!item || !isOfferAvailabilityUsable(item.availability, item.provider)) {
+      staleKeys.push(row.key);
+      continue;
+    }
+    if (activeRefs.has(`${target.provider}:${target.providerId}`)) {
+      continue;
+    }
+    const stillNeeded = target.entityType === "track"
+      ? isTrackOfferStillNeeded(database, item.id, librarySlots)
+      : target.entityType === "release"
+        ? isReleaseOfferStillNeeded(database, item.id, librarySlots)
+        : isVideoOfferStillNeeded(database, item.id);
+    if (!stillNeeded) {
+      staleKeys.push(row.key);
+    }
+  }
+
+  await yieldToEventLoop();
+  if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
+  if (options?.isTimedOut?.() || staleKeys.length === 0) return 0;
+
+  return withSqliteWriteGate(() => {
+    const deleteStmt = database.prepare("DELETE FROM config WHERE key = ?");
+    let deleted = 0;
+    for (const key of staleKeys) {
+      deleted += deleteStmt.run(key).changes;
+    }
+    return deleted;
+  }, "housekeeping:prune-offer-bugs");
 }

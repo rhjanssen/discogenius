@@ -235,7 +235,8 @@ const useStyles = makeStyles({
   playerEdge: {
     position: "sticky",
     bottom: `var(${playerHeightCssVariable}, 0px)`,
-    zIndex: 1,
+    // Above sticky DataGrid headers (10) and overlays, below PlayerBar (40).
+    zIndex: 35,
     height: tokens.borderRadiusXLarge,
     marginTop: `calc(-1 * ${tokens.borderRadiusXLarge})`,
     marginLeft: `calc(-1 * ${tokens.strokeWidthThin})`,
@@ -264,8 +265,8 @@ const useStyles = makeStyles({
     marginBottom: tokens.spacingVerticalNone,
     marginLeft: "auto",
     marginRight: "auto",
-    // NavigationView page margins: 12 px compact, 24 px medium, 32 px expanded.
-    [pageMarginCssVariable]: `max(${tokens.spacingHorizontalM}, env(safe-area-inset-left), env(safe-area-inset-right))`,
+    // NavigationView page margins: 8 px compact, 24 px medium, 32 px expanded.
+    [pageMarginCssVariable]: `max(${tokens.spacingHorizontalS}, env(safe-area-inset-left), env(safe-area-inset-right))`,
     paddingLeft: `var(${pageMarginCssVariable})`,
     paddingRight: `var(${pageMarginCssVariable})`,
     paddingBottom: `max(${tokens.spacingVerticalM}, env(safe-area-inset-bottom))`,

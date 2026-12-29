@@ -26,6 +26,8 @@ export function createArtistTopTrackProjectionSchema(db: Database.Database): voi
 
     CREATE INDEX idx_artist_top_tracks_rank
       ON ArtistTopTracks(artist_metadata_id, rank, track_id);
+    CREATE INDEX IF NOT EXISTS idx_artist_top_tracks_recording
+      ON ArtistTopTracks(recording_id);
   `);
 }
 

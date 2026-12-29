@@ -348,9 +348,9 @@ class LibraryMetadataBackfillService {
             const albumData: ProviderAlbumOfferRow = albumProviderItem || {};
             const album = {
                 id: representativeAlbumId,
-                title: canonicalAlbum?.title || albumData.title || null,
+                title: canonicalAlbum?.title || null,
                 version: albumData.version || null,
-                release_date: canonicalAlbum?.releaseDate || albumData.release_date || null,
+                release_date: canonicalAlbum?.releaseDate || null,
                 num_volumes: canonicalAlbum?.volumeCount || 1,
                 video_cover: canonicalAlbum?.videoCover || null,
                 quality: albumProviderItem?.quality || albumData.quality || null,
@@ -762,12 +762,14 @@ class LibraryMetadataBackfillService {
                     if (shouldEmbed && fs.existsSync(thumbPath)) {
                         embeddedThumbnail = await embedVideoThumbnail(video.file_path, thumbPath);
                         if (embeddedThumbnail) {
-                            const stat = fs.statSync(video.file_path);
-                            db.prepare(`
-                              UPDATE TrackFiles
-                              SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP
-                              WHERE id = ?
-                            `).run(stat.size, stat.mtime.toISOString(), video.track_file_id);
+                            const stat = await readLibraryFileStat(video.file_path);
+                            if (stat) {
+                                await withSqliteWriteGate(() => db.prepare(`
+                                  UPDATE TrackFiles
+                                  SET file_size = ?, modified_at = ?, verified_at = CURRENT_TIMESTAMP
+                                  WHERE id = ?
+                                `).run(stat.size, stat.modifiedAt, video.track_file_id), "metadata-backfill:video-file-facts");
+                            }
                         }
                     }
 
@@ -1073,12 +1075,12 @@ class LibraryMetadataBackfillService {
     }) {
         const existingId = LibraryFilesService.findUnchangedTrackedAssetId(params);
         if (existingId != null) return existingId;
-        const fileStat = await readLibraryFileStat(params.filePath);
-        return withSqliteWriteGate(() => LibraryFilesService.upsertLibraryFile({
+        const prepared = await LibraryFilesService.prepareTrackedAssetWrite(params);
+        return withSqliteWriteGate(() => db.transaction(() => LibraryFilesService.upsertLibraryFile({
             ...params,
-            fileStat,
+            ...prepared,
             removeFromUnmapped: false,
-        }), "metadata-backfill:file");
+        }))(), "metadata-backfill:file");
     }
 }
 

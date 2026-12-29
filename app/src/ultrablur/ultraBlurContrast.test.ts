@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WAVEFORM_FOREGROUND_ALPHA } from "@/components/ui/SeekBar";
 import { acrylicRecipe, createDiscogeniusTheme, getArtworkBrand, getMaterialPalette, accentColors, type MaterialFill } from "@/theme/theme";
 import { acrylicTokens } from "@/theme/materials";
 import { hexToRgb, type RGB } from "@/ultrablur/color";
@@ -65,6 +66,16 @@ const textTokens = [
 // Strokes that identify a control or its focus; card and surface strokes are
 // WinUI's decorative ~1.2:1 edges and are not gated.
 const controlStrokeTokens = ["colorNeutralStrokeAccessible", "colorStrokeFocus2"] as const;
+
+const brandFillTokens = [
+  "colorBrandBackground",
+  "colorBrandBackgroundHover",
+  "colorBrandBackgroundPressed",
+  "colorBrandBackgroundSelected",
+  "colorCompoundBrandBackground",
+  "colorCompoundBrandBackgroundHover",
+  "colorCompoundBrandBackgroundPressed",
+] as const;
 
 describe("contrast on the neutral base, layer and cards", () => {
   for (const { accent, mode, theme } of themes) {
@@ -138,11 +149,19 @@ describe("accent made from artwork", () => {
       const theme = createDiscogeniusTheme(getArtworkBrand(cover), mode);
       const palette = getMaterialPalette(mode);
       const washes = ultraBlurWashExtremes(uniform(cover), mode === "dark");
+      const allWashes = [...washes, ...Object.values(palettes).flatMap((colors) => ultraBlurWashExtremes(colors, mode === "dark"))];
       const layers = [hexToRgb(palette.fillBase.color), ...washes].map((wash) => lay(palette.fillLayer, wash));
       const surfaces = [...layers, ...layers.map((layer) => lay(palette.fillCard, layer))];
+      const chromeSurfaces = [hexToRgb(palette.fillBase.color), ...allWashes].flatMap((base) =>
+        [paneAcrylic(base, mode), ...chromeBackdrops.map((content) => chromeAcrylic(content, base, mode))].flatMap(withGrain),
+      );
+      const seekTrack = hexToRgb(theme.colorNeutralStroke2);
 
-      for (const token of ["colorBrandBackground", "colorBrandBackgroundHover", "colorBrandBackgroundPressed", "colorBrandBackgroundSelected", "colorCompoundBrandBackground"] as const) {
+      for (const token of brandFillTokens) {
         expect(worstContrast(theme[token], surfaces), `${token} on the page`).toBeGreaterThanOrEqual(WCAG_UI);
+        expect(worstContrast(theme[token], chromeSurfaces), `${token} on ChromeBackdrop`).toBeGreaterThanOrEqual(WCAG_UI);
+        expect(worstContrast(theme[token], allWashes), `${token} on FullPlayer UltraBlur`).toBeGreaterThanOrEqual(WCAG_UI);
+        expect(worstContrast(theme[token], [seekTrack]), `${token} against SeekBar track`).toBeGreaterThanOrEqual(WCAG_UI);
         expect(worstContrast(theme.colorNeutralForegroundOnBrand, [hexToRgb(theme[token])]), `label on ${token}`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
       }
       expect(worstContrast(theme.colorBrandForeground1, surfaces), "accent text").toBeGreaterThanOrEqual(WCAG_AA_TEXT);
@@ -193,12 +212,13 @@ function paneAcrylic(backdrop: RGB, mode: "light" | "dark"): RGB {
 }
 
 const neutralTextTokens = ["colorNeutralForeground1", "colorNeutralForeground2", "colorNeutralForeground3"] as const;
+const chromeBackdrops = ["#000000", "#ffffff", "#ffff00", "#ff0000", "#0000ff", "#00ffff"].map(hexToRgb);
 
 describe("contrast on Acrylic over any backdrop", () => {
   // Blurred Acrylic (header, menus, flyouts) has content beneath it: posters,
   // the UltraBlur wash, or the neutral base. Bound it by flat extremes; a
   // blur only averages them.
-  const backdrops = ["#000000", "#ffffff", "#ffff00", "#ff0000", "#0000ff", "#00ffff"].map(hexToRgb);
+  const backdrops = chromeBackdrops;
 
   for (const { accent, mode, theme } of themes) {
     const palette = getMaterialPalette(mode);
@@ -217,6 +237,25 @@ describe("contrast on Acrylic over any backdrop", () => {
       const panes = beneath.flatMap((base) => [paneAcrylic(base, mode), ...backdrops.map((content) => chromeAcrylic(content, base, mode))].flatMap(withGrain));
       for (const token of neutralTextTokens) {
         expect(worstContrast(theme[token], panes), token).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+    });
+
+    it(`${accent} ${mode}: player accent controls on ChromeBackdrop, UltraBlur and SeekBar track`, () => {
+      const washes = Object.values(palettes).flatMap((colors) => ultraBlurWashExtremes(colors, mode === "dark"));
+      const panes = [hexToRgb(palette.fillBase.color), ...washes].flatMap((base) =>
+        [paneAcrylic(base, mode), ...backdrops.map((content) => chromeAcrylic(content, base, mode))].flatMap(withGrain),
+      );
+      const seekTrack = hexToRgb(theme.colorNeutralStroke2);
+      for (const token of brandFillTokens) {
+        expect(worstContrast(theme[token], panes), `${token} on ChromeBackdrop`).toBeGreaterThanOrEqual(WCAG_UI);
+        expect(worstContrast(theme[token], washes), `${token} on FullPlayer UltraBlur`).toBeGreaterThanOrEqual(WCAG_UI);
+        expect(worstContrast(theme[token], [seekTrack]), `${token} against SeekBar track`).toBeGreaterThanOrEqual(WCAG_UI);
+        expect(worstContrast(theme.colorNeutralForegroundOnBrand, [hexToRgb(theme[token])]), `label on ${token}`).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
+      }
+      const fg1 = hexToRgb(theme.colorNeutralForeground1);
+      const waveformAlpha = WAVEFORM_FOREGROUND_ALPHA[mode];
+      for (const surface of [...panes, ...washes]) {
+        expect(contrast(over(fg1, waveformAlpha, surface), surface), `${mode} waveform on chrome/wash`).toBeGreaterThanOrEqual(WCAG_UI);
       }
     });
 

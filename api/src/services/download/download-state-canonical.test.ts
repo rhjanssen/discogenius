@@ -3,6 +3,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { selectVideoInVideoLibraries, seedLibraryArtistMonitoring } from "../../test-support/active-schema-fixture.js";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-download-state-canonical-"));
@@ -46,7 +47,6 @@ function resetRows() {
   db.prepare("DELETE FROM LibraryArtists").run();
   db.prepare("DELETE FROM ArtistMetadata").run();
   writeFilteringConfig(false, false);
-  downloadState.invalidateAllDownloadState();
 }
 
 beforeEach(resetRows);
@@ -232,16 +232,24 @@ function insertTrackFile(
   );
 }
 
-function insertVideoFile(videoRecordingMbid: string, providerId: string, filename: string) {
+function insertVideoFile(
+  videoRecordingMbid: string,
+  providerId: string,
+  filename: string,
+  libraryName = "Video",
+) {
   const recording = db.prepare(`
     SELECT id FROM Recordings WHERE mbid = ?
   `).get(videoRecordingMbid) as { id: number };
+  const library = db.prepare(`
+    SELECT id, root_path FROM Libraries WHERE name = ?
+  `).get(libraryName) as { id: number; root_path: string };
   db.prepare(`
     INSERT INTO TrackFiles (
       artist_metadata_id, canonical_artist_mbid, canonical_recording_mbid, provider, provider_entity_type,
-      provider_id, recording_id, library_slot, file_path, relative_path, library_root,
+      provider_id, recording_id, library_slot, library_id, file_path, relative_path, library_root,
       filename, extension, file_type, file_class
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     (db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = 'artist-mbid'").get() as { id: number }).id,
     "artist-mbid",
@@ -251,9 +259,10 @@ function insertVideoFile(videoRecordingMbid: string, providerId: string, filenam
     providerId,
     recording.id,
     "video",
+    library.id,
     `C:/Videos/${filename}`,
     filename,
-    "C:/Videos",
+    library.root_path,
     filename,
     "mp4",
     "video",
@@ -278,7 +287,6 @@ test("artist and release-group download stats use canonical slots, recordings, a
   assert.equal(partialArtist.isDownloaded, false);
 
   insertTrackFile("track-2", "recording-2", "provider-track-2", "track-two.flac");
-  downloadState.invalidateAllDownloadState();
 
   const completeAlbum = downloadState.getReleaseGroupDownloadStatsMap(["release-group-1"]).get("release-group-1")!;
   assert.equal(completeAlbum.totalTracks, 2);
@@ -447,6 +455,62 @@ test("completion lookups use the library-and-track covering index", () => {
   `).all() as Array<{ detail: string }>;
   const details = plan.map((row) => row.detail).join("\n");
 
-  assert.match(details, /USING INDEX idx_track_files_library_track/);
+  assert.match(details, /USING COVERING INDEX idx_track_files_audio_completion/);
   assert.doesNotMatch(details, /SCAN plan_file/);
+});
+
+test("getArtistVideoDownloadStats ignores files in disabled libraries and probes idx_track_files_video_completion without TrackFiles heap reads", () => {
+  writeFilteringConfig(false, true);
+  seedCanonicalArtistGraph();
+  const artistMetadata = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?")
+    .get("artist-mbid") as { id: number };
+  const videoLibrary = db.prepare(
+    "SELECT metadata_profile_id, quality_profile_id FROM Libraries WHERE name = 'Video'",
+  ).get() as { metadata_profile_id: number; quality_profile_id: number };
+
+  db.prepare(`
+    INSERT INTO Libraries (name, root_path, metadata_profile_id, quality_profile_id, enabled)
+    VALUES ('Disabled Video', 'C:/DisabledVideos', ?, ?, 0)
+  `).run(videoLibrary.metadata_profile_id, videoLibrary.quality_profile_id);
+
+  try {
+    insertVideoFile("video-recording-1", "provider-video-disabled", "disabled-video.mp4", "Disabled Video");
+
+    const preparedSql: string[] = [];
+    const originalPrepare = Database.prototype.prepare;
+    Database.prototype.prepare = function (this: Database.Database, sql: string) {
+      preparedSql.push(sql);
+      return originalPrepare.call(this, sql);
+    } as typeof Database.prototype.prepare;
+    let statsWithOnlyDisabledFile: { totalItems: number; downloadedItems: number };
+    try {
+      statsWithOnlyDisabledFile = downloadState.getArtistVideoDownloadStats("artist-mbid", artistMetadata.id);
+    } finally {
+      Database.prototype.prepare = originalPrepare;
+    }
+
+    assert.deepEqual(statsWithOnlyDisabledFile, { totalItems: 1, downloadedItems: 0 });
+
+    const videoCompletionSql = preparedSql.find((sql) => /\bFROM\b[\s\S]*\bTrackFiles\b/i.test(sql));
+    assert.ok(videoCompletionSql, "expected TrackFiles video completion query in getArtistVideoDownloadStats");
+
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${videoCompletionSql}`).all("[]") as Array<{ detail: string }>)
+      .map((row) => row.detail)
+      .join("\n");
+    assert.match(plan, /USING COVERING INDEX idx_track_files_video_completion\b/, `expected covering index:\n${plan}`);
+
+    const trackFilesRootpage = (db.prepare(
+      "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'TrackFiles'",
+    ).get() as { rootpage: number }).rootpage;
+    const heapReads = (db.prepare(`EXPLAIN ${videoCompletionSql}`).all("[]") as Array<{ opcode: string; p2: number }>)
+      .filter((op) => op.opcode === "OpenRead" && op.p2 === trackFilesRootpage);
+    assert.deepEqual(heapReads, [], `expected zero TrackFiles heap reads:\n${videoCompletionSql}`);
+
+    insertVideoFile("video-recording-1", "provider-video-enabled", "enabled-video.mp4", "Video");
+    const statsWithEnabledFile = downloadState.getArtistVideoDownloadStats("artist-mbid", artistMetadata.id);
+    assert.deepEqual(statsWithEnabledFile, { totalItems: 1, downloadedItems: 1 });
+  } finally {
+    db.prepare("DELETE FROM TrackFiles WHERE library_id IN (SELECT id FROM Libraries WHERE name = 'Disabled Video')").run();
+    db.prepare("DELETE FROM Libraries WHERE name = 'Disabled Video'").run();
+  }
 });

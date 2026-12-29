@@ -37,10 +37,10 @@ export async function requestListenBrainz(path: string, body?: unknown, host = L
   return response.json();
 }
 
-type ListenerCount = { artist_mbid?: string; release_group_mbid?: string; total_user_count: number | null };
+type ListenerCount = { artist_mbid?: string; release_group_mbid?: string; recording_mbid?: string; total_user_count: number | null };
 
-/** How many people played each artist or album, one batch at a time. */
-export async function* readListenerCounts(kind: "artist" | "release-group", mbids: string[]): AsyncGenerator<ListenerCount[]> {
+/** How many people played each artist, album or song, one batch at a time. */
+export async function* readListenerCounts(kind: "artist" | "release-group" | "recording", mbids: string[]): AsyncGenerator<ListenerCount[]> {
   const key = `${kind.replace("-", "_")}_mbids`;
   for (let start = 0; start < mbids.length; start += MBIDS_PER_REQUEST) {
     const answer = await requestListenBrainz(`/1/popularity/${kind}`, { [key]: mbids.slice(start, start + MBIDS_PER_REQUEST) });

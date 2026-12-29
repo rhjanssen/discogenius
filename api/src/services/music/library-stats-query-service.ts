@@ -1,11 +1,13 @@
 import type { LibraryStatsContract } from "../../contracts/catalog.js";
+import { sqliteWritePressure } from "../../database/sqlite-write-mutex.js";
 import { appEvents, AppEvent, type CommandEventPayload } from "../commands/app-events.js";
 import { runRead } from "../database/read-workers.js";
 
 export class LibraryStatsQueryService {
   private static readonly SNAPSHOT_TTL_MS = 10_000;
-  /** A count rests this many times what it took. Refreshing the library changes it all day long. */
+  /** A count rests this many times what it took beyond a second. Refreshing the library changes it all day long. */
   private static readonly REST_FACTOR = 10;
+  private static readonly CHEAP_COUNT_MS = 1_000;
   private static readonly MAX_REST_MS = 5 * 60_000;
   private static cachedSnapshot: { value: LibraryStatsContract; createdAtMs: number; restUntilMs: number } | null = null;
   private static pending: Promise<LibraryStatsContract> | null = null;
@@ -32,7 +34,11 @@ export class LibraryStatsQueryService {
     const cached = this.cachedSnapshot;
     if (cached) {
       const now = Date.now();
-      if (now - cached.createdAtMs >= this.SNAPSHOT_TTL_MS && now >= cached.restUntilMs) {
+      if (
+        now - cached.createdAtMs >= this.SNAPSHOT_TTL_MS
+        && now >= cached.restUntilMs
+        && !sqliteWritePressure(now)
+      ) {
         void this.scheduleRefresh().catch((error) => console.warn("[STATS] Background stats refresh failed:", error));
       }
       return cached.value;
@@ -55,7 +61,7 @@ export class LibraryStatsQueryService {
       this.cachedSnapshot = {
         value,
         createdAtMs: generation === this.generation ? now : 0,
-        restUntilMs: now + Math.min((now - startedAtMs) * this.REST_FACTOR, this.MAX_REST_MS),
+        restUntilMs: now + Math.min(Math.max(0, now - startedAtMs - this.CHEAP_COUNT_MS) * this.REST_FACTOR, this.MAX_REST_MS),
       };
     }
     return value;

@@ -6,16 +6,17 @@ import type {CommandModel} from "../command-model.js";
  * Message protocol + thread bridge for off-thread job execution.
  *
  * Node runs JS on one event loop per thread, so a worker thread sees none of
- * the main thread's in-process singletons — the `appEvents` emitter (which
- * feeds SSE and the curation/download listeners) and the `download-state`
- * caches. This module is the single bridge across that boundary:
+ * the main thread's in-process singletons — such as the `appEvents` emitter
+ * (which feeds SSE and the curation/download listeners) or the media-server
+ * notification coalescer. This module is the single bridge across that
+ * boundary:
  *
  *   worker  --postMessage-->  main
  *     • every appEvents emit  ->  re-emitted on the main appEvents (SSE + listeners)
- *     • every cache invalidate -> applied to the main download-state caches
+ *     • mediaServerChange     ->  coalesced into main-thread media server refreshes
  *
  * It is intentionally dependency-light (only `node:worker_threads` + a type) so
- * it can be imported by hot-path modules (`app-events`, `download-state`)
+ * it can be imported by hot-path modules (`app-events`, `library-changes`)
  * without dragging in the command/handler graph or risking an import cycle.
  *
  * See `CommandWorkerPool`.
@@ -25,9 +26,6 @@ import type {CommandModel} from "../command-model.js";
 export const COMMAND_WORKER_MARKER = "discogeniusCommandWorker" as const;
 export const COMMAND_WORKER_ID = "discogeniusCommandWorkerId" as const;
 const DOWNLOAD_WORKER_MARKER = "discogeniusDownloadWorker" as const;
-
-/** download-state cache families the bridge can invalidate across threads. */
-export type CacheInvalidateTarget = "album" | "releaseGroup" | "artist" | "media" | "all";
 
 /** worker → main messages. */
 export type WorkerToMainMessage =
@@ -41,8 +39,8 @@ export type WorkerToMainMessage =
         sentAt: string;
       }
     | { kind: "event"; event: string; payload: unknown }
-    | { kind: "cacheInvalidate"; target: CacheInvalidateTarget; key?: string }
     | { kind: "importProgress"; commandId: number; state: unknown }
+    | { kind: "mediaServerChange"; folders?: string[]; videoArtist?: { name: string; mbid: string | null } }
     | { kind: "done"; commandId: number }
     | { kind: "error"; commandId: number; message: string };
 
@@ -88,19 +86,29 @@ export function forwardEventToMain(event: string, payload: unknown): void {
 }
 
 /**
- * Forward a download-state cache invalidation to the main thread. No-op on the
- * main thread. Keeps the main thread's 30s read-through stats caches coherent
- * with writes performed on the worker.
- */
-export function forwardCacheInvalidate(target: CacheInvalidateTarget, key?: string): void {
-    postToMain({ kind: "cacheInvalidate", target, key });
-}
-
-/**
  * Forward an ImportDownload progress update to the main thread, where the
  * download processor relays it to the download-progress SSE stream
  * (`download-events`) and persists job state. No-op on the main thread.
  */
 export function forwardImportProgress(commandId: number, state: unknown): void {
     postToMain({ kind: "importProgress", commandId, state });
+}
+
+/**
+ * Forward library folder or music-video artist changes to the main thread so
+ * media server notifications coalesce on one timer and flush on shutdown.
+ * No-op on the main thread.
+ */
+export function forwardMediaServerChange(change: {
+    folders?: string[];
+    videoArtist?: { name: string; mbid: string | null };
+}): void {
+    const folders = change.folders && change.folders.length > 0 ? change.folders : undefined;
+    const videoArtist = change.videoArtist;
+    if (!folders && !videoArtist) return;
+    postToMain({
+        kind: "mediaServerChange",
+        ...(folders ? { folders } : {}),
+        ...(videoArtist ? { videoArtist } : {}),
+    });
 }

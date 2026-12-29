@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import * as mm from "music-metadata";
@@ -716,7 +717,7 @@ test("pending lossless files reach the pool one whole album at a time", () => {
   }
 });
 
-test("the worker pool never runs more jobs than its cap and sizes itself from threads and disk type", async () => {
+test("the worker pool never runs more jobs than its cap and sizes its upper bound from CPUs or manual override", async () => {
   let running = 0;
   let peak = 0;
   const done: number[] = [];
@@ -729,9 +730,17 @@ test("the worker pool never runs more jobs than its cap and sizes itself from th
   });
   assert.equal(peak, 3);
   assert.equal(done.length, 12);
-  assert.equal(pool.automaticWorkerCount(16, false), 8);
-  assert.equal(pool.automaticWorkerCount(16, true), 4, "a rotational library is capped");
-  assert.equal(pool.automaticWorkerCount(1, true), 1);
+  const previousWorkers = config.getConfigSection("quality").file_pass_workers;
+  try {
+    config.updateConfig("quality", { ...config.getConfigSection("quality"), file_pass_workers: 0 });
+    assert.equal(pool.maxFilePassWorkers(16), 6, "auto cap is min(6, floor(cpus / 2))");
+    assert.equal(pool.maxFilePassWorkers(8), 4);
+    assert.equal(pool.maxFilePassWorkers(1), 1);
+    config.updateConfig("quality", { ...config.getConfigSection("quality"), file_pass_workers: 3 });
+    assert.equal(pool.maxFilePassWorkers(), Math.min(3, Math.max(1, os.cpus().length)), "manual override still applies");
+  } finally {
+    config.updateConfig("quality", { ...config.getConfigSection("quality"), file_pass_workers: previousWorkers });
+  }
 });
 
 test("lossless and unchecked FLAC count queries use their partial indexes", async () => {
@@ -757,6 +766,248 @@ test("lossless and unchecked FLAC count queries use their partial indexes", asyn
   assert.equal(typeof conversion.countUncheckedFlacFiles(), "number");
 });
 
+test("retagUnderDiskAdmission applies through a caller retagSession with deferred persistence and no repeated credit sync", async (t) => {
+  const { TrackArtistCreditSync } = await import("../metadata/track-artist-credit-sync.js");
+  const { AudioTagService } = await import("./audio-tag-service.js");
+  const { ioPermitIsHeld } = await import("../commands/disk-admission.js");
+
+  const folder = path.join(tempDir, "session-admission");
+  fs.mkdirSync(folder, { recursive: true });
+  const filePath = path.join(folder, "01.flac");
+  const fileId = Number(db.prepare(`
+    INSERT INTO TrackFiles (file_path, filename, relative_path, library_root, extension, file_type, library_slot, file_size)
+    VALUES (?, '01.flac', '01.flac', ?, 'flac', 'track', 'stereo', 0)
+  `).run(filePath, folder).lastInsertRowid);
+
+  let syncCalls = 0;
+  let directApplyCalls = 0;
+  let sessionApplyCalls = 0;
+  let sessionApplyPermitHeld: boolean | null = null;
+  let sessionApplyDeferPersistence: boolean | undefined;
+
+  t.mock.method(TrackArtistCreditSync, "syncForTrackFiles", async () => {
+    syncCalls += 1;
+    assert.equal(ioPermitIsHeld(), false, "credit sync must run outside HDD permit");
+    return { supported: true, requested: 0, changed: 0, artistsRepaired: 0 };
+  });
+  t.mock.method(AudioTagService, "apply", async () => {
+    directApplyCalls += 1;
+    return { retagged: 1, skipped: 0, missing: 0, errors: [] };
+  });
+
+  const session: ReturnType<typeof AudioTagService.createRetagSession> = {
+    apply: async (ids, options) => {
+      sessionApplyCalls += 1;
+      sessionApplyPermitHeld = ioPermitIsHeld();
+      sessionApplyDeferPersistence = options?.deferPersistence;
+      return {
+        retagged: ids.length,
+        skipped: 0,
+        missing: 0,
+        errors: [],
+        fileFacts: ids.map((id) => ({
+          id,
+          size: 4321,
+          modifiedAt: "2026-06-01T00:00:00.000Z",
+          fingerprint: `session-fp-${id}`,
+        })),
+      };
+    },
+    warmAlbumCovers: async () => {},
+    flushAlbum: () => {},
+    warnings: () => [],
+    close: () => {},
+  };
+
+  try {
+    await conversion.retagUnderDiskAdmission(folder, [fileId], meta, { retagSession: session });
+    assert.equal(syncCalls, 0, "the session owner already synced credits");
+    assert.equal(directApplyCalls, 0, "retagSession bypasses direct AudioTagService.apply");
+    assert.equal(sessionApplyCalls, 1);
+    assert.equal(sessionApplyPermitHeld, true);
+    assert.equal(sessionApplyDeferPersistence, true);
+
+    const persisted = db.prepare(
+      "SELECT file_size, modified_at, managed_tag_fingerprint, verified_at FROM TrackFiles WHERE id = ?",
+    ).get(fileId) as { file_size: number; modified_at: string | null; managed_tag_fingerprint: string | null; verified_at: string | null };
+    assert.equal(persisted.file_size, 4321);
+    assert.equal(persisted.modified_at, "2026-06-01T00:00:00.000Z");
+    assert.equal(persisted.managed_tag_fingerprint, `session-fp-${fileId}`);
+    assert.ok(persisted.verified_at);
+
+    await conversion.retagUnderDiskAdmission(folder, [fileId], meta);
+    assert.equal(syncCalls, 1, "without a session credits sync before the HDD permit");
+    assert.equal(directApplyCalls, 1);
+    assert.equal(sessionApplyCalls, 1);
+  } finally {
+    db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(fileId);
+  }
+});
+
+test("ConvertLossless reuses one album retag session, warms covers and syncs credits once per converted album, skips overhead for skipped albums, and persists tags/fingerprints", needsFlac, async (t) => {
+  const { runConvertLossless } = await import("../commands/audio-file-maintenance.js");
+  const { AudioTagService } = await import("./audio-tag-service.js");
+  const { TrackArtistCreditSync } = await import("../metadata/track-artist-credit-sync.js");
+  const { ioPermitIsHeld } = await import("../commands/disk-admission.js");
+
+  const previousQuality = config.getConfigSection("quality");
+  const previousMetadata = config.getConfigSection("metadata");
+  const previousPath = config.getConfigSection("path");
+  config.updateConfig("metadata", { ...previousMetadata, album_cover_name: "cover.jpg", album_cover_resolution: 128 });
+  config.updateConfig("quality", { ...previousQuality, lossless_storage: "flac", recompress_flac_level8: false, embed_cover: true, file_pass_workers: 1 });
+  config.updateConfig("path", { ...previousPath, minimum_free_space_gb: 0 });
+
+  const { editionId } = seedCanonicalAlbum(db, {
+    artistMbid: "artist-multi-alac",
+    artistName: "Multi Artist",
+    releaseGroupMbid: "rg-multi-alac",
+    releaseMbid: "rel-multi-alac",
+    title: "Multi Album",
+    tracks: [
+      { trackMbid: "track-multi-1", recordingMbid: "rec-multi-1", title: "Track One", position: 1 },
+      { trackMbid: "track-multi-2", recordingMbid: "rec-multi-2", title: "Track Two", position: 2 },
+      { trackMbid: "track-multi-3", recordingMbid: "rec-multi-3", title: "Track Three", position: 3 },
+    ],
+  });
+  const albumDir = path.join(process.env.MUSIC_PATH!, "Multi Artist", "Multi Album");
+  const albumIds = [1, 2, 3].map((position) => {
+    const file = path.join(albumDir, `0${position} - Track ${position}.m4a`);
+    tone(file, { frequency: 330 + position * 110, volume: 0.4, codec: ["-c:a", "alac", "-sample_fmt", "s16p", "-metadata", "title=Wrong Title"] });
+    return seedTrackFile({
+      suffix: `multi-${position}`,
+      filePath: file,
+      codec: "ALAC",
+      editionMbid: "rel-multi-alac",
+      trackMbid: `track-multi-${position}`,
+      recordingMbid: `rec-multi-${position}`,
+      releaseGroupMbid: "rg-multi-alac",
+      artistMbid: "artist-multi-alac",
+      editionId,
+    });
+  });
+  // Write a real folder cover larger than album_cover_resolution so warmAlbumCovers runs jpeg-420-q4-v1 once.
+  ffmpeg(["-f", "lavfi", "-i", "color=c=blue:s=256x256:d=1", "-frames:v", "1", path.join(albumDir, "cover.jpg")]);
+
+  const { editionId: skippedEditionId } = seedCanonicalAlbum(db, {
+    artistMbid: "artist-skip-aac",
+    artistName: "Skip Artist",
+    releaseGroupMbid: "rg-skip-aac",
+    releaseMbid: "rel-skip-aac",
+    title: "Skip Album",
+    tracks: [{ trackMbid: "track-skip-1", recordingMbid: "rec-skip-1", title: "AAC Only", position: 1 }],
+  });
+  const skippedFile = path.join(process.env.MUSIC_PATH!, "Skip Artist", "Skip Album", "01 - AAC Only.m4a");
+  tone(skippedFile, { frequency: 440, volume: 0.4, codec: ["-c:a", "aac", "-b:a", "128k"] });
+  const skippedId = seedTrackFile({
+    suffix: "skip-aac",
+    filePath: skippedFile,
+    codec: "ALAC",
+    editionMbid: "rel-skip-aac",
+    trackMbid: "track-skip-1",
+    recordingMbid: "rec-skip-1",
+    releaseGroupMbid: "rg-skip-aac",
+    artistMbid: "artist-skip-aac",
+    editionId: skippedEditionId,
+  });
+
+  const syncCalls: number[][] = [];
+  const sessions: Array<{
+    warmCalls: number[][];
+    applyCalls: Array<{ ids: number[]; deferPersistence: boolean | undefined }>;
+    closeCalls: number;
+  }> = [];
+
+  const originalCreate = AudioTagService.createRetagSession.bind(AudioTagService);
+  t.mock.method(TrackArtistCreditSync, "syncForTrackFiles", async (ids: number[]) => {
+    assert.equal(ioPermitIsHeld(), false, "credit sync must run outside HDD permit");
+    syncCalls.push([...ids]);
+    return { supported: true, requested: ids.length, changed: 0, artistsRepaired: 0 };
+  });
+  t.mock.method(AudioTagService, "createRetagSession", (): ReturnType<typeof AudioTagService.createRetagSession> => {
+    const inner = originalCreate();
+    const record = { warmCalls: [] as number[][], applyCalls: [] as Array<{ ids: number[]; deferPersistence: boolean | undefined }>, closeCalls: 0 };
+    sessions.push(record);
+    return {
+      apply: (ids, options) => {
+        record.applyCalls.push({ ids: [...ids], deferPersistence: options?.deferPersistence });
+        return inner.apply(ids, options);
+      },
+      warmAlbumCovers: async (ids) => {
+        assert.equal(ioPermitIsHeld(), false, "warmAlbumCovers must run outside HDD permit");
+        record.warmCalls.push([...ids]);
+        return inner.warmAlbumCovers(ids);
+      },
+      flushAlbum: () => inner.flushAlbum(),
+      warnings: () => inner.warnings(),
+      close: () => {
+        record.closeCalls += 1;
+        return inner.close();
+      },
+    };
+  });
+
+  const coverTempsBefore = new Set(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("discogenius-embedded-cover-")));
+  try {
+    await runConvertLossless({ id: 0 } as never, {
+      updateCommandDescription: () => {},
+    } as never);
+    const coverTempsAfter = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("discogenius-embedded-cover-") && !coverTempsBefore.has(name));
+    assert.deepEqual(coverTempsAfter, [], "album session close() removes temporary cover directories");
+
+    assert.equal(sessions.length, 2, "one retag session per album");
+    for (const session of sessions) {
+      assert.equal(session.closeCalls, 1, "every album session must close in finally");
+    }
+    assert.equal(syncCalls.length, 1, "credit sync runs once for the converted album and zero times for the skipped album");
+    assert.deepEqual(syncCalls[0], albumIds);
+
+    const convertedSession = sessions.find((s) => s.applyCalls.length > 0);
+    const skippedSession = sessions.find((s) => s.applyCalls.length === 0);
+    assert.ok(convertedSession, "converted album used a retag session");
+    assert.ok(skippedSession, "skipped album paid zero retag work");
+    assert.deepEqual(convertedSession.warmCalls, [albumIds], "album covers warmed once with all album file IDs");
+    assert.deepEqual(skippedSession.warmCalls, [], "skipped album never warms covers");
+    assert.equal(convertedSession.applyCalls.length, 3);
+    for (const call of convertedSession.applyCalls) {
+      assert.equal(call.deferPersistence, true, "session.apply uses deferPersistence: true");
+    }
+
+    const expectedTitles = ["Track One", "Track Two", "Track Three"];
+    const expectedRecordings = ["rec-multi-1", "rec-multi-2", "rec-multi-3"];
+    for (const [index, id] of albumIds.entries()) {
+      const row = db.prepare(`
+        SELECT file_path, extension, codec, file_size, modified_at, managed_tag_fingerprint, verified_at
+        FROM TrackFiles WHERE id = ?
+      `).get(id) as {
+        file_path: string;
+        extension: string;
+        codec: string;
+        file_size: number;
+        modified_at: string | null;
+        managed_tag_fingerprint: string | null;
+        verified_at: string | null;
+      };
+      assert.equal(row.extension, "flac");
+      assert.equal(row.codec, "FLAC");
+      assert.ok(row.file_size > 0);
+      assert.ok(row.modified_at);
+      assert.ok(row.managed_tag_fingerprint, `TrackFiles #${id} managed_tag_fingerprint must be persisted`);
+      assert.ok(row.verified_at);
+
+      const { common } = await mm.parseFile(row.file_path);
+      assert.equal(common.title, expectedTitles[index]);
+      assert.equal(common.musicbrainz_recordingid, expectedRecordings[index]);
+      assert.equal(common.picture?.length, 1, "embedded cover written from warmed album session");
+    }
+    assert.equal(fs.existsSync(skippedFile), true, "skipped AAC stays untouched");
+  } finally {
+    db.prepare(`DELETE FROM TrackFiles WHERE id IN (${[...albumIds, skippedId].join(",")})`).run();
+    config.updateConfig("metadata", previousMetadata);
+    config.updateConfig("quality", previousQuality);
+    config.updateConfig("path", previousPath);
+  }
+});
+
 test("the library pass stops while the disk has less room than has to stay free", async () => {
   const { runConvertLossless } = await import("../commands/audio-file-maintenance.js");
   const source = path.join(process.env.MUSIC_PATH!, "space.m4a");
@@ -770,4 +1021,62 @@ test("the library pass stops while the disk has less room than has to stay free"
     updateCommandDescription: (update: { description?: string }) => { description = update.description ?? description; },
   } as never);
   assert.match(description, /^Stopped, the next run goes on: .* GB free.*Converted 0 file\(s\).*0 failed/);
+});
+
+test("unrepairable decode failures mark TrackFiles damaged, keep the file, and leave lossless pending indexes", async () => {
+  const { migrateTrackFileByteFacts, LOSSLESS_SOURCE_PENDING_SQL } = await import("../../database/schema/track-file-byte-facts.js");
+  assert.equal(conversion.isUnrepairableDecodeError(new Error("ffmpeg alac decode failed (183): Invalid data found when processing input")), true);
+  assert.equal(conversion.isUnrepairableDecodeError(new Error("FLAC encode failed (1): No space left on device")), false);
+  assert.equal(conversion.isUnrepairableDecodeError(new Error("FLAC encode of track.m4a timed out")), false);
+
+  // Re-running migration upgrades legacy partial indexes that lacked damage_reason IS NULL.
+  db.exec("DROP INDEX IF EXISTS idx_track_files_lossless_source");
+  db.exec(`CREATE INDEX idx_track_files_lossless_source ON TrackFiles(id) WHERE file_type = 'track' AND library_slot = 'stereo' AND (codec IN ('ALAC', 'alac') OR LOWER(extension) IN ('wav', 'aif', 'aiff', 'wv', 'ape'))`);
+  migrateTrackFileByteFacts(db);
+  const indexSql = String(db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_track_files_lossless_source'").pluck().get() ?? "");
+  assert.match(indexSql, /damage_reason IS NULL/);
+
+  if (!hasTool("ffmpeg") || !hasTool("flac")) return;
+  const corruptPath = path.join(process.env.MUSIC_PATH!, "corrupt-alac.m4a");
+  tone(corruptPath, { frequency: 440, volume: 0.2, codec: ["-c:a", "alac"] });
+  // Truncate mid-stream so ffprobe still sees ALAC headers while full ffmpeg decode fails.
+  const originalBytes = fs.readFileSync(corruptPath);
+  fs.writeFileSync(corruptPath, originalBytes.subarray(0, Math.floor(originalBytes.length * 0.4)));
+  const fileSize = fs.statSync(corruptPath).size;
+  const fileId = Number(db.prepare(`
+    INSERT INTO TrackFiles (file_path, filename, relative_path, library_root, extension, codec, file_size, file_type, library_slot)
+    VALUES (?, 'corrupt-alac.m4a', 'corrupt-alac.m4a', ?, 'm4a', 'ALAC', ?, 'track', 'stereo')
+    RETURNING id
+  `).pluck().get(corruptPath, process.env.MUSIC_PATH, fileSize));
+  const pendingBefore = Number(db.prepare(`SELECT COUNT(*) FROM TrackFiles WHERE id = ? AND ${LOSSLESS_SOURCE_PENDING_SQL}`).pluck().get(fileId));
+  assert.equal(pendingBefore, 1);
+
+  const outcome = await conversion.convertLibraryLosslessFile(fileId, meta);
+  assert.equal(outcome.status, "damaged");
+  assert.equal(fs.existsSync(corruptPath), true, "damaged file must remain on disk");
+  const row = db.prepare("SELECT damage_reason, damaged_at FROM TrackFiles WHERE id = ?").get(fileId) as { damage_reason: string | null; damaged_at: string | null };
+  assert.match(String(row.damage_reason || ""), /ffmpeg alac decode failed/i);
+  assert.ok(row.damaged_at);
+  const pendingAfter = Number(db.prepare(`SELECT COUNT(*) FROM TrackFiles WHERE id = ? AND ${LOSSLESS_SOURCE_PENDING_SQL}`).pluck().get(fileId));
+  assert.equal(pendingAfter, 0);
+});
+
+test("ConvertLossless running progress line surfaces live savedBytes", async () => {
+  const { formatSavedBytes, runConvertLossless } = await import("../commands/audio-file-maintenance.js");
+  assert.equal(formatSavedBytes(0), "0 B");
+  assert.equal(formatSavedBytes(512), "512 B");
+  assert.equal(formatSavedBytes(1_500), "1.5 KB");
+  assert.equal(formatSavedBytes(12_400_000_000), "12.4 GB");
+  assert.equal(formatSavedBytes(-2_500_000), "-2.5 MB");
+
+  config.updateConfig("quality", { ...config.getConfigSection("quality"), lossless_storage: "flac", recompress_flac_level8: false });
+  config.updateConfig("path", { ...config.getConfigSection("path"), minimum_free_space_gb: 1e9 });
+  const descriptions: string[] = [];
+  await runConvertLossless({ id: 0 } as never, {
+    updateCommandDescription: (update: { description?: string }) => {
+      if (update.description) descriptions.push(update.description);
+    },
+  } as never);
+  assert.ok(descriptions.length >= 2);
+  assert.match(descriptions[0], /^Storing lossless as FLAC level 8 with 1\/\d+ worker\(s\): .*, saved 0 B$/);
 });

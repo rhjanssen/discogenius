@@ -16,11 +16,16 @@ import {
 } from "@fluentui/react-components";
 import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { useState } from "react";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
 import { dispatchActivityRefresh } from "@/utils/appEvents";
 
 const useStyles = makeStyles({
+    surface: {
+        width: `calc(100vw - 2 * ${tokens.spacingHorizontalL})`,
+        maxWidth: "600px",
+    },
     content: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalM },
     list: {
         display: "flex",
@@ -51,6 +56,7 @@ export const StrayFilesDialog = ({ open, onClose }: { open: boolean; onClose: ()
     const styles = useStyles();
     const { toast } = useToast();
     const [pruneEmptyFolders, setPruneEmptyFolders] = useState(true);
+    const [confirmOpen, setConfirmOpen] = useState(false);
     const preview = useInfiniteQuery({
         queryKey: ["stray-files"],
         enabled: open,
@@ -70,16 +76,25 @@ export const StrayFilesDialog = ({ open, onClose }: { open: boolean; onClose: ()
     const remove = useMutation({
         mutationFn: () => api.removeStrayFiles(preview.data!.pages[0].inventoryCommandId, pruneEmptyFolders),
         onSuccess: () => {
+            setConfirmOpen(false);
             toast({ title: "Stray file removal queued", description: "Follow it under Activity." });
             dispatchActivityRefresh();
             onClose();
         },
+        onError: () => {
+            setConfirmOpen(false);
+        },
     });
+    const handleClose = () => {
+        if (remove.isPending) return;
+        setConfirmOpen(false);
+        onClose();
+    };
     const error = remove.error ?? preview.error;
 
     return (
-        <Dialog open={open} onOpenChange={(_, data) => { if (!data.open) onClose(); }}>
-            <DialogSurface>
+        <Dialog open={open} onOpenChange={(_, data) => { if (!data.open) handleClose(); }}>
+            <DialogSurface className={styles.surface}>
                 <DialogBody>
                     <DialogTitle>Stray files</DialogTitle>
                     <DialogContent className={styles.content}>
@@ -118,15 +133,36 @@ export const StrayFilesDialog = ({ open, onClose }: { open: boolean; onClose: ()
                         ) : null}
                     </DialogContent>
                     <DialogActions>
-                        <Button appearance="secondary" onClick={onClose}>Close</Button>
+                        <Button appearance="secondary" onClick={handleClose}>Close</Button>
                         <Button
                             appearance="primary"
                             disabled={!(removable || preview.hasNextPage) || remove.isPending}
-                            onClick={() => remove.mutate()}
+                            onClick={() => setConfirmOpen(true)}
                         >
                             Remove all stray files
                         </Button>
                     </DialogActions>
+                    <ConfirmDialog
+                        open={open && confirmOpen}
+                        busy={remove.isPending}
+                        title="Remove all stray files?"
+                        confirm={{ children: remove.isPending ? "Queueing…" : "Delete permanently" }}
+                        onCancel={() => setConfirmOpen(false)}
+                        onConfirm={() => remove.mutate()}
+                    >
+                        <div className={styles.content}>
+                            <Text>
+                                Eligible stray files from this scan will be permanently deleted from disk.
+                                {pruneEmptyFolders ? " Folders that end up empty will also be removed." : ""}
+                            </Text>
+                            {preview.hasNextPage ? (
+                                <Text>
+                                    More than {entries.length} {entries.length === 1 ? "file" : "files"} matched this scan.
+                                    All eligible files from the scan will be removed, not only the ones currently shown.
+                                </Text>
+                            ) : null}
+                        </div>
+                    </ConfirmDialog>
                 </DialogBody>
             </DialogSurface>
         </Dialog>

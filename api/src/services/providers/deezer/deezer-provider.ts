@@ -244,6 +244,7 @@ export class DeezerProvider implements StreamingProvider {
     videoPreviews: false,
     videoDownloads: false,
     artwork: true,
+    albumVideoCovers: false,
     editorialMetadata: false,
     providerIds: true,
     stereoQuality: "Up to HIGH (16-bit FLAC) or NORMAL (MP3 320)",

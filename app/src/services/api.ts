@@ -32,11 +32,13 @@ import type {
   MediaServer,
   MediaServerCheckContract,
   MediaServerComparisonContract,
+  MediaServerPlaylistSyncContract,
   MediaServersConfigContract,
   MediaServersConfigUpdateContract,
   NotificationsConfigContract,
   NotificationsConfigUpdateContract,
   MetadataConfigContract,
+  BackupConfigContract,
   MonitoringConfigContract,
   MonitoringConfigUpdateResponseContract,
   MonitoringStatusResponseContract,
@@ -48,10 +50,12 @@ import type {
   QualityConfigContract,
 } from '@contracts/config';
 import {
+  parseBackupConfigContract,
   parseCatalogConfigContract,
   parseFilteringConfigContract,
   parseMediaServerCheckContract,
   parseMediaServerComparisonContract,
+  parseMediaServerPlaylistSyncContract,
   parseMediaServersConfigContract,
   parseNotificationsConfigContract,
   parseMetadataConfigContract,
@@ -100,6 +104,7 @@ import type {
   ManualMatchCandidatesContract,
   ManualMatchResultContract,
   NavBadgesContract,
+  StorageUsageContract,
   SystemStatusContract,
 } from '@contracts/system-status';
 import type { BackupsContract } from '@contracts/backups';
@@ -427,6 +432,41 @@ export type QueueDownloadRequest = {
   description?: string | null;
 };
 
+export type UnmappedSuggestConfidence = 'high' | 'medium' | 'low';
+
+export type UnmappedSuggestMatchedTrack = {
+  fileId: number;
+  trackId: number;
+  trackTitle: string;
+  score: number;
+};
+
+export type UnmappedSuggestCandidate = {
+  albumId: number;
+  albumMbid: string | null;
+  editionId: number;
+  editionMbid: string | null;
+  artistName: string;
+  albumTitle: string;
+  releaseDate: string | null;
+  score: number;
+  confidence: UnmappedSuggestConfidence;
+  matchedTracks: UnmappedSuggestMatchedTrack[];
+  reason: string;
+};
+
+export type UnmappedSuggestGroup = {
+  groupKey: string;
+  fileIds: number[];
+  inferredArtist: string | null;
+  inferredAlbum: string | null;
+  suggestions: UnmappedSuggestCandidate[];
+};
+
+export type UnmappedSuggestResponse = {
+  groups: UnmappedSuggestGroup[];
+};
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -693,6 +733,14 @@ class ApiClient {
     return this.request(`/v1/config/media-servers/${server}/comparison`, { method: 'POST', body: JSON.stringify({ fix }) }, parseMediaServerComparisonContract);
   }
 
+  getMediaServerPlaylistSync(server: MediaServer): Promise<MediaServerPlaylistSyncContract> {
+    return this.request(`/v1/config/media-servers/${server}/playlists-sync`, {}, parseMediaServerPlaylistSyncContract);
+  }
+
+  syncMediaServerPlaylists(server: MediaServer): Promise<MediaServerPlaylistSyncContract> {
+    return this.request(`/v1/config/media-servers/${server}/playlists-sync`, { method: 'POST' }, parseMediaServerPlaylistSyncContract);
+  }
+
   getNotificationsConfig(): Promise<NotificationsConfigContract> {
     return this.request('/v1/config/notifications', {}, parseNotificationsConfigContract);
   }
@@ -786,6 +834,14 @@ class ApiClient {
     return this.request('/unmapped/identify', {
       method: 'POST',
       body: JSON.stringify({ fileIds, releaseMbid }),
+    });
+  }
+
+  async suggestUnmappedFiles(fileIds: number[], folder?: string): Promise<UnmappedSuggestResponse> {
+    const body = folder ? { fileIds, folder } : { fileIds };
+    return this.request('/unmapped/suggest', {
+      method: 'POST',
+      body: JSON.stringify(body),
     });
   }
 
@@ -1571,6 +1627,21 @@ class ApiClient {
     return this.request('/v1/system/status');
   }
 
+  async getStorageUsage(refresh = false): Promise<StorageUsageContract> {
+    return this.request(`/v1/system/status/storage${refresh ? '?refresh=1' : ''}`);
+  }
+
+  async getBackupConfig(): Promise<BackupConfigContract> {
+    return this.request('/v1/config/backup', {}, parseBackupConfigContract);
+  }
+
+  async updateBackupConfig(updates: Partial<BackupConfigContract>): Promise<{ success: boolean }> {
+    return this.request('/v1/config/backup', {
+      method: 'POST',
+      body: JSON.stringify(updates),
+    });
+  }
+
   async getBackups(): Promise<BackupsContract> {
     return this.request('/v1/system/status/backups');
   }
@@ -1613,6 +1684,14 @@ class ApiClient {
     });
   }
 
+  async getBackgroundWorkControl(): Promise<{ isPaused: boolean }> {
+    return this.request('/v1/system/task/control');
+  }
+
+  async setBackgroundWorkPaused(isPaused: boolean): Promise<{ isPaused: boolean }> {
+    return this.request('/v1/system/task/control', { method: 'PUT', body: JSON.stringify({ isPaused }) });
+  }
+
   async updateSystemTask(id: string, updates: UpdateSystemTaskRequestContract): Promise<SystemTaskContract> {
     return this.request(`/v1/system/task/${id}`, {
       method: 'PATCH',
@@ -1624,6 +1703,12 @@ class ApiClient {
     return this.request(`/v1/system/task/${id}/run`, {
       method: 'POST',
     }, parseRunSystemTaskResponseContract);
+  }
+
+  async cancelCommand(id: number): Promise<{ success: boolean; cancellationRequested?: boolean; status?: string }> {
+    return this.request(`/v1/command/${id}`, {
+      method: 'DELETE',
+    });
   }
 
   async addToQueue(url: string | null | undefined, type: string, providerId?: string | null, payload?: Partial<QueueDownloadRequest> | Record<string, unknown>) {

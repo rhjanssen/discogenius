@@ -410,3 +410,54 @@ test("an unlocked album stays unlocked after a restart", async () => {
     dbModule.initDatabase();
     assert.deepEqual(lockedRows(), [{ locked: 0, decision: "curation" }]);
 });
+
+test("video bulk download does not leak provider title onto canonical videos, while preserving provider_catalog fallback", async () => {
+    const seeded = seedLibrary();
+    const { db } = dbModule;
+    db.prepare("DELETE FROM DownloadQueue").run();
+
+    // Canonical video with empty/placeholder title must stay "Unknown Video", not provider title.
+    db.prepare(`
+        UPDATE Recordings
+        SET title = '', metadata_status = 'musicbrainz'
+        WHERE id = ?
+    `).run(seeded.videoId);
+    db.prepare(`
+        UPDATE ProviderItems
+        SET title = 'Leaked Provider Video Title'
+        WHERE provider = 'tidal' AND entity_type = 'video' AND provider_id = '200'
+    `).run();
+
+    await serviceModule.LibraryBulkActionService.apply("video", "download", [seeded.videoId]);
+    const canonicalRow = db.prepare(`
+        SELECT title FROM DownloadQueue WHERE media_kind = 'video' AND ref_key = ?
+    `).get(seeded.videoId) as { title: string };
+    assert.equal(canonicalRow.title, "Unknown Video");
+
+    // provider_catalog video (mbid IS NULL) keeps its provider title fallback.
+    db.prepare("DELETE FROM DownloadQueue").run();
+    const catalogVideoId = (db.prepare(`
+        INSERT INTO Recordings (
+            foreign_recording_id, mbid, artist_metadata_id, artist_mbid, title, is_video, metadata_status
+        ) VALUES ('provider-only-vid', NULL, 101, 'artist-mbid-1', 'Unknown Video', 1, 'provider_catalog')
+        RETURNING id
+    `).get() as { id: number }).id;
+    const providerItemId = (db.prepare(`
+        INSERT INTO ProviderItems (
+            provider, entity_type, provider_id, title, provider_type, availability
+        ) VALUES ('tidal', 'video', '201', 'Allowed Provider Catalog Title', 'MUSIC_VIDEO', 'available')
+        RETURNING id
+    `).get() as { id: number }).id;
+    db.prepare(`
+        INSERT INTO ProviderVideoMatches (
+            provider_video_item_id, recording_id, match_state, decision_source,
+            confidence, method, matcher_version
+        ) VALUES (?, ?, 'accepted', 'automatic', 1, 'test', 1)
+    `).run(providerItemId, catalogVideoId);
+
+    await serviceModule.LibraryBulkActionService.apply("video", "download", [String(catalogVideoId)]);
+    const fallbackRow = db.prepare(`
+        SELECT title FROM DownloadQueue WHERE media_kind = 'video' AND ref_key = ?
+    `).get(String(catalogVideoId)) as { title: string };
+    assert.equal(fallbackRow.title, "Allowed Provider Catalog Title");
+});

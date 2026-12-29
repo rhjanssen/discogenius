@@ -1,9 +1,17 @@
-import { linkCachedMediaCoverSidecar } from "../metadata/media-cover-service.js";
+import {
+  getMediaCoverFolder,
+  linkCachedMediaCoverSidecar,
+  normalizeMediaCoverEntityId,
+  normalizeMediaCoverType,
+  prepareMediaCoverSidecarLinks,
+  type MediaCoverEntity,
+  type PreloadedMediaCoverSidecarLinks,
+} from "../metadata/media-cover-service.js";
 import { classifyUnmonitoredFiles } from "./unmonitored-file-policy.js";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { db, batchDelete, withSqliteWriteGate } from "../../database.js";
+import { db, batchDelete, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { followTrackRecordings } from "../catalog/catalog-track-reconciliation.js";
 import {
   Config,
@@ -14,7 +22,7 @@ import {
 import {
   allowsInlineVideoPlacement,
 } from "./video-folder-layout.js";
-import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord, type NamingContext, type library_root } from "../config/naming.js";
+import { capPathComponent, getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath, resolveArtistFolderFromRecord, type NamingContext, type library_root } from "../config/naming.js";
 import { resolveArtistFolderForExpectedPath } from "../music/artist-paths.js";
 import {
   getCurrentLibraryRootPath,
@@ -31,6 +39,7 @@ import {
   normalizeComparablePath,
   normalizeResolvedPath,
   resolvedPathIsInsideRoot,
+  warmCaseSensitivityCache,
 } from "./path-utils.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { emitFileAdded, emitFileDeleted, emitFileUpgraded } from "../commands/app-events.js";
@@ -46,8 +55,10 @@ import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { libraryNameForSlot, SPATIAL_LIBRARY_NAME } from "../music/library-settings-sync.js";
 import { renderAudioRelativePathForLibrary } from "./audio-library-path.js";
 import { getCanonicalAlbumMetadata, getCanonicalMediumNaming } from "../metadata/canonical-album-metadata.js";
-import { ExtraFileService, FOLDER_SCOPED_METADATA_TYPES, isExtraFileType, isLyricExtraFileType, isMetadataExtraFileType } from "../extras/files/extra-file-service.js";
-import { captureLinkedExtras, releaseExtrasForDeletedTrackFiles } from "../extras/files/extra-file-deletion.js";
+import { ExtraFileService, FOLDER_SCOPED_METADATA_TYPES, isExtraFileType, isLyricExtraFileType, isMetadataExtraFileType, type ExtraFileTableName } from "../extras/files/extra-file-service.js";
+import { captureLinkedExtras, releaseExtrasForDeletedTrackFiles, type LinkedExtraSnapshot } from "../extras/files/extra-file-deletion.js";
+import { currentDiskAdmissionCommandId, withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { LyricFileService } from "../extras/lyrics/lyric-file-service.js";
 import { MetadataFileService, getMetadataType } from "../extras/metadata/files/metadata-file-service.js";
 import { resolveVideoTypeSuffix } from "./video-naming.js";
@@ -352,7 +363,11 @@ function getCanonicalVideoMetadataForRow(row: LibraryFileRow, recordingMbid: str
              WHEN MAX(recording.title) IS NULL
                OR TRIM(MAX(recording.title)) = ''
                OR LOWER(TRIM(MAX(recording.title))) = 'unknown video'
-             THEN COALESCE(NULLIF(TRIM(MAX(pi.title)), ''), MAX(recording.title))
+             THEN CASE
+               WHEN MAX(recording.mbid) IS NULL AND MAX(recording.metadata_status) = 'provider_catalog'
+               THEN COALESCE(NULLIF(TRIM(MAX(pi.title)), ''), MAX(recording.title))
+               ELSE MAX(recording.title)
+             END
              ELSE MAX(recording.title)
            END AS title,
            CASE WHEN COUNT(DISTINCT recording.id) = 1 THEN MAX(recording.video_variant) END AS video_variant,
@@ -486,6 +501,35 @@ export async function computeFileSha256(filePath: string): Promise<string | null
   }
 }
 
+export type PreparedLibraryFileUpsert = {
+  artistMetadataId: number;
+  canonicalIdentity: LibraryFileIdentity;
+  matchingLibraries: Array<{ id: number; name: string; root_path: string }>;
+  ownershipRoot: string;
+  existingPathRow: ExistingLibraryFileIdentity | null;
+  catalogIds: {
+    release_group_id: number | null;
+    album_edition_id: number | null;
+    track_id: number | null;
+    recording_id: number | null;
+  };
+  sourceProviderItemId: number | null;
+  sourceProviderItemIdResolved: boolean;
+  preloadedCoverLinks?: PreloadedMediaCoverSidecarLinks;
+  existingPaths?: Map<string, boolean>;
+  resolvedPaths?: Map<string, string>;
+  expectedPaths?: Map<number, string | null>;
+};
+
+export type PreparedLibraryFileWrite = {
+  fileStat: LibraryFileStat | null;
+  preloadedCoverLinks?: PreloadedMediaCoverSidecarLinks;
+  existingPaths: Map<string, boolean>;
+  resolvedPaths: Map<string, string>;
+  expectedPaths: Map<number, string | null>;
+  preResolved: PreparedLibraryFileUpsert;
+};
+
 export type LibraryFileUpsertParams = {
   artistId: string;
   libraryId?: number | null;
@@ -514,6 +558,16 @@ export type LibraryFileUpsertParams = {
    * `null` records a file that is not on disk yet.
    */
   fileStat: LibraryFileStat | null;
+  /** Preloaded cover links from `prepareTrackedAssetWrite` (avoids sync disk reads inside the write gate). */
+  preloadedCoverLinks?: PreloadedMediaCoverSidecarLinks;
+  /** Prechecked path existence from `prepareTrackedAssetWrite` (avoids `fs.existsSync` inside the write gate). */
+  existingPaths?: ReadonlyMap<string, boolean>;
+  /** Pre-resolved stored paths from `prepareTrackedAssetWrite` (avoids `resolveStoredLibraryPath`'s `fs.existsSync` inside the write gate). */
+  resolvedPaths?: ReadonlyMap<string, string>;
+  /** Precomputed expected paths from `prepareTrackedAssetWrite` (avoids `computeExpectedPath` and uncached case-sensitivity probes inside the write gate). */
+  expectedPaths?: ReadonlyMap<number, string | null>;
+  /** Pre-resolved DB lookups from `prepareLibraryFileUpsert` so the write gate runs pure writes. */
+  preResolved?: PreparedLibraryFileUpsert;
   fileHash?: string | null;
   managedTagFingerprint?: string | null;
   replaygainTrackGain?: number | null;
@@ -555,9 +609,32 @@ type RebaseLibraryFileRow = {
   media_id: number | null;
   file_path: string;
   relative_path: string | null;
+  expected_path: string | null;
+  needs_rename: number | null;
   library_root: string | null;
   file_type: string;
   quality: string | null;
+  modified_at?: string | null;
+  verified_at?: string | null;
+  last_updated?: string | null;
+};
+
+type RebasePlannedUpdate = {
+  table: "TrackFiles" | "MetadataFiles" | "LyricFiles" | "ExtraFiles";
+  id: number;
+  nextFilePath: string;
+  nextRelativePath: string;
+  nextModifiedAt: string | null;
+  previous: {
+    filePath: string;
+    relativePath: string | null;
+    expectedPath: string | null;
+    needsRename: number;
+    modifiedAt: string | null;
+    verifiedAt: string | null;
+    lastUpdated: string | null;
+  };
+  event: LibraryFileEventInput;
 };
 
 /** An Atmos file may stay in the stereo library only while it is the only version of that edition's track there. */
@@ -932,147 +1009,70 @@ export class LibraryFilesService {
     return resolvedRows;
   }
 
-  static rebaseArtistPathsAfterMove(options: {
+  static async rebaseArtistPathsAfterMove(options: {
     artistId: string;
     sourcePath: string;
     destinationPath: string;
-  }): { updated: number } {
-    // A move spans all playable and sidecar tables. If any later row fails,
-    // the caller rolls the directories back to their source locations; keeping
-    // earlier row updates would then point the database at paths that no longer
-    // exist. Commit the entire rebase as one write set, and only emit events
-    // after that commit succeeds.
+    yieldToEventLoop?: () => Promise<void>;
+    chunkSize?: number;
+  }): Promise<{ updated: number }> {
     const artistMetadataId = resolveArtistMetadataId(options.artistId);
     const artistMbid = resolveArtistMbid(options.artistId) ?? options.artistId;
     if (artistMetadataId == null) return { updated: 0 };
-    const fileEvents: LibraryFileEventInput[] = [];
-    const updated = db.transaction(() => {
-      const rows = db.prepare(`
-        SELECT id, library_id, artist_metadata_id, NULL AS album_id, provider_id AS media_id, file_path, relative_path, library_root, file_type, quality
-        FROM TrackFiles
-        WHERE artist_metadata_id = ?
-      `).all(artistMetadataId) as RebaseLibraryFileRow[];
 
-      let updatedCount = 0;
-      const update = db.prepare(`
-        UPDATE TrackFiles
-        SET file_path = ?,
-            relative_path = ?,
-            expected_path = ?,
-            needs_rename = 0,
-            verified_at = CURRENT_TIMESTAMP,
-            modified_at = CASE
-              WHEN ? IS NOT NULL THEN ?
-              ELSE modified_at
-            END
-        WHERE id = ?
-      `);
+    const yieldLoop = options.yieldToEventLoop ?? (() => new Promise<void>((resolve) => setImmediate(resolve)));
+    const chunkSize = Math.max(1, options.chunkSize ?? 25);
 
-      for (const row of rows) {
-        const currentRoot = resolveLibraryRootPath(row.library_root, row.file_path);
-        if (!currentRoot) {
-          continue;
-        }
+    const trackRows = db.prepare(`
+      SELECT id, library_id, artist_metadata_id, NULL AS album_id, provider_id AS media_id,
+             file_path, relative_path, expected_path, needs_rename,
+             library_root, file_type, quality, modified_at, verified_at
+      FROM TrackFiles
+      WHERE artist_metadata_id = ?
+    `).all(artistMetadataId) as RebaseLibraryFileRow[];
 
-        const currentRelativePath = row.relative_path || path.relative(currentRoot, row.file_path);
-        const rebasedRelativePath = rebaseRelativePathPrefix(
-          currentRelativePath,
-          options.sourcePath,
-          options.destinationPath,
-        );
+    const planned: RebasePlannedUpdate[] = [];
+    const trackCandidates: Array<{ row: RebaseLibraryFileRow; nextFilePath: string; nextRelativePath: string }> = [];
 
-        if (!rebasedRelativePath) {
-          continue;
-        }
+    for (const row of trackRows) {
+      const currentRoot = resolveLibraryRootPath(row.library_root, row.file_path);
+      if (!currentRoot) continue;
+      const currentRelativePath = row.relative_path || path.relative(currentRoot, row.file_path);
+      const rebasedRelativePath = rebaseRelativePathPrefix(
+        currentRelativePath,
+        options.sourcePath,
+        options.destinationPath,
+      );
+      if (!rebasedRelativePath) continue;
+      trackCandidates.push({
+        row,
+        nextFilePath: path.join(currentRoot, rebasedRelativePath),
+        nextRelativePath: rebasedRelativePath,
+      });
+    }
 
-        const nextFilePath = path.join(currentRoot, rebasedRelativePath);
-        let modifiedAt: string | null = null;
-        try {
-          modifiedAt = fs.statSync(nextFilePath).mtime.toISOString();
-        } catch {
-          modifiedAt = null;
-        }
-
-        update.run(
+    const STAT_BATCH_SIZE = 16;
+    for (let i = 0; i < trackCandidates.length; i += STAT_BATCH_SIZE) {
+      const batch = trackCandidates.slice(i, i + STAT_BATCH_SIZE);
+      const stats = await Promise.all(batch.map((candidate) => readLibraryFileStat(candidate.nextFilePath)));
+      for (let j = 0; j < batch.length; j += 1) {
+        const { row, nextFilePath, nextRelativePath } = batch[j];
+        planned.push({
+          table: "TrackFiles",
+          id: row.id,
           nextFilePath,
-          rebasedRelativePath,
-          nextFilePath,
-          modifiedAt,
-          modifiedAt,
-          row.id,
-        );
-
-        fileEvents.push({
-          libraryFileId: row.id,
-          artistId: row.artist_metadata_id,
-          albumId: row.album_id,
-          mediaId: row.media_id,
-          fileType: row.file_type,
-          filePath: nextFilePath,
-          libraryRoot: row.library_root,
-          quality: row.quality,
-          previousPath: row.file_path,
-          reason: "artist-folder-move",
-        });
-        updatedCount += 1;
-      }
-
-      // Rebase sidecar tables in the same transaction as TrackFiles.
-      const sidecarTables = ["MetadataFiles", "LyricFiles", "ExtraFiles"] as const;
-      for (const table of sidecarTables) {
-        const fileTypeSql = table === "LyricFiles" ? "'lyrics' AS file_type" : "file_type AS file_type";
-        const qualitySql = table === "LyricFiles" ? "quality AS quality" : "NULL AS quality";
-
-        const sidecarRows = db.prepare(`
-          SELECT id AS id,
-            artist_id AS artist_metadata_id,
-            COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
-            COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
-            file_path AS file_path,
-            relative_path AS relative_path,
-            library_root AS library_root,
-            ${fileTypeSql},
-            ${qualitySql}
-          FROM ${table}
-          WHERE artist_id = ?
-        `).all(artistMbid) as RebaseLibraryFileRow[];
-
-        const sidecarUpdate = db.prepare(`
-          UPDATE ${table}
-          SET file_path = ?,
-              relative_path = ?,
-              expected_path = ?,
-              needs_rename = 0,
-              last_updated = CURRENT_TIMESTAMP
-          WHERE id = ?
-        `);
-
-        for (const row of sidecarRows) {
-          const currentRoot = resolveLibraryRootPath(row.library_root, row.file_path);
-          if (!currentRoot) {
-            continue;
-          }
-
-          const currentRelativePath = row.relative_path || path.relative(currentRoot, row.file_path);
-          const rebasedRelativePath = rebaseRelativePathPrefix(
-            currentRelativePath,
-            options.sourcePath,
-            options.destinationPath,
-          );
-
-          if (!rebasedRelativePath) {
-            continue;
-          }
-
-          const nextFilePath = path.join(currentRoot, rebasedRelativePath);
-          sidecarUpdate.run(
-            nextFilePath,
-            rebasedRelativePath,
-            nextFilePath,
-            row.id,
-          );
-
-          fileEvents.push({
+          nextRelativePath,
+          nextModifiedAt: stats[j]?.modifiedAt ?? null,
+          previous: {
+            filePath: row.file_path,
+            relativePath: row.relative_path,
+            expectedPath: row.expected_path,
+            needsRename: Number(row.needs_rename ?? 0),
+            modifiedAt: row.modified_at ?? null,
+            verifiedAt: row.verified_at ?? null,
+            lastUpdated: null,
+          },
+          event: {
             libraryFileId: row.id,
             artistId: row.artist_metadata_id,
             albumId: row.album_id,
@@ -1083,18 +1083,204 @@ export class LibraryFilesService {
             quality: row.quality,
             previousPath: row.file_path,
             reason: "artist-folder-move",
-          });
-          updatedCount += 1;
+          },
+        });
+      }
+      if (i + STAT_BATCH_SIZE < trackCandidates.length) {
+        await yieldLoop();
+      }
+    }
+
+    const sidecarTables = ["MetadataFiles", "LyricFiles", "ExtraFiles"] as const;
+    for (const table of sidecarTables) {
+      const fileTypeSql = table === "LyricFiles" ? "'lyrics' AS file_type" : "file_type AS file_type";
+      const qualitySql = table === "LyricFiles" ? "quality AS quality" : "NULL AS quality";
+
+      const sidecarRows = db.prepare(`
+        SELECT id AS id,
+          artist_id AS artist_metadata_id,
+          COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
+          COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
+          file_path AS file_path,
+          relative_path AS relative_path,
+          expected_path AS expected_path,
+          needs_rename AS needs_rename,
+          last_updated AS last_updated,
+          library_root AS library_root,
+          ${fileTypeSql},
+          ${qualitySql}
+        FROM ${table}
+        WHERE artist_id = ?
+      `).all(artistMbid) as RebaseLibraryFileRow[];
+
+      for (const row of sidecarRows) {
+        const currentRoot = resolveLibraryRootPath(row.library_root, row.file_path);
+        if (!currentRoot) continue;
+        const currentRelativePath = row.relative_path || path.relative(currentRoot, row.file_path);
+        const rebasedRelativePath = rebaseRelativePathPrefix(
+          currentRelativePath,
+          options.sourcePath,
+          options.destinationPath,
+        );
+        if (!rebasedRelativePath) continue;
+        const nextFilePath = path.join(currentRoot, rebasedRelativePath);
+        planned.push({
+          table,
+          id: row.id,
+          nextFilePath,
+          nextRelativePath: rebasedRelativePath,
+          nextModifiedAt: null,
+          previous: {
+            filePath: row.file_path,
+            relativePath: row.relative_path,
+            expectedPath: row.expected_path,
+            needsRename: Number(row.needs_rename ?? 0),
+            modifiedAt: null,
+            verifiedAt: null,
+            lastUpdated: row.last_updated ?? null,
+          },
+          event: {
+            libraryFileId: row.id,
+            artistId: row.artist_metadata_id,
+            albumId: row.album_id,
+            mediaId: row.media_id,
+            fileType: row.file_type,
+            filePath: nextFilePath,
+            libraryRoot: row.library_root,
+            quality: row.quality,
+            previousPath: row.file_path,
+            reason: "artist-folder-move",
+          },
+        });
+      }
+    }
+
+    if (planned.length === 0) {
+      return { updated: 0 };
+    }
+
+    const trackUpdate = db.prepare(`
+      UPDATE TrackFiles
+      SET file_path = ?,
+          relative_path = ?,
+          expected_path = ?,
+          needs_rename = 0,
+          verified_at = CURRENT_TIMESTAMP,
+          modified_at = CASE
+            WHEN ? IS NOT NULL THEN ?
+            ELSE modified_at
+          END
+      WHERE id = ?
+    `);
+    const sidecarUpdates = new Map<RebasePlannedUpdate["table"], { run: (filePath: string, relativePath: string, expectedPath: string, id: number) => unknown }>();
+    for (const table of sidecarTables) {
+      sidecarUpdates.set(
+        table,
+        db.prepare(`
+          UPDATE ${table}
+          SET file_path = ?,
+              relative_path = ?,
+              expected_path = ?,
+              needs_rename = 0,
+              last_updated = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `),
+      );
+    }
+
+    const applied: RebasePlannedUpdate[] = [];
+    try {
+      for (let start = 0; start < planned.length; start += chunkSize) {
+        const chunk = planned.slice(start, start + chunkSize);
+        await withSqliteWriteGate(() => db.transaction(() => {
+          for (const item of chunk) {
+            if (item.table === "TrackFiles") {
+              trackUpdate.run(
+                item.nextFilePath,
+                item.nextRelativePath,
+                item.nextFilePath,
+                item.nextModifiedAt,
+                item.nextModifiedAt,
+                item.id,
+              );
+            } else {
+              sidecarUpdates.get(item.table)!.run(
+                item.nextFilePath,
+                item.nextRelativePath,
+                item.nextFilePath,
+                item.id,
+              );
+            }
+          }
+        })(), "move-artist:rebase-paths");
+        applied.push(...chunk);
+        if (start + chunkSize < planned.length) {
+          await yieldLoop();
         }
       }
-
-      return updatedCount;
-    })();
-
-    for (const event of fileEvents) {
-      this.emitFileUpgraded(event);
+    } catch (error) {
+      if (applied.length > 0) {
+        const trackRestore = db.prepare(`
+          UPDATE TrackFiles
+          SET file_path = ?,
+              relative_path = ?,
+              expected_path = ?,
+              needs_rename = ?,
+              verified_at = ?,
+              modified_at = ?
+          WHERE id = ?
+        `);
+        const sidecarRestores = new Map<RebasePlannedUpdate["table"], { run: (filePath: string, relativePath: string | null, expectedPath: string | null, needsRename: number, lastUpdated: string | null, id: number) => unknown }>();
+        for (const table of sidecarTables) {
+          sidecarRestores.set(
+            table,
+            db.prepare(`
+              UPDATE ${table}
+              SET file_path = ?,
+                  relative_path = ?,
+                  expected_path = ?,
+                  needs_rename = ?,
+                  last_updated = ?
+              WHERE id = ?
+            `),
+          );
+        }
+        const reverseApplied = [...applied].reverse();
+        await runGatedChunkedWrite(
+          reverseApplied,
+          (item) => {
+            if (item.table === "TrackFiles") {
+              trackRestore.run(
+                item.previous.filePath,
+                item.previous.relativePath,
+                item.previous.expectedPath,
+                item.previous.needsRename,
+                item.previous.verifiedAt,
+                item.previous.modifiedAt,
+                item.id,
+              );
+            } else {
+              sidecarRestores.get(item.table)!.run(
+                item.previous.filePath,
+                item.previous.relativePath,
+                item.previous.expectedPath,
+                item.previous.needsRename,
+                item.previous.lastUpdated,
+                item.id,
+              );
+            }
+          },
+          chunkSize,
+          "move-artist:rollback-paths",
+        );
+      }
+      throw error;
     }
-    return { updated };
+
+    for (const item of planned) {
+      this.emitFileUpgraded(item.event);
+    }
+    return { updated: planned.length };
   }
 
   static computeExpectedPath(row: LibraryFileRow, cache?: ExpectedPathCache): { expectedPath: string | null; reason?: string } {
@@ -1259,8 +1445,9 @@ export class LibraryFilesService {
             // Plex allows a descriptive middle segment for multiples, but the UX is weak
             // and multi-provider offers for the same cut must not litter the album folder.
             // Different type suffixes (-lyrics / -live) still coexist via this key.
+            const inlineStem = `${capPathComponent(audioExpectedStem, `${videoTypeSuffix}.${ext}`)}${videoTypeSuffix}`;
             return {
-              expectedPath: path.join(audioExpectedDir, `${audioExpectedStem}${videoTypeSuffix}.${ext}`),
+              expectedPath: path.join(audioExpectedDir, `${inlineStem}.${ext}`),
             };
           }
         }
@@ -1733,68 +1920,72 @@ export class LibraryFilesService {
       libraryRoot,
     } = params;
     const slotValue = librarySlot || "stereo";
-    const exactProviderClause = provider && providerEntityType && providerId
-      ? " OR (provider = ? AND provider_entity_type = ? AND provider_id = ?)"
-      : "";
-    const exactProviderValues = provider && providerEntityType && providerId
-      ? [provider, providerEntityType, providerId]
-      : [];
+    const hasProvider = Boolean(provider && providerEntityType && providerId);
     const rootClause = libraryRoot ? " AND library_root = ?" : "";
     const rootValues = libraryRoot ? [libraryRoot] : [];
+    const isLyricTable = tableName === "LyricFiles";
+    // Unary `+` keeps the outer query on INTEGER PRIMARY KEY / artist_id / provider
+    // rather than scanning idx_metadata_files_file_type or IS NULL indexes.
+    const outerFileTypeClause = isLyricTable ? "" : " AND +file_type = ?";
+    const outerFileTypeValues = isLyricTable ? [] : [fileType];
+    const branchFileTypeClause = isLyricTable ? "" : " AND file_type = ?";
+    const branchFileTypeValues = isLyricTable ? [] : [fileType];
 
     if (mediaId) {
-      if (tableName === "LyricFiles") {
-        return {
-          sql: `(canonical_track_mbid = ? OR canonical_recording_mbid = ?${exactProviderClause}) AND library_slot = ?${rootClause}`,
-          values: [mediaId, mediaId, ...exactProviderValues, slotValue, ...rootValues],
-        };
-      } else {
-        return {
-          sql: `(canonical_track_mbid = ? OR canonical_recording_mbid = ?${exactProviderClause}) AND file_type = ? AND library_slot = ?${rootClause}`,
-          values: [mediaId, mediaId, ...exactProviderValues, fileType, slotValue, ...rootValues],
-        };
+      const branches = [
+        `SELECT id FROM ${tableName} WHERE canonical_track_mbid = ? AND canonical_track_mbid IS NOT NULL${branchFileTypeClause}`,
+        `SELECT id FROM ${tableName} WHERE canonical_recording_mbid = ? AND canonical_recording_mbid IS NOT NULL${branchFileTypeClause}`,
+      ];
+      const branchValues: Array<string | null> = [
+        mediaId,
+        ...branchFileTypeValues,
+        mediaId,
+        ...branchFileTypeValues,
+      ];
+      if (hasProvider) {
+        branches.push(`SELECT id FROM ${tableName} WHERE provider = ? AND provider_entity_type = ? AND provider_id = ? AND provider_id IS NOT NULL`);
+        branchValues.push(provider!, providerEntityType!, providerId!);
       }
+      return {
+        sql: `id IN (${branches.join(" UNION ")}) AND library_slot = ?${outerFileTypeClause}${rootClause}`,
+        values: [...branchValues, slotValue, ...outerFileTypeValues, ...rootValues],
+      };
     }
 
     if (albumId && !mediaId) {
-      if (tableName === "LyricFiles") {
-        return {
-          sql: `(canonical_release_group_mbid = ? OR canonical_release_mbid = ?${exactProviderClause}) AND canonical_track_mbid IS NULL AND canonical_recording_mbid IS NULL AND library_slot = ?${rootClause}`,
-          values: [albumId, albumId, ...exactProviderValues, slotValue, ...rootValues],
-        };
-      } else {
-        return {
-          sql: `(canonical_release_group_mbid = ? OR canonical_release_mbid = ?${exactProviderClause}) AND canonical_track_mbid IS NULL AND canonical_recording_mbid IS NULL AND file_type = ? AND library_slot = ?${rootClause}`,
-          values: [albumId, albumId, ...exactProviderValues, fileType, slotValue, ...rootValues],
-        };
-      }
-    }
-
-    if (!albumId && !mediaId && provider && providerEntityType && providerId) {
-      if (tableName === "LyricFiles") {
-        return {
-          sql: `provider = ? AND provider_entity_type = ? AND provider_id = ? AND library_slot = ?${rootClause}`,
-          values: [provider, providerEntityType, providerId, slotValue, ...rootValues],
-        };
+      const branches = [
+        `SELECT id FROM ${tableName} WHERE canonical_release_group_mbid = ? AND canonical_release_group_mbid IS NOT NULL${branchFileTypeClause}`,
+        `SELECT id FROM ${tableName} WHERE canonical_release_mbid = ? AND canonical_release_mbid IS NOT NULL${branchFileTypeClause}`,
+      ];
+      const branchValues: Array<string | null> = [
+        albumId,
+        ...branchFileTypeValues,
+        albumId,
+        ...branchFileTypeValues,
+      ];
+      if (hasProvider) {
+        branches.push(`SELECT id FROM ${tableName} WHERE provider = ? AND provider_entity_type = ? AND provider_id = ? AND provider_id IS NOT NULL`);
+        branchValues.push(provider!, providerEntityType!, providerId!);
       }
       return {
-        sql: `provider = ? AND provider_entity_type = ? AND provider_id = ? AND file_type = ? AND library_slot = ?${rootClause}`,
-        values: [provider, providerEntityType, providerId, fileType, slotValue, ...rootValues],
+        sql: `id IN (${branches.join(" UNION ")}) AND +canonical_track_mbid IS NULL AND +canonical_recording_mbid IS NULL AND library_slot = ?${outerFileTypeClause}${rootClause}`,
+        values: [...branchValues, slotValue, ...outerFileTypeValues, ...rootValues],
+      };
+    }
+
+    if (!albumId && !mediaId && hasProvider) {
+      return {
+        sql: `provider = ? AND provider_entity_type = ? AND provider_id = ? AND provider_id IS NOT NULL AND library_slot = ?${outerFileTypeClause}${rootClause}`,
+        values: [provider!, providerEntityType!, providerId!, slotValue, ...outerFileTypeValues, ...rootValues],
       };
     }
 
     if (!albumId && !mediaId) {
-      if (tableName === "LyricFiles") {
-        return {
-          sql: `artist_id = ? AND canonical_release_group_mbid IS NULL AND canonical_release_mbid IS NULL AND canonical_track_mbid IS NULL AND canonical_recording_mbid IS NULL AND provider_id IS NULL AND library_slot = ?${rootClause}`,
-          values: [artistId, slotValue, ...rootValues],
-        };
-      } else {
-        return {
-          sql: `artist_id = ? AND canonical_release_group_mbid IS NULL AND canonical_release_mbid IS NULL AND canonical_track_mbid IS NULL AND canonical_recording_mbid IS NULL AND provider_id IS NULL AND file_type = ? AND library_slot = ?${rootClause}`,
-          values: [artistId, fileType, slotValue, ...rootValues],
-        };
-      }
+      const sidecarArtistKey = resolveArtistMbid(artistId) ?? artistId;
+      return {
+        sql: `artist_id = ? AND +canonical_release_group_mbid IS NULL AND +canonical_release_mbid IS NULL AND +canonical_track_mbid IS NULL AND +canonical_recording_mbid IS NULL AND +provider_id IS NULL AND library_slot = ?${outerFileTypeClause}${rootClause}`,
+        values: [sidecarArtistKey, slotValue, ...outerFileTypeValues, ...rootValues],
+      };
     }
 
     return null;
@@ -1924,8 +2115,564 @@ export class LibraryFilesService {
     return row?.id ?? null;
   }
 
+  private static trackedAssetPathKey(options: {
+    filePath: string;
+    libraryRoot?: string | null;
+    relativePath?: string | null;
+  }): string {
+    return `${options.filePath}\0${options.libraryRoot ?? ""}\0${options.relativePath ?? ""}`;
+  }
+
+  static async resolveStoredLibraryPathAsync(options: {
+    filePath: string;
+    libraryRoot?: string | null;
+    relativePath?: string | null;
+  }): Promise<{ resolvedPath: string; exists: boolean }> {
+    const { filePath, libraryRoot, relativePath } = options;
+    if (!filePath) return { resolvedPath: filePath, exists: false };
+    const directExists = await fs.promises.access(filePath).then(() => true, () => false);
+    if (directExists) return { resolvedPath: filePath, exists: true };
+
+    const key = resolveLibraryRootKey(libraryRoot, filePath);
+    if (!key) return { resolvedPath: filePath, exists: false };
+
+    const currentRoot = getCurrentLibraryRootPath(key);
+    const relativeCandidates = new Set<string>();
+    const normalizedRelativePath = relativePath
+      ? String(relativePath)
+        .split(/[\\/]+/g)
+        .filter((segment) => Boolean(segment) && segment !== "." && segment !== "..")
+        .join(path.sep)
+      : null;
+    if (normalizedRelativePath !== null) {
+      relativeCandidates.add(normalizedRelativePath);
+    }
+
+    const rootCandidates = [String(libraryRoot || "").trim(), currentRoot].filter(Boolean);
+    const normalizedFilePath = normalizeComparablePath(filePath);
+    for (const candidateRoot of rootCandidates) {
+      const normalizedRoot = normalizeComparablePath(candidateRoot);
+      if (normalizedFilePath === normalizedRoot) {
+        relativeCandidates.add("");
+      } else if (normalizedFilePath.startsWith(`${normalizedRoot}/`)) {
+        relativeCandidates.add(normalizedFilePath.slice(normalizedRoot.length + 1).split("/").join(path.sep));
+      }
+    }
+
+    for (const candidateRelative of relativeCandidates) {
+      const targetPath = candidateRelative ? path.join(currentRoot, candidateRelative) : currentRoot;
+      if (await fs.promises.access(targetPath).then(() => true, () => false)) {
+        return { resolvedPath: targetPath, exists: true };
+      }
+    }
+
+    const fallbackRelative = normalizedRelativePath ?? [...relativeCandidates][0] ?? null;
+    if (fallbackRelative !== null) {
+      return {
+        resolvedPath: fallbackRelative ? path.join(currentRoot, fallbackRelative) : currentRoot,
+        exists: false,
+      };
+    }
+
+    return { resolvedPath: filePath, exists: false };
+  }
+
+  private static selectTrackedAssetIdentityRows(
+    tableName: ExtraFileTableName,
+    identity: { sql: string; values: Array<string | null> },
+  ): TrackedAssetRow[] {
+    const fileTypeSelect = tableName === "LyricFiles" ? "'lyrics' AS file_type" : "file_type AS file_type";
+    return db.prepare(`
+      SELECT id AS id,
+        track_file_id,
+        artist_id AS artist_metadata_id,
+        COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
+        COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
+        file_path AS file_path,
+        relative_path AS relative_path,
+        library_root AS library_root,
+        ${fileTypeSelect},
+        extension AS extension,
+        expected_path AS expected_path,
+        last_updated AS verified_at,
+        last_updated AS modified_at,
+        added AS created_at
+      FROM ${tableName}
+      WHERE ${identity.sql}
+      ORDER BY id DESC
+    `).all(...identity.values) as TrackedAssetRow[];
+  }
+
+  private static async prestatTrackedAssetRows(
+    rows: ReadonlyArray<TrackedAssetRow>,
+    existingPaths: Map<string, boolean>,
+    resolvedPaths: Map<string, string>,
+    expectedPaths: Map<number, string | null>,
+    pathsToWarm: Set<string>,
+  ): Promise<void> {
+    for (const row of rows) {
+      const cacheKey = this.trackedAssetPathKey({
+        filePath: row.file_path,
+        libraryRoot: row.library_root,
+        relativePath: row.relative_path,
+      });
+      let resolved = resolvedPaths.get(cacheKey);
+      if (resolved === undefined) {
+        const result = await this.resolveStoredLibraryPathAsync({
+          filePath: row.file_path,
+          libraryRoot: row.library_root,
+          relativePath: row.relative_path,
+        });
+        resolved = result.resolvedPath;
+        resolvedPaths.set(cacheKey, resolved);
+        existingPaths.set(resolved, result.exists);
+        if (resolved !== row.file_path) {
+          existingPaths.set(row.file_path, false);
+        }
+      }
+      pathsToWarm.add(resolved);
+      pathsToWarm.add(resolved.normalize("NFC"));
+      pathsToWarm.add(path.dirname(resolved));
+      pathsToWarm.add(row.file_path);
+      pathsToWarm.add(row.file_path.normalize("NFC"));
+      pathsToWarm.add(path.dirname(row.file_path));
+      if (!expectedPaths.has(row.id)) {
+        const expectedPath = row.expected_path || this.computeExpectedPath(row).expectedPath || null;
+        expectedPaths.set(row.id, expectedPath);
+        if (expectedPath) {
+          pathsToWarm.add(expectedPath);
+          pathsToWarm.add(expectedPath.normalize("NFC"));
+          pathsToWarm.add(path.dirname(expectedPath));
+        }
+      }
+    }
+  }
+
+  private static resolveTrackedAssetPath(
+    row: Pick<TrackedAssetRow, "file_path" | "library_root" | "relative_path">,
+    resolvedPaths?: ReadonlyMap<string, string>,
+    existingPaths?: ReadonlyMap<string, boolean>,
+  ): string {
+    const cacheKey = this.trackedAssetPathKey({
+      filePath: row.file_path,
+      libraryRoot: row.library_root,
+      relativePath: row.relative_path,
+    });
+    const cached = resolvedPaths?.get(cacheKey);
+    if (cached !== undefined) return cached;
+    if (existingPaths?.get(row.file_path) === true) return row.file_path;
+    return resolveStoredLibraryPath({
+      filePath: row.file_path,
+      libraryRoot: row.library_root,
+      relativePath: row.relative_path,
+    });
+  }
+
+  private static collectTrackedAssetCoverTargets(
+    params: Pick<LibraryFileUpsertParams, "fileType" | "filePath">,
+    canonicalIdentity: LibraryFileIdentity,
+  ): Array<{
+    entityId: string | number | null | undefined;
+    coverEntity: MediaCoverEntity;
+    coverTypes?: string[];
+  }> {
+    const coverTargets: Array<{
+      entityId: string | number | null | undefined;
+      coverEntity: MediaCoverEntity;
+      coverTypes?: string[];
+    }> = [];
+    if (params.fileType === "cover") {
+      if (canonicalIdentity.canonicalReleaseGroupMbid) {
+        coverTargets.push({ entityId: canonicalIdentity.canonicalReleaseGroupMbid, coverEntity: "Album" });
+      }
+      if (canonicalIdentity.canonicalReleaseMbid) {
+        coverTargets.push({ entityId: canonicalIdentity.canonicalReleaseMbid, coverEntity: "Edition" });
+      }
+      if (!canonicalIdentity.canonicalReleaseGroupMbid && !canonicalIdentity.canonicalReleaseMbid && canonicalIdentity.canonicalArtistMbid) {
+        coverTargets.push({
+          entityId: canonicalIdentity.canonicalArtistMbid,
+          coverEntity: "Artist",
+          coverTypes: ["poster", "headshot"],
+        });
+      }
+    } else if (
+      params.fileType === "artwork"
+      && path.basename(params.filePath) === ARTIST_BACKGROUND_NAME
+      && !canonicalIdentity.canonicalReleaseGroupMbid
+      && !canonicalIdentity.canonicalReleaseMbid
+      && canonicalIdentity.canonicalArtistMbid
+    ) {
+      coverTargets.push({
+        entityId: canonicalIdentity.canonicalArtistMbid,
+        coverEntity: "Artist",
+        coverTypes: ["fanart"],
+      });
+    } else if (params.fileType === "video_thumbnail" && canonicalIdentity.canonicalRecordingMbid) {
+      const video = db.prepare("SELECT id FROM Recordings WHERE mbid = ? AND is_video = 1")
+        .get(canonicalIdentity.canonicalRecordingMbid) as { id: number } | undefined;
+      if (video) {
+        coverTargets.push({ entityId: video.id, coverEntity: "Video" });
+      }
+    }
+    return coverTargets;
+  }
+
+  private static prepareMediaCoverSidecarLinksSync(
+    targets: Array<{
+      entityId: string | number | null | undefined;
+      coverEntity: MediaCoverEntity;
+      coverTypes?: string[];
+    }>,
+  ): PreloadedMediaCoverSidecarLinks {
+    const preloaded: PreloadedMediaCoverSidecarLinks = new Map();
+    const selectLinks = db.prepare(`
+      SELECT file_path AS path, content_hash AS hash, metadata_file_id AS metadataFileId
+      FROM ArtworkLibraryLinks
+      WHERE cover_entity = ? AND entity_id = ? AND cover_type = ?
+    `);
+
+    for (const target of targets) {
+      const entityId = normalizeMediaCoverEntityId(target.entityId);
+      if (!entityId) continue;
+      const folder = getMediaCoverFolder(entityId, target.coverEntity);
+      for (const rawCoverType of target.coverTypes ?? ["cover"]) {
+        const coverType = normalizeMediaCoverType(rawCoverType);
+        const key = `${target.coverEntity}:${entityId}:${coverType}`;
+        if (preloaded.has(key)) continue;
+        const stored = selectLinks.all(target.coverEntity, entityId, coverType) as Array<{
+          path: string;
+          hash: string;
+          metadataFileId?: number | null;
+        }>;
+        if (stored.length > 0) {
+          preloaded.set(key, {
+            source: "db",
+            sidecars: stored.map((row) => ({
+              path: row.path,
+              hash: row.hash,
+              metadataFileId: row.metadataFileId ?? undefined,
+            })),
+          });
+          continue;
+        }
+        const manifestFile = path.join(folder, `.${coverType}.library.json`);
+        let legacySidecars: Array<{ path: string; hash: string; metadataFileId?: number }> = [];
+        try {
+          const raw = fs.readFileSync(manifestFile, "utf8");
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed?.sidecars)) {
+            legacySidecars = parsed.sidecars.filter((item: any) =>
+              typeof item?.path === "string"
+              && typeof item?.hash === "string"
+              && /^[a-f0-9]{64}$/.test(item.hash),
+            );
+          }
+        } catch {
+          legacySidecars = [];
+        }
+        preloaded.set(key, { source: "legacy", sidecars: legacySidecars });
+      }
+    }
+
+    return preloaded;
+  }
+
+  private static prestatTrackedAssetRowsSync(
+    rows: ReadonlyArray<TrackedAssetRow>,
+    existingPaths: Map<string, boolean>,
+    resolvedPaths: Map<string, string>,
+    expectedPaths: Map<number, string | null>,
+  ): void {
+    for (const row of rows) {
+      const cacheKey = this.trackedAssetPathKey({
+        filePath: row.file_path,
+        libraryRoot: row.library_root,
+        relativePath: row.relative_path,
+      });
+      let resolved = resolvedPaths.get(cacheKey);
+      if (resolved === undefined) {
+        resolved = resolveStoredLibraryPath({
+          filePath: row.file_path,
+          libraryRoot: row.library_root,
+          relativePath: row.relative_path,
+        });
+        const exists = fs.existsSync(resolved);
+        resolvedPaths.set(cacheKey, resolved);
+        existingPaths.set(resolved, exists);
+        if (resolved !== row.file_path) {
+          existingPaths.set(row.file_path, false);
+        }
+      }
+      if (!expectedPaths.has(row.id)) {
+        const expectedPath = row.expected_path || this.computeExpectedPath(row).expectedPath || null;
+        expectedPaths.set(row.id, expectedPath);
+      }
+      if (process.platform !== "win32") {
+        const expectedPath = expectedPaths.get(row.id);
+        for (const candidate of [resolved, resolved.normalize("NFC"), row.file_path, row.file_path.normalize("NFC"), expectedPath, expectedPath?.normalize("NFC")]) {
+          if (candidate) isCaseInsensitivePath(candidate);
+        }
+      }
+    }
+  }
+
+  static async prepareTrackedAssetWrite(
+    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">,
+  ): Promise<PreparedLibraryFileWrite> {
+    return this.prepareLibraryFileUpsertAsync(params);
+  }
+
+  private static findMatchingLibraries(libraryRoot: string): Array<{ id: number; name: string; root_path: string }> {
+    const targetRoot = normalizeComparablePath(libraryRoot);
+    return (db.prepare(`
+      SELECT id, name, root_path
+      FROM Libraries
+      ORDER BY id
+    `).all() as Array<{ id: number; name: string; root_path: string }>).filter((library) =>
+      normalizeComparablePath(library.root_path) === targetRoot
+    );
+  }
+
+  private static findExistingTrackFileByPath(filePath: string): ExistingLibraryFileIdentity | undefined {
+    return db.prepare(`
+      SELECT id, library_id, artist_metadata_id, NULL AS album_id, provider_id AS media_id, file_path, relative_path, library_root, file_type, quality
+      FROM TrackFiles
+      WHERE file_path = ?
+      LIMIT 1
+    `).get(filePath) as ExistingLibraryFileIdentity | undefined;
+  }
+
+  private static resolveCatalogIds(canonicalIdentity: LibraryFileIdentity): PreparedLibraryFileUpsert["catalogIds"] {
+    return db.prepare(`
+      SELECT
+        (SELECT id FROM Albums WHERE mbid = ?) AS release_group_id,
+        (SELECT id FROM AlbumEditions WHERE mbid = ?) AS album_edition_id,
+        (SELECT id FROM Tracks WHERE mbid = ?) AS track_id,
+        (SELECT id FROM Recordings WHERE mbid = ?) AS recording_id
+    `).get(
+      canonicalIdentity.canonicalReleaseGroupMbid,
+      canonicalIdentity.canonicalReleaseMbid,
+      canonicalIdentity.canonicalTrackMbid,
+      canonicalIdentity.canonicalRecordingMbid,
+    ) as PreparedLibraryFileUpsert["catalogIds"];
+  }
+
+  private static resolveLibraryFileUpsertDbFields(
+    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">,
+  ): PreparedLibraryFileUpsert {
+    if (!String(params.artistId || "").trim()) {
+      throw new Error(`Cannot persist ${params.filePath}: artist id is required`);
+    }
+    const artistMetadataId = requireArtistMetadataId(params.artistId);
+    const canonicalIdentity = resolveLibraryFileIdentity(params);
+    const matchingLibraries = this.findMatchingLibraries(params.libraryRoot);
+    const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath) ?? params.libraryRoot;
+    if (this.isTrackedAssetFileType(params.fileType)) {
+      return {
+        artistMetadataId,
+        canonicalIdentity,
+        matchingLibraries,
+        ownershipRoot,
+        existingPathRow: null,
+        catalogIds: {
+          release_group_id: null,
+          album_edition_id: null,
+          track_id: null,
+          recording_id: null,
+        },
+        sourceProviderItemId: null,
+        sourceProviderItemIdResolved: false,
+      };
+    }
+
+    const existingPathRow = this.findExistingTrackFileByPath(params.filePath) ?? null;
+    const catalogIds = this.resolveCatalogIds(canonicalIdentity);
+    const explicitSource = normalizeSourceProvider(params.sourceProvider) || null;
+    const sourceProviderItemId = explicitSource && !isNonProviderSource(explicitSource)
+      ? this.resolveSourceProviderItemId(
+        params.sourceProvider,
+        canonicalIdentity.providerEntityType,
+        canonicalIdentity.providerId,
+      )
+      : null;
+
+    return {
+      artistMetadataId,
+      canonicalIdentity,
+      matchingLibraries,
+      ownershipRoot,
+      existingPathRow,
+      catalogIds,
+      sourceProviderItemId,
+      sourceProviderItemIdResolved: true,
+    };
+  }
+
+  /**
+   * Async preparation outside any SQLite write gate: reads `fileStat`, resolves
+   * DB lookups, pre-stats sibling tracked-asset rows + `expectedPaths`, preloads
+   * cover links, and warms the case-sensitivity cache so `upsertLibraryFile`
+   * executes zero `fs.*Sync` calls while holding the write lock.
+   */
+  static async prepareLibraryFileUpsertAsync(
+    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">,
+  ): Promise<PreparedLibraryFileWrite> {
+    const dbPrepared = this.resolveLibraryFileUpsertDbFields(params);
+    const fileStat = await readLibraryFileStat(params.filePath);
+    const rawRelativePath = path.relative(params.libraryRoot, params.filePath);
+    const storedRelativePath = rawRelativePath || path.basename(params.filePath);
+    const selfResolution = fileStat !== null
+      ? { resolvedPath: params.filePath, exists: true }
+      : await this.resolveStoredLibraryPathAsync({
+        filePath: params.filePath,
+        libraryRoot: params.libraryRoot,
+        relativePath: storedRelativePath,
+      });
+    const existingPaths = new Map<string, boolean>([
+      [params.filePath, fileStat !== null],
+      [selfResolution.resolvedPath, selfResolution.exists],
+    ]);
+    const resolvedPaths = new Map<string, string>([
+      [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: rawRelativePath }), selfResolution.resolvedPath],
+      [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: storedRelativePath }), selfResolution.resolvedPath],
+    ]);
+    const expectedPaths = new Map<number, string | null>();
+    const libraryRoots = (db.prepare("SELECT root_path FROM Libraries").pluck().all() as Array<string | null>)
+      .filter((root): root is string => Boolean(root));
+    const pathsToWarm = new Set<string>([
+      params.libraryRoot,
+      dbPrepared.ownershipRoot,
+      params.filePath,
+      params.filePath.normalize("NFC"),
+      path.dirname(params.filePath),
+      selfResolution.resolvedPath,
+      selfResolution.resolvedPath.normalize("NFC"),
+      path.dirname(selfResolution.resolvedPath),
+      ...(params.expectedPath ? [params.expectedPath, params.expectedPath.normalize("NFC"), path.dirname(params.expectedPath)] : []),
+      ...(dbPrepared.existingPathRow ? [dbPrepared.existingPathRow.file_path, dbPrepared.existingPathRow.file_path.normalize("NFC"), path.dirname(dbPrepared.existingPathRow.file_path)] : []),
+      ...libraryRoots,
+    ]);
+
+    let preloadedCoverLinks: PreloadedMediaCoverSidecarLinks | undefined;
+    if (this.isTrackedAssetFileType(params.fileType)) {
+      const coverTargets = this.collectTrackedAssetCoverTargets(params, dbPrepared.canonicalIdentity);
+      preloadedCoverLinks = coverTargets.length > 0
+        ? await prepareMediaCoverSidecarLinks(coverTargets)
+        : undefined;
+
+      const tableName = isLyricExtraFileType(params.fileType) ? "LyricFiles"
+        : isMetadataExtraFileType(params.fileType) ? "MetadataFiles" : "ExtraFiles";
+      const identity = this.getSidecarIdentity(tableName, {
+        artistId: params.artistId,
+        albumId: params.albumId || null,
+        mediaId: params.mediaId || null,
+        fileType: params.fileType,
+        libraryRoot: params.libraryRoot,
+        librarySlot: dbPrepared.canonicalIdentity.librarySlot,
+        provider: dbPrepared.canonicalIdentity.provider,
+        providerEntityType: dbPrepared.canonicalIdentity.providerEntityType,
+        providerId: dbPrepared.canonicalIdentity.providerId,
+      });
+      if (identity) {
+        const siblingRows = this.selectTrackedAssetIdentityRows(tableName, identity);
+        await this.prestatTrackedAssetRows(siblingRows, existingPaths, resolvedPaths, expectedPaths, pathsToWarm);
+      }
+    }
+
+    await warmCaseSensitivityCache(pathsToWarm);
+    const preResolved: PreparedLibraryFileUpsert = {
+      ...dbPrepared,
+      preloadedCoverLinks,
+      existingPaths,
+      resolvedPaths,
+      expectedPaths,
+    };
+    return { fileStat, preloadedCoverLinks, existingPaths, resolvedPaths, expectedPaths, preResolved };
+  }
+
+  /**
+   * Resolve catalog, library, existing-path, tracked-asset sibling pre-stats,
+   * and source-provider lookups outside any SQLite write gate so
+   * `upsertLibraryFile` can commit pure writes with zero `fs.*Sync` inside the gate.
+   */
+  static prepareLibraryFileUpsert(
+    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">,
+  ): PreparedLibraryFileUpsert {
+    const dbPrepared = this.resolveLibraryFileUpsertDbFields(params);
+    if (process.platform !== "win32") {
+      for (const candidate of [
+        params.libraryRoot,
+        dbPrepared.ownershipRoot,
+        params.filePath,
+        params.filePath.normalize("NFC"),
+        params.expectedPath,
+        params.expectedPath?.normalize("NFC"),
+        dbPrepared.existingPathRow?.file_path,
+        dbPrepared.existingPathRow?.file_path.normalize("NFC"),
+      ]) {
+        if (candidate) isCaseInsensitivePath(candidate);
+      }
+    }
+    if (!this.isTrackedAssetFileType(params.fileType)) {
+      return dbPrepared;
+    }
+
+    const rawRelativePath = path.relative(params.libraryRoot, params.filePath);
+    const storedRelativePath = rawRelativePath || path.basename(params.filePath);
+    const directExists = fs.existsSync(params.filePath);
+    const resolvedSelfPath = directExists
+      ? params.filePath
+      : resolveStoredLibraryPath({
+        filePath: params.filePath,
+        libraryRoot: params.libraryRoot,
+        relativePath: storedRelativePath,
+      });
+    const resolvedSelfExists = directExists || fs.existsSync(resolvedSelfPath);
+    const existingPaths = new Map<string, boolean>([
+      [params.filePath, directExists],
+      [resolvedSelfPath, resolvedSelfExists],
+    ]);
+    const resolvedPaths = new Map<string, string>([
+      [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: rawRelativePath }), resolvedSelfPath],
+      [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: storedRelativePath }), resolvedSelfPath],
+    ]);
+    const expectedPaths = new Map<number, string | null>();
+    const coverTargets = this.collectTrackedAssetCoverTargets(params, dbPrepared.canonicalIdentity);
+    const preloadedCoverLinks = coverTargets.length > 0
+      ? this.prepareMediaCoverSidecarLinksSync(coverTargets)
+      : undefined;
+
+    const tableName = isLyricExtraFileType(params.fileType) ? "LyricFiles"
+      : isMetadataExtraFileType(params.fileType) ? "MetadataFiles" : "ExtraFiles";
+    const identity = this.getSidecarIdentity(tableName, {
+      artistId: params.artistId,
+      albumId: params.albumId || null,
+      mediaId: params.mediaId || null,
+      fileType: params.fileType,
+      libraryRoot: params.libraryRoot,
+      librarySlot: dbPrepared.canonicalIdentity.librarySlot,
+      provider: dbPrepared.canonicalIdentity.provider,
+      providerEntityType: dbPrepared.canonicalIdentity.providerEntityType,
+      providerId: dbPrepared.canonicalIdentity.providerId,
+    });
+    if (identity) {
+      const siblingRows = this.selectTrackedAssetIdentityRows(tableName, identity);
+      this.prestatTrackedAssetRowsSync(siblingRows, existingPaths, resolvedPaths, expectedPaths);
+    }
+
+    return {
+      ...dbPrepared,
+      preloadedCoverLinks,
+      existingPaths,
+      resolvedPaths,
+      expectedPaths,
+    };
+  }
+
   static upsertLibraryFile(params: LibraryFileUpsertParams) {
-    const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath)
+    const preResolved = params.preResolved;
+    const ownershipRoot = preResolved?.ownershipRoot
+      ?? resolveLibraryRootPath(params.libraryRoot, params.filePath)
       ?? params.libraryRoot;
     if (!resolvedPathIsInsideRoot(params.filePath, ownershipRoot)) {
       throw new Error(
@@ -1943,45 +2690,14 @@ export class LibraryFilesService {
     if (!String(params.artistId || "").trim()) {
       throw new Error(`Cannot persist ${params.filePath}: artist id is required`);
     }
-    const artistMetadataId = requireArtistMetadataId(params.artistId);
+    const artistMetadataId = preResolved?.artistMetadataId ?? requireArtistMetadataId(params.artistId);
 
     const relativePath = path.relative(params.libraryRoot, params.filePath);
     const filename = path.basename(params.filePath);
     const extension = path.extname(params.filePath).replace(".", "");
-    const existingPathRow = db.prepare(`
-      SELECT id, library_id, artist_metadata_id, NULL AS album_id, provider_id AS media_id, file_path, relative_path, library_root, file_type, quality
-      FROM TrackFiles
-      WHERE file_path = ?
-      LIMIT 1
-    `).get(params.filePath) as ExistingLibraryFileIdentity | undefined;
-
     const expectedPath = params.expectedPath || params.filePath;
-    const canonicalIdentity = resolveLibraryFileIdentity(params);
-    const catalogIds = db.prepare(`
-      SELECT
-        (SELECT id FROM Albums WHERE mbid = ?) AS release_group_id,
-        (SELECT id FROM AlbumEditions WHERE mbid = ?) AS album_edition_id,
-        (SELECT id FROM Tracks WHERE mbid = ?) AS track_id,
-        (SELECT id FROM Recordings WHERE mbid = ?) AS recording_id
-    `).get(
-      canonicalIdentity.canonicalReleaseGroupMbid,
-      canonicalIdentity.canonicalReleaseMbid,
-      canonicalIdentity.canonicalTrackMbid,
-      canonicalIdentity.canonicalRecordingMbid,
-    ) as {
-      release_group_id: number | null;
-      album_edition_id: number | null;
-      track_id: number | null;
-      recording_id: number | null;
-    };
-    const targetRoot = normalizeComparablePath(params.libraryRoot);
-    const matchingLibraries = (db.prepare(`
-      SELECT id, name, root_path
-      FROM Libraries
-      ORDER BY id
-    `).all() as Array<{ id: number; name: string; root_path: string }>).filter((library) =>
-      normalizeComparablePath(library.root_path) === targetRoot
-    );
+    const canonicalIdentity = preResolved?.canonicalIdentity ?? resolveLibraryFileIdentity(params);
+    const matchingLibraries = preResolved?.matchingLibraries ?? this.findMatchingLibraries(params.libraryRoot);
     const requestedLibraryId = params.libraryId == null ? null : Number(params.libraryId);
     /**
      * The library that owns the root the file is actually in wins.
@@ -2029,26 +2745,32 @@ export class LibraryFilesService {
 
       this.upsertExtraFileRecord(params, canonicalIdentity, libraryId);
       const insertedId = ExtraFileService.findIdByPath(tableName, params.filePath) || 0;
+      const preloadedCoverLinks = params.preloadedCoverLinks ?? preResolved?.preloadedCoverLinks;
       if (params.fileType === "cover" && insertedId > 0) {
-        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalReleaseGroupMbid, coverEntity: "Album", outputPath: params.filePath, metadataFileId: insertedId });
-        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalReleaseMbid, coverEntity: "Edition", outputPath: params.filePath, metadataFileId: insertedId });
+        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalReleaseGroupMbid, coverEntity: "Album", outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: preloadedCoverLinks });
+        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalReleaseMbid, coverEntity: "Edition", outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: preloadedCoverLinks });
         if (!canonicalIdentity.canonicalReleaseGroupMbid && !canonicalIdentity.canonicalReleaseMbid) {
-          linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalArtistMbid, coverEntity: "Artist", coverTypes: ["poster", "headshot"], outputPath: params.filePath, metadataFileId: insertedId });
+          linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalArtistMbid, coverEntity: "Artist", coverTypes: ["poster", "headshot"], outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: preloadedCoverLinks });
         }
       }
       if (params.fileType === "artwork" && insertedId > 0 && path.basename(params.filePath) === ARTIST_BACKGROUND_NAME
         && !canonicalIdentity.canonicalReleaseGroupMbid && !canonicalIdentity.canonicalReleaseMbid) {
-        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalArtistMbid, coverEntity: "Artist", coverTypes: ["fanart"], outputPath: params.filePath, metadataFileId: insertedId });
+        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalArtistMbid, coverEntity: "Artist", coverTypes: ["fanart"], outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: preloadedCoverLinks });
       }
       if (params.fileType === "video_thumbnail" && insertedId > 0 && canonicalIdentity.canonicalRecordingMbid) {
         const video = db.prepare("SELECT id FROM Recordings WHERE mbid = ? AND is_video = 1").get(canonicalIdentity.canonicalRecordingMbid) as { id: number } | undefined;
-        if (video) linkCachedMediaCoverSidecar({ entityId: video.id, coverEntity: "Video", outputPath: params.filePath, metadataFileId: insertedId });
+        if (video) linkCachedMediaCoverSidecar({ entityId: video.id, coverEntity: "Video", outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: preloadedCoverLinks });
       }
 
       if (params.removeFromUnmapped !== false) {
         db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(params.filePath);
       }
 
+      const existingPaths = params.existingPaths
+        ?? preResolved?.existingPaths
+        ?? new Map<string, boolean>([[params.filePath, params.fileStat !== null]]);
+      const resolvedPaths = params.resolvedPaths ?? preResolved?.resolvedPaths;
+      const expectedPaths = params.expectedPaths ?? preResolved?.expectedPaths;
       this.enforceTrackedAssetIdentity({
         artistId: params.artistId,
         albumId: params.albumId || null,
@@ -2059,6 +2781,9 @@ export class LibraryFilesService {
         provider: canonicalIdentity.provider,
         providerEntityType: canonicalIdentity.providerEntityType,
         providerId: canonicalIdentity.providerId,
+        existingPaths,
+        resolvedPaths,
+        expectedPaths,
       });
 
       if (!existingSidecarRow) {
@@ -2093,6 +2818,12 @@ export class LibraryFilesService {
       return insertedId;
     }
 
+    const existingPathRow = preResolved !== undefined
+      ? (preResolved.existingPathRow ?? undefined)
+      : this.findExistingTrackFileByPath(params.filePath);
+
+    const catalogIds = preResolved?.catalogIds ?? this.resolveCatalogIds(canonicalIdentity);
+
     const fileSize = params.fileStat?.size ?? null;
     const modifiedAt = params.fileStat?.modifiedAt ?? null;
 
@@ -2118,202 +2849,16 @@ export class LibraryFilesService {
     // Physical file identity is the unique path, not its source provider ID.
     // Retiring or moving an existing file requires an explicit file operation.
 
-    if (this.isTrackedAssetFileType(params.fileType)) {
-      const existingTrackedAssetId = this.findTrackedAssetRecordId({
-        artistId: params.artistId,
-        albumId: params.albumId || null,
-        mediaId: params.mediaId || null,
-        fileType: params.fileType,
-        libraryRoot: params.libraryRoot,
-        preferredPath: params.filePath,
-        librarySlot: canonicalIdentity.librarySlot,
-        provider: canonicalIdentity.provider,
-        providerEntityType: canonicalIdentity.providerEntityType,
-        providerId: canonicalIdentity.providerId,
-      });
-
-      if (existingTrackedAssetId !== null) {
-        const existingTrackedAsset = db.prepare(`
-          SELECT id, artist_metadata_id, NULL AS album_id, provider_id AS media_id, file_path, relative_path, library_root, file_type, quality
-          FROM TrackFiles
-          WHERE id = ?
-          LIMIT 1
-        `).get(existingTrackedAssetId) as ExistingLibraryFileIdentity | undefined;
-        const rowToUpdate = existingPathRow && existingPathRow.id !== existingTrackedAssetId
-          ? existingPathRow
-          : existingTrackedAsset;
-
-        if (!rowToUpdate) {
-          return existingTrackedAssetId;
-        }
-
-        if (rowToUpdate.id !== existingTrackedAssetId) {
-          db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(existingTrackedAssetId);
-        }
-
-        db.prepare(`
-          UPDATE TrackFiles
-          SET artist_metadata_id = ?,
-              release_group_id = COALESCE(?, release_group_id),
-              album_edition_id = COALESCE(?, album_edition_id),
-              track_id = COALESCE(?, track_id),
-              recording_id = COALESCE(?, recording_id),
-              canonical_artist_mbid = COALESCE(?, canonical_artist_mbid),
-              canonical_release_group_mbid = COALESCE(?, canonical_release_group_mbid),
-              canonical_release_mbid = COALESCE(?, canonical_release_mbid),
-              canonical_track_mbid = COALESCE(?, canonical_track_mbid),
-              canonical_recording_mbid = COALESCE(?, canonical_recording_mbid),
-              provider = COALESCE(?, provider),
-              provider_entity_type = COALESCE(?, provider_entity_type),
-              provider_id = COALESCE(?, provider_id),
-              library_slot = COALESCE(?, library_slot),
-              file_path = ?,
-              relative_path = ?,
-              library_root = ?,
-              filename = ?,
-              extension = ?,
-              file_size = ?,
-              file_type = ?,
-              quality = ?,
-              naming_template = COALESCE(?, naming_template),
-              expected_path = ?,
-              needs_rename = CASE WHEN ? IS NOT NULL AND ? != ? THEN 1 ELSE 0 END,
-              modified_at = ?,
-              verified_at = CURRENT_TIMESTAMP,
-              bit_depth = COALESCE(?, bit_depth),
-              sample_rate = COALESCE(?, sample_rate),
-              bitrate = COALESCE(?, bitrate),
-              codec = COALESCE(?, codec),
-              video_codec = COALESCE(?, video_codec),
-              channels = COALESCE(?, channels),
-              width = COALESCE(?, width),
-              height = COALESCE(?, height),
-              duration = COALESCE(?, duration),
-              fingerprint = COALESCE(?, fingerprint),
-              file_hash = COALESCE(?, file_hash),
-              replaygain_track_gain = COALESCE(?, replaygain_track_gain),
-              replaygain_track_peak = COALESCE(?, replaygain_track_peak),
-              replaygain_album_gain = COALESCE(?, replaygain_album_gain),
-              replaygain_album_peak = COALESCE(?, replaygain_album_peak),
-              flac_level8_checked = COALESCE(?, flac_level8_checked),
-              -- Import replaces bytes when the size changes, or when the same
-              -- path has a new mtime. A rename keeps the size and the path's
-              -- mtime, so the managed-tag fingerprint stays valid.
-              managed_tag_fingerprint = COALESCE(?, CASE
-                WHEN file_size IS NOT NULL AND ? IS NOT NULL AND file_size != ? THEN NULL
-                WHEN file_path = ? AND modified_at IS NOT NULL AND ? IS NOT NULL AND modified_at != ? THEN NULL
-                ELSE managed_tag_fingerprint
-              END)
-          WHERE id = ?
-        `).run(
-          artistMetadataId,
-          catalogIds.release_group_id,
-          catalogIds.album_edition_id,
-          catalogIds.track_id,
-          catalogIds.recording_id,
-          canonicalIdentity.canonicalArtistMbid,
-          canonicalIdentity.canonicalReleaseGroupMbid,
-          canonicalIdentity.canonicalReleaseMbid,
-          canonicalIdentity.canonicalTrackMbid,
-          canonicalIdentity.canonicalRecordingMbid,
-          canonicalIdentity.provider,
-          canonicalIdentity.providerEntityType,
-          canonicalIdentity.providerId,
-          canonicalIdentity.librarySlot,
-          params.filePath,
-          relativePath,
-          params.libraryRoot,
-          filename,
-          extension,
-          fileSize,
-          params.fileType,
-          params.quality || null,
-          params.namingTemplate || null,
-          expectedPath,
-          expectedPath,
-          expectedPath,
-          params.filePath,
-          modifiedAt,
-          params.bitDepth || null,
-          params.sampleRate || null,
-          params.bitrate || null,
-          params.codec || null,
-          params.videoCodec || null,
-          params.channels || null,
-          params.width || null,
-          params.height || null,
-          params.duration || null,
-          params.fingerprint || null,
-          params.fileHash ?? null,
-          params.replaygainTrackGain ?? null,
-          params.replaygainTrackPeak ?? null,
-          params.replaygainAlbumGain ?? null,
-          params.replaygainAlbumPeak ?? null,
-          params.flacLevel8Checked ?? null,
-          params.managedTagFingerprint ?? null,
-          fileSize,
-          fileSize,
-          params.filePath,
-          modifiedAt,
-          modifiedAt,
-          rowToUpdate.id,
-        );
-
-        if (params.removeFromUnmapped !== false) {
-          db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(params.filePath);
-        }
-
-        this.enforceTrackedAssetIdentity({
-          artistId: params.artistId,
-          albumId: params.albumId || null,
-          mediaId: params.mediaId || null,
-          fileType: params.fileType,
-          libraryRoot: params.libraryRoot,
-          librarySlot: canonicalIdentity.librarySlot,
-          provider: canonicalIdentity.provider,
-          providerEntityType: canonicalIdentity.providerEntityType,
-          providerId: canonicalIdentity.providerId,
-        });
-
-        if (
-          rowToUpdate
-          && hasMeaningfulLibraryFileChange(rowToUpdate, {
-            artistId: params.artistId,
-            albumId: params.albumId || null,
-            mediaId: params.mediaId || null,
-            filePath: params.filePath,
-            relativePath,
-            libraryRoot: params.libraryRoot,
-            fileType: params.fileType,
-            quality: params.quality || null,
-          })
-        ) {
-          this.emitFileUpgraded({
-            libraryFileId: rowToUpdate.id,
-            artistId: params.artistId,
-            albumId: params.albumId || null,
-            mediaId: params.mediaId || null,
-            fileType: params.fileType,
-            filePath: params.filePath,
-            libraryRoot: params.libraryRoot,
-            quality: params.quality || null,
-            previousPath: rowToUpdate.file_path,
-            previousQuality: rowToUpdate.quality || null,
-          });
-        }
-
-        return rowToUpdate.id;
-      }
-    }
-
     const explicitSource = normalizeSourceProvider(params.sourceProvider) || null;
     const sourceProvider = explicitSource ?? "unknown";
     const providerItemId = explicitSource && !isNonProviderSource(explicitSource)
-      ? this.resolveSourceProviderItemId(
-        params.sourceProvider,
-        canonicalIdentity.providerEntityType,
-        canonicalIdentity.providerId,
-      )
+      ? (preResolved?.sourceProviderItemIdResolved
+        ? preResolved.sourceProviderItemId
+        : this.resolveSourceProviderItemId(
+          params.sourceProvider,
+          canonicalIdentity.providerEntityType,
+          canonicalIdentity.providerId,
+        ))
       : null;
 
     const insert = db.prepare(`
@@ -2441,9 +2986,11 @@ export class LibraryFilesService {
           WHEN (TrackFiles.file_size IS NOT excluded.file_size OR TrackFiles.modified_at IS NOT excluded.modified_at) THEN NULL
           ELSE TrackFiles.lyrics_state
         END
+      WHERE TrackFiles.library_id IS NULL OR TrackFiles.library_id = excluded.library_id
+      RETURNING id
     `);
 
-    insert.run(
+    const persistedRow = insert.get(
       artistMetadataId,
       libraryId,
       catalogIds.release_group_id,
@@ -2493,40 +3040,26 @@ export class LibraryFilesService {
       params.replaygainAlbumGain ?? null,
       params.replaygainAlbumPeak ?? null,
       params.flacLevel8Checked ?? null,
-    );
+    ) as { id: number } | undefined;
 
-    if (params.removeFromUnmapped !== false) {
-      db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(params.filePath);
-    }
-
-    if (this.isTrackedAssetFileType(params.fileType)) {
-      this.enforceTrackedAssetIdentity({
-        artistId: params.artistId,
-        albumId: params.albumId || null,
-        mediaId: params.mediaId || null,
-        fileType: params.fileType,
-        libraryRoot: params.libraryRoot,
-        librarySlot: canonicalIdentity.librarySlot,
-        provider: canonicalIdentity.provider,
-        providerEntityType: canonicalIdentity.providerEntityType,
-        providerId: canonicalIdentity.providerId,
-      });
-    }
-
-    // SQLite leaves `last_insert_rowid()` unchanged when ON CONFLICT takes the
-    // UPDATE branch. A previous, unrelated insert can therefore make
-    // the statement result's `lastInsertRowid` identify the wrong TrackFiles
-    // row. Resolve the
-    // operation result from the unique path this statement just persisted.
-    const persistedRow = db.prepare(`
-      SELECT id FROM TrackFiles WHERE file_path = ? LIMIT 1
-    `).get(params.filePath) as { id: number } | undefined;
     if (!persistedRow) {
+      const conflictRow = db.prepare(`
+        SELECT id, library_id FROM TrackFiles WHERE file_path = ? LIMIT 1
+      `).get(params.filePath) as { id: number; library_id: number | null } | undefined;
+      if (conflictRow?.library_id != null && conflictRow.library_id !== libraryId) {
+        throw new Error(
+          `Playable file ${params.filePath} already belongs to library ${conflictRow.library_id}`,
+        );
+      }
       throw new Error(
         `TrackFiles upsert for ${params.filePath} completed without a resolvable row`,
       );
     }
     const insertedId = persistedRow.id;
+
+    if (params.removeFromUnmapped !== false) {
+      db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(params.filePath);
+    }
 
     if (!existingPathRow) {
       this.emitFileAdded({
@@ -2566,23 +3099,31 @@ export class LibraryFilesService {
     return insertedId;
   }
 
-  private static compareTrackedAssets(left: TrackedAssetRow, right: TrackedAssetRow): number {
+  private static compareTrackedAssets(
+    left: TrackedAssetRow,
+    right: TrackedAssetRow,
+    existingPaths?: ReadonlyMap<string, boolean>,
+    resolvedPaths?: ReadonlyMap<string, string>,
+    expectedPaths?: ReadonlyMap<number, string | null>,
+  ): number {
     const score = (row: TrackedAssetRow) => {
-      const resolvedPath = resolveStoredLibraryPath({
-        filePath: row.file_path,
-        libraryRoot: row.library_root,
-        relativePath: row.relative_path,
-      });
-      const computedExpectedPath =
-        row.expected_path || this.computeExpectedPath(row).expectedPath || null;
+      const resolvedPath = this.resolveTrackedAssetPath(row, resolvedPaths, existingPaths);
+      const computedExpectedPath = expectedPaths?.has(row.id)
+        ? expectedPaths.get(row.id)!
+        : (row.expected_path || this.computeExpectedPath(row).expectedPath || null);
       const normalizedExpected = computedExpectedPath ? normalizeResolvedPath(computedExpectedPath) : "";
       const normalizedResolvedPath = normalizeResolvedPath(resolvedPath);
       const normalizedStoredPath = normalizeResolvedPath(row.file_path);
+      const pathExists = existingPaths?.has(resolvedPath)
+        ? existingPaths.get(resolvedPath)!
+        : existingPaths?.has(row.file_path)
+          ? existingPaths.get(row.file_path)!
+          : fs.existsSync(resolvedPath);
 
       return {
         resolvedMatchesExpected: normalizedExpected && normalizedResolvedPath === normalizedExpected ? 1 : 0,
         storedMatchesExpected: normalizedExpected && normalizedStoredPath === normalizedExpected ? 1 : 0,
-        exists: fs.existsSync(resolvedPath) ? 1 : 0,
+        exists: pathExists ? 1 : 0,
         verified: row.verified_at ? 1 : 0,
         modifiedAt: toTimestamp(row.modified_at),
         createdAt: toTimestamp(row.created_at),
@@ -2614,6 +3155,9 @@ export class LibraryFilesService {
     provider?: string | null;
     providerEntityType?: string | null;
     providerId?: string | null;
+    existingPaths?: ReadonlyMap<string, boolean>;
+    resolvedPaths?: ReadonlyMap<string, string>;
+    expectedPaths?: ReadonlyMap<number, string | null>;
   }): { removed: number } {
     const tableName = isLyricExtraFileType(params.fileType) ? "LyricFiles" :
                       isMetadataExtraFileType(params.fileType) ? "MetadataFiles" : "ExtraFiles";
@@ -2623,27 +3167,7 @@ export class LibraryFilesService {
       return { removed: 0 };
     }
 
-    const fileTypeSelect = tableName === "LyricFiles" ? "'lyrics' AS file_type" : "file_type AS file_type";
-
-    const rows = db.prepare(`
-      SELECT id AS id,
-        track_file_id,
-        artist_id AS artist_metadata_id,
-        COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
-        COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
-        file_path AS file_path,
-        relative_path AS relative_path,
-        library_root AS library_root,
-        ${fileTypeSelect},
-        extension AS extension,
-        expected_path AS expected_path,
-        last_updated AS verified_at,
-        last_updated AS modified_at,
-        added AS created_at
-      FROM ${tableName}
-      WHERE ${identity.sql}
-      ORDER BY id DESC
-    `).all(...identity.values) as TrackedAssetRow[];
+    const rows = this.selectTrackedAssetIdentityRows(tableName, identity);
 
     if (rows.length <= 1) {
       return { removed: 0 };
@@ -2657,15 +3181,15 @@ export class LibraryFilesService {
       for (const row of rows) {
         const key = row.track_file_id != null
           ? `track-file:${row.track_file_id}`
-          : `folder:${path.dirname(normalizeResolvedPath(resolveStoredLibraryPath({
-            filePath: row.file_path, libraryRoot: row.library_root, relativePath: row.relative_path,
-          })))}`;
+          : `folder:${path.dirname(normalizeResolvedPath(this.resolveTrackedAssetPath(row, params.resolvedPaths, params.existingPaths)))}`;
         const group = copies.get(key) ?? [];
         group.push(row);
         copies.set(key, group);
       }
       let removed = 0;
-      for (const group of copies.values()) removed += this.removeDuplicateTrackedAssetRows(tableName, group);
+      for (const group of copies.values()) {
+        removed += this.removeDuplicateTrackedAssetRows(tableName, group, params.existingPaths, params.resolvedPaths, params.expectedPaths);
+      }
       return { removed };
     }
 
@@ -2674,11 +3198,7 @@ export class LibraryFilesService {
     // valid cases. Distinct paths require verified journaled cleanup.
     const byDirectory = new Map<string, TrackedAssetRow[]>();
     for (const row of rows) {
-      const directory = path.dirname(normalizeResolvedPath(resolveStoredLibraryPath({
-        filePath: row.file_path,
-        libraryRoot: row.library_root,
-        relativePath: row.relative_path,
-      })));
+      const directory = path.dirname(normalizeResolvedPath(this.resolveTrackedAssetPath(row, params.resolvedPaths, params.existingPaths)));
       const group = byDirectory.get(directory) ?? [];
       group.push(row);
       byDirectory.set(directory, group);
@@ -2686,7 +3206,7 @@ export class LibraryFilesService {
 
     let removed = 0;
     for (const group of byDirectory.values()) {
-      removed += this.removeDuplicateTrackedAssetRows(tableName, group);
+      removed += this.removeDuplicateTrackedAssetRows(tableName, group, params.existingPaths, params.resolvedPaths, params.expectedPaths);
     }
     if (removed > 0) {
       console.log(`[${tableName}] Removed ${removed} duplicate tracked ${params.fileType} file(s) for artist ${params.artistId}.`);
@@ -2697,32 +3217,34 @@ export class LibraryFilesService {
   private static removeDuplicateTrackedAssetRows(
     tableName: "MetadataFiles" | "LyricFiles" | "ExtraFiles",
     rows: TrackedAssetRow[],
+    existingPaths?: ReadonlyMap<string, boolean>,
+    resolvedPaths?: ReadonlyMap<string, string>,
+    expectedPaths?: ReadonlyMap<number, string | null>,
   ): number {
     if (rows.length <= 1) {
       return 0;
     }
 
-    const [keep, ...remove] = [...rows].sort((left, right) => this.compareTrackedAssets(left, right));
-    const keepResolvedPath = normalizeResolvedPath(resolveStoredLibraryPath({
-      filePath: keep.file_path,
-      libraryRoot: keep.library_root,
-      relativePath: keep.relative_path,
-    }));
+    const [keep, ...remove] = [...rows].sort((left, right) =>
+      this.compareTrackedAssets(left, right, existingPaths, resolvedPaths, expectedPaths),
+    );
+    const keepResolvedPath = normalizeResolvedPath(this.resolveTrackedAssetPath(keep, resolvedPaths, existingPaths));
 
     let removed = 0;
     const idsToDelete: number[] = [];
     for (const row of remove) {
-      const resolvedPath = resolveStoredLibraryPath({
-        filePath: row.file_path,
-        libraryRoot: row.library_root,
-        relativePath: row.relative_path,
-      });
+      const resolvedPath = this.resolveTrackedAssetPath(row, resolvedPaths, existingPaths);
 
       // Only redundant database aliases of the same resolved path can be
       // merged here. Never remove a distinct physical sidecar during upsert.
       if (normalizeResolvedPath(resolvedPath) !== keepResolvedPath) continue;
       ExtraFileService.mergeLibraryAssociations(tableName, row.id, keep.id);
       idsToDelete.push(row.id);
+      const pathExists = existingPaths?.has(resolvedPath)
+        ? existingPaths.get(resolvedPath)!
+        : existingPaths?.has(row.file_path)
+          ? existingPaths.get(row.file_path)!
+          : fs.existsSync(resolvedPath);
       this.emitFileDeleted({
         libraryFileId: row.id,
         artistId: row.artist_metadata_id,
@@ -2732,7 +3254,7 @@ export class LibraryFilesService {
         filePath: resolvedPath,
         libraryRoot: row.library_root,
         reason: "duplicate-tracked-asset",
-        missing: !fs.existsSync(resolvedPath),
+        missing: !pathExists,
       });
       removed += 1;
     }
@@ -2744,133 +3266,128 @@ export class LibraryFilesService {
     return removed;
   }
 
-  static pruneDuplicateTrackedAssets(artistId?: string): { removed: number } {
-    let removed = 0;
+  private static findDuplicateTrackedAssetGroups(artistId?: string): Array<{
+    tableName: ExtraFileTableName;
+    artistId: string;
+    albumId: string | null;
+    mediaId: string | null;
+    fileType: string;
+    libraryRoot: string;
+    librarySlot: string;
+    provider: string | null;
+    providerEntityType: string | null;
+    providerId: string | null;
+  }> {
     const sidecarArtistKey = artistId ? (resolveArtistMbid(artistId) ?? artistId) : null;
     const params = sidecarArtistKey ? [sidecarArtistKey] : [];
-
-    // MetadataFiles duplicates
-    const metadataGroups = db.prepare(`
-      SELECT artist_id AS artist_metadata_id,
-             COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
-             COALESCE(canonical_track_mbid, canonical_recording_mbid) AS media_id,
-             provider AS provider,
-             provider_entity_type AS provider_entity_type,
-             provider_id AS provider_id,
-             file_type AS file_type,
-             library_root AS library_root,
-             library_slot AS library_slot
-      FROM MetadataFiles
-      ${sidecarArtistKey ? "WHERE artist_id = ?" : ""}
-      GROUP BY artist_id, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid, provider, provider_entity_type, provider_id, file_type, library_root, library_slot
-      HAVING COUNT(*) > 1
-    `).all(...params) as Array<{
-      artist_metadata_id: string;
-      album_id: string | null;
-      media_id: string | null;
+    const whereClause = sidecarArtistKey ? "WHERE artist_id = ?" : "";
+    const tables: Array<{ name: ExtraFileTableName; fileTypeSelect: string; groupByFileType: string }> = [
+      { name: "MetadataFiles", fileTypeSelect: "file_type AS file_type", groupByFileType: ", file_type" },
+      { name: "ExtraFiles", fileTypeSelect: "file_type AS file_type", groupByFileType: ", file_type" },
+      { name: "LyricFiles", fileTypeSelect: "'lyrics' AS file_type", groupByFileType: "" },
+    ];
+    const groups: Array<{
+      tableName: ExtraFileTableName;
+      artistId: string;
+      albumId: string | null;
+      mediaId: string | null;
+      fileType: string;
+      libraryRoot: string;
+      librarySlot: string;
       provider: string | null;
-      provider_entity_type: string | null;
-      provider_id: string | null;
-      file_type: string;
-      library_root: string;
-      library_slot: string;
-    }>;
+      providerEntityType: string | null;
+      providerId: string | null;
+    }> = [];
 
-    for (const group of metadataGroups) {
-      removed += this.enforceTrackedAssetIdentity({
-        artistId: group.artist_metadata_id,
-        albumId: group.album_id,
-        mediaId: group.media_id,
-        fileType: group.file_type,
-        libraryRoot: group.library_root,
-        librarySlot: group.library_slot,
-        provider: group.provider,
-        providerEntityType: group.provider_entity_type,
-        providerId: group.provider_id,
-      }).removed;
+    for (const table of tables) {
+      const rows = db.prepare(`
+        SELECT artist_id AS artist_metadata_id,
+               COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
+               COALESCE(canonical_track_mbid, canonical_recording_mbid) AS media_id,
+               provider AS provider,
+               provider_entity_type AS provider_entity_type,
+               provider_id AS provider_id,
+               ${table.fileTypeSelect},
+               library_root AS library_root,
+               library_slot AS library_slot
+        FROM ${table.name}
+        ${whereClause}
+        GROUP BY artist_id, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid, provider, provider_entity_type, provider_id${table.groupByFileType}, library_root, library_slot
+        HAVING COUNT(*) > 1
+      `).all(...params) as Array<{
+        artist_metadata_id: string;
+        album_id: string | null;
+        media_id: string | null;
+        provider: string | null;
+        provider_entity_type: string | null;
+        provider_id: string | null;
+        file_type: string;
+        library_root: string;
+        library_slot: string;
+      }>;
+      for (const row of rows) {
+        groups.push({
+          tableName: table.name,
+          artistId: row.artist_metadata_id,
+          albumId: row.album_id,
+          mediaId: row.media_id,
+          fileType: row.file_type,
+          libraryRoot: row.library_root,
+          librarySlot: row.library_slot,
+          provider: row.provider,
+          providerEntityType: row.provider_entity_type,
+          providerId: row.provider_id,
+        });
+      }
     }
 
-    // ExtraFiles duplicates
-    const extraGroups = db.prepare(`
-      SELECT artist_id AS artist_metadata_id,
-             COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
-             COALESCE(canonical_track_mbid, canonical_recording_mbid) AS media_id,
-             provider AS provider,
-             provider_entity_type AS provider_entity_type,
-             provider_id AS provider_id,
-             file_type AS file_type,
-             library_root AS library_root,
-             library_slot AS library_slot
-      FROM ExtraFiles
-      ${sidecarArtistKey ? "WHERE artist_id = ?" : ""}
-      GROUP BY artist_id, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid, provider, provider_entity_type, provider_id, file_type, library_root, library_slot
-      HAVING COUNT(*) > 1
-    `).all(...params) as Array<{
-      artist_metadata_id: string;
-      album_id: string | null;
-      media_id: string | null;
-      provider: string | null;
-      provider_entity_type: string | null;
-      provider_id: string | null;
-      file_type: string;
-      library_root: string;
-      library_slot: string;
-    }>;
+    return groups;
+  }
 
-    for (const group of extraGroups) {
-      removed += this.enforceTrackedAssetIdentity({
-        artistId: group.artist_metadata_id,
-        albumId: group.album_id,
-        mediaId: group.media_id,
-        fileType: group.file_type,
-        libraryRoot: group.library_root,
-        librarySlot: group.library_slot,
-        provider: group.provider,
-        providerEntityType: group.provider_entity_type,
-        providerId: group.provider_id,
-      }).removed;
+  static pruneDuplicateTrackedAssets(artistId?: string): { removed: number } {
+    let removed = 0;
+    for (const group of this.findDuplicateTrackedAssetGroups(artistId)) {
+      removed += this.enforceTrackedAssetIdentity(group).removed;
     }
-
-    // LyricFiles duplicates
-    const lyricGroups = db.prepare(`
-      SELECT artist_id AS artist_metadata_id,
-             COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
-             COALESCE(canonical_track_mbid, canonical_recording_mbid) AS media_id,
-             provider AS provider,
-             provider_entity_type AS provider_entity_type,
-             provider_id AS provider_id,
-             library_root AS library_root,
-             library_slot AS library_slot
-      FROM LyricFiles
-      ${sidecarArtistKey ? "WHERE artist_id = ?" : ""}
-      GROUP BY artist_id, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid, provider, provider_entity_type, provider_id, library_root, library_slot
-      HAVING COUNT(*) > 1
-    `).all(...params) as Array<{
-      artist_metadata_id: string;
-      album_id: string | null;
-      media_id: string | null;
-      provider: string | null;
-      provider_entity_type: string | null;
-      provider_id: string | null;
-      library_root: string;
-      library_slot: string;
-    }>;
-
-    for (const group of lyricGroups) {
-      removed += this.enforceTrackedAssetIdentity({
-        artistId: group.artist_metadata_id,
-        albumId: group.album_id,
-        mediaId: group.media_id,
-        fileType: "lyrics",
-        libraryRoot: group.library_root,
-        librarySlot: group.library_slot,
-        provider: group.provider,
-        providerEntityType: group.provider_entity_type,
-        providerId: group.provider_id,
-      }).removed;
-    }
-
     return { removed };
+  }
+
+  private static readonly DUPLICATE_PRUNE_CHUNK_SIZE = 25;
+
+  static async pruneDuplicateTrackedAssetsAsync(artistId?: string): Promise<{ removed: number }> {
+    const groups = this.findDuplicateTrackedAssetGroups(artistId);
+    if (groups.length === 0) return { removed: 0 };
+
+    let totalRemoved = 0;
+    for (let index = 0; index < groups.length; index += this.DUPLICATE_PRUNE_CHUNK_SIZE) {
+      const chunk = groups.slice(index, index + this.DUPLICATE_PRUNE_CHUNK_SIZE);
+      const existingPaths = new Map<string, boolean>();
+      const resolvedPaths = new Map<string, string>();
+      const expectedPaths = new Map<number, string | null>();
+      const pathsToWarm = new Set<string>();
+
+      for (const group of chunk) {
+        const identity = this.getSidecarIdentity(group.tableName, group);
+        if (!identity) continue;
+        const rows = this.selectTrackedAssetIdentityRows(group.tableName, identity);
+        await this.prestatTrackedAssetRows(rows, existingPaths, resolvedPaths, expectedPaths, pathsToWarm);
+      }
+      await warmCaseSensitivityCache(pathsToWarm);
+
+      totalRemoved += await withSqliteWriteGate(() => db.transaction(() => {
+        let removed = 0;
+        for (const group of chunk) {
+          removed += this.enforceTrackedAssetIdentity({ ...group, existingPaths, resolvedPaths, expectedPaths }).removed;
+        }
+        return removed;
+      })(), "scan:prune-duplicates");
+
+      if (index + this.DUPLICATE_PRUNE_CHUNK_SIZE < groups.length) {
+        await yieldToEventLoop();
+      }
+    }
+
+    return { removed: totalRemoved };
   }
 
   static async pruneStaleTrackedAssets(
@@ -3096,6 +3613,10 @@ export class LibraryFilesService {
     return this.restoreEditionLinkageFromPath(artistId);
   }
 
+  static rebindFilesToMonitoredEditionsAsync(artistId: string): Promise<{ rebound: number }> {
+    return this.restoreEditionLinkageFromPathAsync(artistId);
+  }
+
   static restoreMismatchedEditionLinkageFromPath(): { restored: number } {
     const artists = db.prepare(`
       SELECT DISTINCT artist.mbid AS artist_id
@@ -3116,10 +3637,33 @@ export class LibraryFilesService {
     return { restored };
   }
 
-  static restoreEditionLinkageFromPath(artistId: string): { rebound: number } {
-    const artistMetadataId = resolveArtistMetadataId(artistId);
-    if (artistMetadataId == null) return { rebound: 0 };
-    followTrackRecordings(db, "file.artist_metadata_id", artistMetadataId);
+  private static hasPendingRecordingFollows(artistMetadataId: number): boolean {
+    return Boolean(db.prepare(`
+      SELECT 1
+      FROM TrackFiles AS file
+      JOIN Tracks track ON track.id = file.track_id
+      WHERE file.artist_metadata_id = ?
+        AND file.file_type = 'track'
+        AND track.recording_id != file.recording_id
+        AND NOT EXISTS (
+          SELECT 1 FROM Tracks sibling
+          WHERE sibling.album_edition_id = track.album_edition_id
+            AND sibling.recording_id = file.recording_id
+        )
+      LIMIT 1
+    `).get(artistMetadataId));
+  }
+
+  private static collectEditionLinkageRebinds(artistMetadataId: number): Array<{
+    fileId: number;
+    albumEditionId: number;
+    trackId: number;
+    recordingId: number | null;
+    releaseMbid: string;
+    trackMbid: string;
+    recordingMbid: string;
+    releaseGroupMbid: string | null;
+  }> {
     // A file in the folder of its own edition, which lists the recording once,
     // is where it belongs. That is nearly every file, and the ids tell it
     // without looking up two MBIDs per file.
@@ -3143,20 +3687,24 @@ export class LibraryFilesService {
       canonical_recording_mbid: string | null;
       on_its_track: number;
     }>).filter((row) => !row.on_its_track || pathMbids(row.file_path).at(-1)?.toLowerCase() !== row.canonical_release_mbid?.toLowerCase());
-    if (rows.length === 0) return { rebound: 0 };
+    if (rows.length === 0) return [];
 
-    let rebound = 0;
-    const update = db.prepare(`
-      UPDATE TrackFiles
-      SET album_edition_id = ?,
-          track_id = ?,
-          recording_id = ?,
-          canonical_release_mbid = ?,
-          canonical_track_mbid = ?,
-          canonical_recording_mbid = COALESCE(?, canonical_recording_mbid),
-          canonical_release_group_mbid = COALESCE(?, canonical_release_group_mbid)
-      WHERE id = ?
+    const lookupCatalogIds = db.prepare(`
+      SELECT
+        (SELECT id FROM AlbumEditions WHERE mbid = ?) AS album_edition_id,
+        (SELECT id FROM Tracks WHERE mbid = ?) AS track_id,
+        (SELECT id FROM Recordings WHERE mbid = ?) AS recording_id
     `);
+    const updates: Array<{
+      fileId: number;
+      albumEditionId: number;
+      trackId: number;
+      recordingId: number | null;
+      releaseMbid: string;
+      trackMbid: string;
+      recordingMbid: string;
+      releaseGroupMbid: string | null;
+    }> = [];
     for (const row of rows) {
       const folderTrack = pathEditionTrackForPath(row.file_path, row.canonical_recording_mbid);
       // A path that names a real edition is authoritative. Otherwise keep the
@@ -3180,12 +3728,7 @@ export class LibraryFilesService {
       ) {
         continue;
       }
-      const catalogIds = db.prepare(`
-        SELECT
-          (SELECT id FROM AlbumEditions WHERE mbid = ?) AS album_edition_id,
-          (SELECT id FROM Tracks WHERE mbid = ?) AS track_id,
-          (SELECT id FROM Recordings WHERE mbid = ?) AS recording_id
-      `).get(
+      const catalogIds = lookupCatalogIds.get(
         releaseMbid,
         trackMbid,
         recordingMbid,
@@ -3195,22 +3738,270 @@ export class LibraryFilesService {
         recording_id: number | null;
       };
       if (!catalogIds.album_edition_id || !catalogIds.track_id) continue;
-      update.run(
-        catalogIds.album_edition_id,
-        catalogIds.track_id,
-        catalogIds.recording_id,
+      updates.push({
+        fileId: row.id,
+        albumEditionId: catalogIds.album_edition_id,
+        trackId: catalogIds.track_id,
+        recordingId: catalogIds.recording_id,
         releaseMbid,
         trackMbid,
         recordingMbid,
         releaseGroupMbid,
-        row.id,
+      });
+    }
+    return updates;
+  }
+
+  private static readonly EDITION_REBIND_CHUNK_SIZE = 50;
+
+  private static runEditionLinkageRebindUpdates(
+    updates: ReadonlyArray<{
+      fileId: number;
+      albumEditionId: number;
+      trackId: number;
+      recordingId: number | null;
+      releaseMbid: string;
+      trackMbid: string;
+      recordingMbid: string;
+      releaseGroupMbid: string | null;
+    }>,
+  ): number {
+    if (updates.length === 0) return 0;
+    const update = db.prepare(`
+      UPDATE TrackFiles
+      SET album_edition_id = ?,
+          track_id = ?,
+          recording_id = ?,
+          canonical_release_mbid = ?,
+          canonical_track_mbid = ?,
+          canonical_recording_mbid = COALESCE(?, canonical_recording_mbid),
+          canonical_release_group_mbid = COALESCE(?, canonical_release_group_mbid)
+      WHERE id = ?
+    `);
+    for (const item of updates) {
+      update.run(
+        item.albumEditionId,
+        item.trackId,
+        item.recordingId,
+        item.releaseMbid,
+        item.trackMbid,
+        item.recordingMbid,
+        item.releaseGroupMbid,
+        item.fileId,
       );
-      rebound += 1;
+    }
+    return updates.length;
+  }
+
+  private static applyEditionLinkageRebinds(
+    artistId: string,
+    artistMetadataId: number,
+    plannedUpdates: ReadonlyArray<{
+      fileId: number;
+      albumEditionId: number;
+      trackId: number;
+      recordingId: number | null;
+      releaseMbid: string;
+      trackMbid: string;
+      recordingMbid: string;
+      releaseGroupMbid: string | null;
+    }>,
+    runFollow: boolean,
+  ): { rebound: number } {
+    const rebound = db.transaction(() => {
+      let updates = plannedUpdates;
+      if (runFollow) {
+        followTrackRecordings(db, "file.artist_metadata_id", artistMetadataId);
+        // Recompute after followTrackRecordings updates canonical_recording_mbid
+        // so path restoration reads the new recording atomically in the same tx.
+        updates = this.collectEditionLinkageRebinds(artistMetadataId);
+      }
+      return this.runEditionLinkageRebindUpdates(updates);
+    })() as number;
+    if (rebound > 0) {
+      console.log(`[TrackFiles] Restored ${rebound} file(s) onto the edition named in their path for artist ${artistId}`);
+    }
+    return { rebound };
+  }
+
+  static restoreEditionLinkageFromPath(artistId: string): { rebound: number } {
+    const artistMetadataId = resolveArtistMetadataId(artistId);
+    if (artistMetadataId == null) return { rebound: 0 };
+    const runFollow = this.hasPendingRecordingFollows(artistMetadataId);
+    const updates = runFollow ? [] : this.collectEditionLinkageRebinds(artistMetadataId);
+    if (!runFollow && updates.length === 0) return { rebound: 0 };
+    return this.applyEditionLinkageRebinds(artistId, artistMetadataId, updates, runFollow);
+  }
+
+  static async restoreEditionLinkageFromPathAsync(artistId: string): Promise<{ rebound: number }> {
+    const artistMetadataId = resolveArtistMetadataId(artistId);
+    if (artistMetadataId == null) return { rebound: 0 };
+    if (this.hasPendingRecordingFollows(artistMetadataId)) {
+      await withSqliteWriteGate(
+        () => db.transaction(() => followTrackRecordings(db, "file.artist_metadata_id", artistMetadataId))(),
+        "scan:follow-recordings",
+      );
+      await yieldToEventLoop();
+    }
+    const updates = this.collectEditionLinkageRebinds(artistMetadataId);
+    if (updates.length === 0) return { rebound: 0 };
+    let rebound = 0;
+    for (let index = 0; index < updates.length; index += this.EDITION_REBIND_CHUNK_SIZE) {
+      const chunk = updates.slice(index, index + this.EDITION_REBIND_CHUNK_SIZE);
+      rebound += await withSqliteWriteGate(
+        () => db.transaction(() => this.runEditionLinkageRebindUpdates(chunk))(),
+        "scan:rebind-monitored-editions",
+      );
+      if (index + this.EDITION_REBIND_CHUNK_SIZE < updates.length) {
+        await yieldToEventLoop();
+      }
     }
     if (rebound > 0) {
       console.log(`[TrackFiles] Restored ${rebound} file(s) onto the edition named in their path for artist ${artistId}`);
     }
     return { rebound };
+  }
+
+  private static readonly UNMONITORED_DELETE_CHUNK_SIZE = 25;
+  private static readonly EXTRA_FILE_TABLES: readonly ExtraFileTableName[] = ["MetadataFiles", "LyricFiles", "ExtraFiles"];
+
+  private static pruneDiskMeta(reason: string): DiskAdmissionMeta {
+    return {
+      role: "other",
+      commandId: currentDiskAdmissionCommandId(),
+      reason,
+    };
+  }
+
+  private static selectUnmonitoredDeleteRows(
+    artistId: string,
+    options?: {
+      mode?: "coverage" | "immediate";
+      releaseGroupIds?: readonly number[];
+      editionIds?: readonly number[];
+      recordingIds?: readonly number[];
+      fileIds?: readonly number[];
+      /** Skip artist-wide folder sweeps. Used after one import. */
+      filesOnly?: boolean;
+    },
+  ): Array<{
+    id: number;
+    artist_metadata_id: number;
+    file_type: string;
+    quality: string | null;
+    file_path: string;
+    library_root: string;
+    album_id: number | null;
+    media_id: number | null;
+  }> | null {
+    const artistMonitored = isArtistLibraryMonitored(artistId);
+
+    // Unmonitoring an artist does not implicitly wipe the artist folder.
+    // Automatic cleanup only applies while the artist remains managed and curation explicitly unmonitors child items.
+    // Do not rebind here: that would absorb an unmonitored edition's files onto
+    // the remaining selected edition instead of deleting them.
+    if (!artistMonitored) {
+      return null;
+    }
+
+    const candidates = LibraryFilesService.selectUnmonitoredFileRows(artistId);
+    const decisions = classifyUnmonitoredFiles(db, candidates.map((row) => row.id), {
+      mode: options?.mode ?? "coverage",
+      releaseGroupIds: options?.releaseGroupIds,
+      editionIds: options?.editionIds,
+      recordingIds: options?.recordingIds,
+    }).filter((decision) => decision.action === "delete" && (!options?.fileIds || options.fileIds.includes(decision.id)));
+    for (const decision of decisions) console.log(`[unmonitored-files] delete ${decision.filePath}: ${decision.reason}`);
+    const deleteIds = new Set(decisions.map((decision) => decision.id));
+    return candidates.filter((row) => deleteIds.has(row.id));
+  }
+
+  private static removePhysicalLibraryFile(
+    resolvedFilePath: string,
+    logPrefix: string,
+  ): "deleted" | "missing" | "error" {
+    if (!fs.existsSync(resolvedFilePath)) return "missing";
+    try {
+      removeLibraryFile(resolvedFilePath);
+      return "deleted";
+    } catch (error) {
+      console.warn(`${logPrefix} ${resolvedFilePath}:`, error);
+      return "error";
+    }
+  }
+
+  private static commitDeletedTrackFileRows(
+    outcomes: ReadonlyArray<{
+      row: {
+        id: number;
+        artist_metadata_id: number;
+        file_type: string;
+        quality: string | null;
+        file_path: string;
+        library_root: string;
+        album_id: number | null;
+        media_id: number | null;
+      };
+      resolvedFilePath: string;
+      existed: boolean;
+    }>,
+  ): void {
+    if (outcomes.length === 0) return;
+    db.transaction(() => {
+      const deleteTrackFile = db.prepare("DELETE FROM TrackFiles WHERE id = ?");
+      for (const { row, resolvedFilePath, existed } of outcomes) {
+        deleteTrackFile.run(row.id);
+        try {
+          recordHistoryEvent({
+            artistId: row.artist_metadata_id,
+            albumId: row.album_id,
+            mediaId: row.media_id,
+            libraryFileId: row.id,
+            eventType: HISTORY_EVENT_TYPES.TrackFileDeleted,
+            quality: row.quality,
+            data: {
+              deletedPath: resolvedFilePath,
+              fileType: row.file_type,
+              missing: !existed,
+            },
+          });
+        } catch (historyError) {
+          console.warn(`[TrackFiles] Failed to record prune history for row ${row.id}:`, historyError);
+        }
+      }
+    })();
+  }
+
+  private static emitDeletedTrackFileEvents(
+    outcomes: ReadonlyArray<{
+      row: {
+        id: number;
+        artist_metadata_id: number;
+        file_type: string;
+        quality: string | null;
+        file_path: string;
+        library_root: string;
+        album_id: number | null;
+        media_id: number | null;
+      };
+      resolvedFilePath: string;
+      existed: boolean;
+    }>,
+  ): void {
+    for (const { row, resolvedFilePath, existed } of outcomes) {
+      this.emitFileDeleted({
+        libraryFileId: row.id,
+        artistId: row.artist_metadata_id,
+        albumId: row.album_id,
+        mediaId: row.media_id,
+        fileType: row.file_type,
+        filePath: resolvedFilePath,
+        libraryRoot: row.library_root,
+        quality: row.quality,
+        reason: "prune-unmonitored",
+        missing: !existed,
+      });
+    }
   }
 
   static pruneUnmonitoredFiles(
@@ -3225,26 +4016,10 @@ export class LibraryFilesService {
       filesOnly?: boolean;
     },
   ): { deleted: number; missing: number; errors: number } {
-    const artistMonitored = isArtistLibraryMonitored(artistId);
-
-    // Unmonitoring an artist does not implicitly wipe the artist folder.
-    // Automatic cleanup only applies while the artist remains managed and curation explicitly unmonitors child items.
-    // Do not rebind here: that would absorb an unmonitored edition's files onto
-    // the remaining selected edition instead of deleting them.
-    if (!artistMonitored) {
+    const rows = this.selectUnmonitoredDeleteRows(artistId, options);
+    if (rows === null) {
       return { deleted: 0, missing: 0, errors: 0 };
     }
-
-    const candidates = LibraryFilesService.selectUnmonitoredFileRows(artistId);
-    const decisions = classifyUnmonitoredFiles(db, candidates.map((row) => row.id), {
-      mode: options?.mode ?? "coverage",
-      releaseGroupIds: options?.releaseGroupIds,
-      editionIds: options?.editionIds,
-      recordingIds: options?.recordingIds,
-    }).filter((decision) => decision.action === "delete" && (!options?.fileIds || options.fileIds.includes(decision.id)));
-    for (const decision of decisions) console.log(`[unmonitored-files] delete ${decision.filePath}: ${decision.reason}`);
-    const deleteIds = new Set(decisions.map((decision) => decision.id));
-    const rows = candidates.filter((row) => deleteIds.has(row.id));
     const prunedDirectories = new Map<string, { directory: string; libraryRoot: string }>();
 
     if (rows.length === 0) {
@@ -3261,65 +4036,26 @@ export class LibraryFilesService {
     let errors = 0;
 
     for (const row of rows) {
-      let canRemove = true;
       const resolvedFilePath = resolveStoredLibraryPath({
         filePath: row.file_path,
         libraryRoot: row.library_root,
       });
-      const exists = fs.existsSync(resolvedFilePath);
-      if (exists) {
-        try {
-          removeLibraryFile(resolvedFilePath);
-        } catch (error) {
-          console.warn(`[TrackFiles] Failed to delete ${resolvedFilePath}:`, error);
-          canRemove = false;
-          errors += 1;
-        }
-      } else {
-        missing += 1;
+      const status = this.removePhysicalLibraryFile(resolvedFilePath, "[TrackFiles] Failed to delete");
+      if (status === "error") {
+        errors += 1;
+        continue;
       }
+      const existed = status === "deleted";
+      if (existed) deleted += 1;
+      else missing += 1;
 
-      if (!canRemove) continue;
-
-      db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(row.id);
+      const outcome = { row, resolvedFilePath, existed };
+      this.commitDeletedTrackFileRows([outcome]);
       deletedTrackFileIds.push(row.id);
       storedFilePaths.push(row.file_path);
-
-      try {
-        recordHistoryEvent({
-          artistId: row.artist_metadata_id,
-          albumId: row.album_id,
-          mediaId: row.media_id,
-          libraryFileId: row.id,
-          eventType: HISTORY_EVENT_TYPES.TrackFileDeleted,
-          quality: row.quality,
-          data: {
-            deletedPath: resolvedFilePath,
-            fileType: row.file_type,
-            missing: !exists,
-          },
-        });
-      } catch (historyError) {
-        console.warn(`[TrackFiles] Failed to record prune history for row ${row.id}:`, historyError);
-      }
-
-      this.emitFileDeleted({
-        libraryFileId: row.id,
-        artistId: row.artist_metadata_id,
-        albumId: row.album_id,
-        mediaId: row.media_id,
-        fileType: row.file_type,
-        filePath: resolvedFilePath,
-        libraryRoot: row.library_root,
-        quality: row.quality,
-        reason: "prune-unmonitored",
-        missing: !exists,
-      });
-
-      deleted += exists ? 1 : 0;
+      this.emitDeletedTrackFileEvents([outcome]);
 
       const root = resolveLibraryRootPath(row.library_root, row.file_path);
-
       if (root) {
         const directory = path.dirname(resolvedFilePath);
         prunedDirectories.set(normalizeResolvedPath(directory), { directory, libraryRoot: row.library_root });
@@ -3346,6 +4082,252 @@ export class LibraryFilesService {
       deleted += rest.deleted;
       missing += rest.missing;
       errors += rest.errors;
+    }
+
+    return { deleted, missing, errors };
+  }
+
+  /**
+   * Async variant of {@link pruneUnmonitoredFiles} for background settlement:
+   * physical recycle/unlink, empty-parent cleanup, and directory walks run
+   * under per-folder admission (`withAlbumFolder` -> `withHddIoPermit`) and
+   * never inside `withSqliteWriteGate`; DB row deletes + history events commit
+   * in bounded chunks (`<= 25` rows) after the I/O permit is dropped.
+   */
+  static async pruneUnmonitoredFilesAsync(
+    artistId: string,
+    options?: {
+      mode?: "coverage" | "immediate";
+      releaseGroupIds?: readonly number[];
+      editionIds?: readonly number[];
+      recordingIds?: readonly number[];
+      fileIds?: readonly number[];
+      /** Skip artist-wide folder sweeps. Used after one import. */
+      filesOnly?: boolean;
+    },
+  ): Promise<{ deleted: number; missing: number; errors: number }> {
+    const rows = this.selectUnmonitoredDeleteRows(artistId, options);
+    if (rows === null) {
+      return { deleted: 0, missing: 0, errors: 0 };
+    }
+    if (rows.length === 0) {
+      if (options?.filesOnly) return { deleted: 0, missing: 0, errors: 0 };
+      return this.pruneArtistLeftoversAsync(artistId);
+    }
+
+    const linkedExtras = captureLinkedExtras(rows.map((row) => row.id));
+    const prunedDirectories = new Map<string, { directory: string; libraryRoot: string }>();
+    const deletedTrackFileIds: number[] = [];
+    const storedFilePaths: string[] = [];
+
+    let deleted = 0;
+    let missing = 0;
+    let errors = 0;
+
+    type PlannedDelete = {
+      row: (typeof rows)[number];
+      resolvedFilePath: string;
+      directory: string;
+    };
+    const byFolder = new Map<string, { directory: string; items: PlannedDelete[] }>();
+    for (const row of rows) {
+      const resolvedFilePath = resolveStoredLibraryPath({
+        filePath: row.file_path,
+        libraryRoot: row.library_root,
+      });
+      const directory = path.dirname(resolvedFilePath);
+      const key = normalizeResolvedPath(directory);
+      const group = byFolder.get(key) ?? { directory, items: [] };
+      group.items.push({ row, resolvedFilePath, directory });
+      byFolder.set(key, group);
+    }
+
+    const diskMeta = this.pruneDiskMeta("prune unmonitored files");
+    for (const { directory, items } of byFolder.values()) {
+      for (let start = 0; start < items.length; start += this.UNMONITORED_DELETE_CHUNK_SIZE) {
+        const chunk = items.slice(start, start + this.UNMONITORED_DELETE_CHUNK_SIZE);
+        const isLastChunkInFolder = start + this.UNMONITORED_DELETE_CHUNK_SIZE >= items.length;
+        const outcomes: Array<{
+          row: (typeof rows)[number];
+          resolvedFilePath: string;
+          existed: boolean;
+        }> = [];
+        const rootsToClean = new Set<string>();
+
+        await withAlbumFolder(directory, diskMeta, async () => {
+          await withHddIoPermit(diskMeta, async () => {
+            for (const item of chunk) {
+              const status = this.removePhysicalLibraryFile(item.resolvedFilePath, "[TrackFiles] Failed to delete");
+              if (status === "error") {
+                errors += 1;
+                continue;
+              }
+              const existed = status === "deleted";
+              if (existed) deleted += 1;
+              else missing += 1;
+              outcomes.push({ row: item.row, resolvedFilePath: item.resolvedFilePath, existed });
+              const root = resolveLibraryRootPath(item.row.library_root, item.row.file_path);
+              if (root) {
+                prunedDirectories.set(normalizeResolvedPath(directory), { directory, libraryRoot: item.row.library_root });
+                rootsToClean.add(root);
+              }
+            }
+            if (isLastChunkInFolder) {
+              for (const root of rootsToClean) {
+                removeEmptyParents(directory, root);
+              }
+            }
+          });
+          if (outcomes.length > 0) {
+            await withSqliteWriteGate(
+              () => this.commitDeletedTrackFileRows(outcomes),
+              "unmonitored-files:delete",
+            );
+          }
+        });
+
+        for (const outcome of outcomes) {
+          deletedTrackFileIds.push(outcome.row.id);
+          storedFilePaths.push(outcome.row.file_path);
+        }
+        this.emitDeletedTrackFileEvents(outcomes);
+        await yieldToEventLoop();
+      }
+    }
+
+    const extras = await this.releaseExtrasForDeletedTrackFilesAsync({
+      deletedTrackFileIds,
+      storedFilePaths,
+      linkedExtras,
+    });
+    deleted += extras.deleted;
+    missing += extras.missing;
+    errors += extras.errors;
+
+    const leftovers = await this.pruneLeftoversInEditionDirectoriesAsync(prunedDirectories);
+    deleted += leftovers.deleted;
+    missing += leftovers.missing;
+    errors += leftovers.errors;
+
+    if (!options?.filesOnly) {
+      const rest = await this.pruneArtistLeftoversAsync(artistId);
+      deleted += rest.deleted;
+      missing += rest.missing;
+      errors += rest.errors;
+    }
+
+    return { deleted, missing, errors };
+  }
+
+  private static directoryHasAnyTrackFiles(normalizedDir: string): boolean {
+    const bounds = directorySqlPrefixBounds(normalizedDir);
+    const column = comparablePathColumnSql("file_path");
+    const rows = db.prepare(`
+      SELECT file_path
+      FROM TrackFiles
+      ${bounds ? `WHERE ${column} >= @lower AND ${column} < @upper` : ""}
+    `).all(bounds ?? {}) as Array<{ file_path: string }>;
+    return rows.some((row) => normalizeComparablePath(path.dirname(row.file_path)) === normalizedDir);
+  }
+
+  private static async releaseExtrasForDeletedTrackFilesAsync(input: {
+    deletedTrackFileIds: readonly number[];
+    storedFilePaths: readonly string[];
+    linkedExtras: LinkedExtraSnapshot;
+  }): Promise<{ deleted: number; missing: number; errors: number }> {
+    let deleted = 0;
+    let missing = 0;
+    let errors = 0;
+
+    type PlannedExtra = {
+      table: ExtraFileTableName;
+      id: number;
+      filePath: string;
+      resolvedPath: string;
+      directory: string;
+    };
+    const seen = new Set<string>();
+    const planned: PlannedExtra[] = [];
+    const addExtra = (table: ExtraFileTableName, row: { id: number; file_path: string; library_root: string }) => {
+      const key = `${table}:${row.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const resolvedPath = resolveStoredLibraryPath({ filePath: row.file_path, libraryRoot: row.library_root });
+      planned.push({
+        table,
+        id: row.id,
+        filePath: row.file_path,
+        resolvedPath,
+        directory: path.dirname(resolvedPath),
+      });
+    };
+
+    const deletedIds = new Set(input.deletedTrackFileIds);
+    for (const { table, row } of input.linkedExtras) {
+      if (row.track_file_id == null || !deletedIds.has(row.track_file_id)) continue;
+      addExtra(table, row);
+    }
+
+    const storedDirs = new Set(input.storedFilePaths.map((filePath) => normalizeComparablePath(path.dirname(filePath))));
+    for (const directory of storedDirs) {
+      if (!directory || this.directoryHasAnyTrackFiles(directory)) continue;
+      const likePattern = `${directory.replace(/([\\%_])/g, "\\$1")}/%`;
+      for (const table of this.EXTRA_FILE_TABLES) {
+        const rows = db.prepare(`
+          SELECT id, file_path, library_root
+          FROM ${table}
+          WHERE track_file_id IS NULL
+            AND ${comparablePathColumnSql("file_path")} LIKE ? ESCAPE '\\'
+        `).all(likePattern) as Array<{ id: number; file_path: string; library_root: string }>;
+        for (const row of rows) {
+          if (normalizeComparablePath(path.dirname(row.file_path)) === directory) {
+            addExtra(table, row);
+          }
+        }
+      }
+    }
+
+    if (planned.length === 0) return { deleted, missing, errors };
+
+    const byFolder = new Map<string, { directory: string; items: PlannedExtra[] }>();
+    for (const item of planned) {
+      const key = normalizeResolvedPath(item.directory);
+      const group = byFolder.get(key) ?? { directory: item.directory, items: [] };
+      group.items.push(item);
+      byFolder.set(key, group);
+    }
+
+    const diskMeta = this.pruneDiskMeta("prune unmonitored extras");
+    for (const { directory, items } of byFolder.values()) {
+      for (let start = 0; start < items.length; start += this.UNMONITORED_DELETE_CHUNK_SIZE) {
+        const chunk = items.slice(start, start + this.UNMONITORED_DELETE_CHUNK_SIZE);
+        const toCommit: PlannedExtra[] = [];
+        await withAlbumFolder(directory, diskMeta, async () => {
+          await withHddIoPermit(diskMeta, async () => {
+            for (const item of chunk) {
+              const status = this.removePhysicalLibraryFile(item.resolvedPath, "[LibraryDelete] Failed to delete extra");
+              if (status === "error") {
+                errors += 1;
+                continue;
+              }
+              if (status === "deleted") deleted += 1;
+              else missing += 1;
+              toCommit.push(item);
+            }
+          });
+          if (toCommit.length > 0) {
+            await withSqliteWriteGate(() => db.transaction(() => {
+              for (const item of toCommit) {
+                for (const libraryId of ExtraFileService.libraryIds(item.table, item.id)) {
+                  ExtraFileService.releaseLibrary(item.table, item.id, libraryId);
+                }
+                db.prepare(`DELETE FROM ${item.table} WHERE id = ?`).run(item.id);
+              }
+            })(), "unmonitored-files:delete");
+          }
+        });
+        await yieldToEventLoop();
+      }
     }
 
     return { deleted, missing, errors };
@@ -3415,6 +4397,17 @@ export class LibraryFilesService {
     return rows.some((row) => normalizeComparablePath(path.dirname(row.file_path), caseInsensitive) === normalizedDir);
   }
 
+  private static deleteLeftoverPathRows(filePath: string, resolved: string): void {
+    db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(resolved);
+    db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(filePath);
+    db.prepare("DELETE FROM TrackFiles WHERE file_path = ?").run(resolved);
+    db.prepare("DELETE FROM TrackFiles WHERE file_path = ?").run(filePath);
+    for (const table of this.EXTRA_FILE_TABLES) {
+      db.prepare(`DELETE FROM ${table} WHERE file_path = ?`).run(resolved);
+      db.prepare(`DELETE FROM ${table} WHERE file_path = ?`).run(filePath);
+    }
+  }
+
   private static deleteLeftoverPath(filePath: string, libraryRoot: string): boolean {
     const resolved = resolveStoredLibraryPath({ filePath, libraryRoot });
     let deletedPhysical = false;
@@ -3422,14 +4415,7 @@ export class LibraryFilesService {
       removeLibraryFile(resolved);
       deletedPhysical = true;
     }
-    db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(resolved);
-    db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(filePath);
-    db.prepare("DELETE FROM TrackFiles WHERE file_path = ?").run(resolved);
-    db.prepare("DELETE FROM TrackFiles WHERE file_path = ?").run(filePath);
-    for (const table of ["MetadataFiles", "LyricFiles", "ExtraFiles"] as const) {
-      db.prepare(`DELETE FROM ${table} WHERE file_path = ?`).run(resolved);
-      db.prepare(`DELETE FROM ${table} WHERE file_path = ?`).run(filePath);
-    }
+    this.deleteLeftoverPathRows(filePath, resolved);
     return deletedPhysical;
   }
 
@@ -3465,6 +4451,73 @@ export class LibraryFilesService {
         console.warn(`[TrackFiles] Failed leftover sweep of ${directory}:`, error);
         errors += 1;
       }
+    }
+    return { deleted, missing, errors };
+  }
+
+  /** Async variant of {@link pruneLeftoversInEditionDirectories} keeping disk I/O outside `withSqliteWriteGate`. */
+  static async pruneLeftoversInEditionDirectoriesAsync(
+    directories: Map<string, { directory: string; libraryRoot: string }>,
+  ): Promise<{ deleted: number; missing: number; errors: number }> {
+    let deleted = 0;
+    let missing = 0;
+    let errors = 0;
+    const diskMeta = this.pruneDiskMeta("prune leftover files");
+    for (const { directory, libraryRoot } of directories.values()) {
+      if (this.directoryHasMonitoredAudio(directory) || this.directoryHasTrackedMedia(directory)) continue;
+      await withAlbumFolder(directory, diskMeta, async () => {
+        if (this.directoryHasMonitoredAudio(directory) || this.directoryHasTrackedMedia(directory)) return;
+        let files: Array<{ filePath: string; resolved: string }> = [];
+        let listFailed = false;
+        await withHddIoPermit(diskMeta, async () => {
+          if (!fs.existsSync(directory)) return;
+          try {
+            files = fs.readdirSync(directory, { withFileTypes: true })
+              .filter((entry) => entry.isFile())
+              .map((entry) => {
+                const fullPath = path.join(directory, entry.name);
+                return {
+                  filePath: fullPath,
+                  resolved: resolveStoredLibraryPath({ filePath: fullPath, libraryRoot }),
+                };
+              });
+          } catch (error) {
+            console.warn(`[TrackFiles] Failed leftover sweep of ${directory}:`, error);
+            errors += 1;
+            listFailed = true;
+          }
+        });
+        if (listFailed) return;
+
+        for (let start = 0; start < files.length; start += this.UNMONITORED_DELETE_CHUNK_SIZE) {
+          const chunk = files.slice(start, start + this.UNMONITORED_DELETE_CHUNK_SIZE);
+          const removed: Array<{ filePath: string; resolved: string }> = [];
+          await withHddIoPermit(diskMeta, async () => {
+            for (const item of chunk) {
+              const status = this.removePhysicalLibraryFile(item.resolved, "[TrackFiles] Failed leftover delete");
+              if (status === "error") {
+                errors += 1;
+                continue;
+              }
+              if (status === "deleted") deleted += 1;
+              else missing += 1;
+              removed.push(item);
+            }
+          });
+          if (removed.length > 0) {
+            await withSqliteWriteGate(() => db.transaction(() => {
+              for (const item of removed) this.deleteLeftoverPathRows(item.filePath, item.resolved);
+            })(), "unmonitored-files:delete");
+          }
+          await yieldToEventLoop();
+        }
+
+        await withHddIoPermit(diskMeta, async () => {
+          const root = resolveLibraryRootPath(libraryRoot, directory);
+          if (root) removeEmptyParents(directory, root);
+        });
+      });
+      await yieldToEventLoop();
     }
     return { deleted, missing, errors };
   }
@@ -3670,6 +4723,76 @@ export class LibraryFilesService {
     return folders;
   }
 
+  private static async wipeDirectoryContentsAsync(
+    directory: string,
+    libraryRoot: string,
+  ): Promise<{ deleted: number; missing: number; errors: number }> {
+    let deleted = 0;
+    let missing = 0;
+    let errors = 0;
+    const diskMeta = this.pruneDiskMeta("wipe leftover folder");
+    await withAlbumFolder(directory, diskMeta, async () => {
+      const files: Array<{ filePath: string; resolved: string }> = [];
+      const subdirectories: string[] = [];
+      const collect = (dir: string): void => {
+        if (!fs.existsSync(dir)) return;
+        let entries: fs.Dirent[];
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch (error) {
+          console.warn(`[TrackFiles] Failed leftover-folder sweep of ${dir}:`, error);
+          errors += 1;
+          return;
+        }
+        for (const entry of entries) {
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            collect(fullPath);
+            subdirectories.push(fullPath);
+          } else {
+            files.push({
+              filePath: fullPath,
+              resolved: resolveStoredLibraryPath({ filePath: fullPath, libraryRoot }),
+            });
+          }
+        }
+      };
+
+      await withHddIoPermit(diskMeta, async () => {
+        collect(directory);
+      });
+
+      for (let start = 0; start < files.length; start += this.UNMONITORED_DELETE_CHUNK_SIZE) {
+        const chunk = files.slice(start, start + this.UNMONITORED_DELETE_CHUNK_SIZE);
+        const removed: Array<{ filePath: string; resolved: string }> = [];
+        await withHddIoPermit(diskMeta, async () => {
+          for (const item of chunk) {
+            const status = this.removePhysicalLibraryFile(item.resolved, "[TrackFiles] Failed leftover-folder delete");
+            if (status === "error") {
+              errors += 1;
+              continue;
+            }
+            if (status === "deleted") deleted += 1;
+            else missing += 1;
+            removed.push(item);
+          }
+        });
+        if (removed.length > 0) {
+          await withSqliteWriteGate(() => db.transaction(() => {
+            for (const item of removed) this.deleteLeftoverPathRows(item.filePath, item.resolved);
+          })(), "unmonitored-files:delete");
+        }
+        await yieldToEventLoop();
+      }
+
+      await withHddIoPermit(diskMeta, async () => {
+        for (const subdir of subdirectories) removeEmptyParents(subdir, libraryRoot);
+        removeEmptyParents(directory, libraryRoot);
+      });
+    });
+    return { deleted, missing, errors };
+  }
+
   /** What unmonitored editions, renamed folders and deleted albums left in the artist's folder. */
   private static pruneArtistLeftovers(artistId: string): { deleted: number; missing: number; errors: number } {
     const total = { deleted: 0, missing: 0, errors: 0 };
@@ -3689,6 +4812,63 @@ export class LibraryFilesService {
       total.errors += wiped.errors;
     }
     const sidecars = this.pruneLeftoversInEditionDirectories(this.albumFoldersWithoutMedia(artistId));
+    return {
+      deleted: total.deleted + sidecars.deleted,
+      missing: total.missing + sidecars.missing,
+      errors: total.errors + sidecars.errors,
+    };
+  }
+
+  private static async pruneArtistLeftoversAsync(
+    artistId: string,
+  ): Promise<{ deleted: number; missing: number; errors: number }> {
+    const total = { deleted: 0, missing: 0, errors: 0 };
+    const diskMeta = this.pruneDiskMeta("prune artist leftovers");
+
+    const untrackedByFolder = new Map<string, { directory: string; items: Array<{ filePath: string; resolved: string }> }>();
+    for (const { filePath, libraryRoot } of this.untrackedMediaInUnmonitoredEditionFolders(artistId)) {
+      const resolved = resolveStoredLibraryPath({ filePath, libraryRoot });
+      const directory = path.dirname(resolved);
+      const key = normalizeResolvedPath(directory);
+      const group = untrackedByFolder.get(key) ?? { directory, items: [] };
+      group.items.push({ filePath, resolved });
+      untrackedByFolder.set(key, group);
+    }
+    for (const { directory, items } of untrackedByFolder.values()) {
+      for (let start = 0; start < items.length; start += this.UNMONITORED_DELETE_CHUNK_SIZE) {
+        const chunk = items.slice(start, start + this.UNMONITORED_DELETE_CHUNK_SIZE);
+        const removed: Array<{ filePath: string; resolved: string }> = [];
+        await withAlbumFolder(directory, diskMeta, async () => {
+          await withHddIoPermit(diskMeta, async () => {
+            for (const item of chunk) {
+              const status = this.removePhysicalLibraryFile(item.resolved, "[TrackFiles] Failed untracked extra delete");
+              if (status === "error") {
+                total.errors += 1;
+                continue;
+              }
+              if (status === "deleted") total.deleted += 1;
+              else total.missing += 1;
+              removed.push(item);
+            }
+          });
+          if (removed.length > 0) {
+            await withSqliteWriteGate(() => db.transaction(() => {
+              for (const item of removed) this.deleteLeftoverPathRows(item.filePath, item.resolved);
+            })(), "unmonitored-files:delete");
+          }
+        });
+        await yieldToEventLoop();
+      }
+    }
+
+    for (const { directory, libraryRoot } of this.leftoverRenamedAlbumFolders(artistId)) {
+      const wiped = await this.wipeDirectoryContentsAsync(directory, libraryRoot);
+      total.deleted += wiped.deleted;
+      total.missing += wiped.missing;
+      total.errors += wiped.errors;
+    }
+
+    const sidecars = await this.pruneLeftoversInEditionDirectoriesAsync(this.albumFoldersWithoutMedia(artistId));
     return {
       deleted: total.deleted + sidecars.deleted,
       missing: total.missing + sidecars.missing,

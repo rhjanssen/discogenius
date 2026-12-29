@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Checkbox, Radio, RadioGroup, Subtitle2, Switch, Text, Toolbar, ToolbarRadioButton, ToolbarRadioGroup, makeStyles, tokens, type ToggleButtonProps } from "@fluentui/react-components";
+import { Checkbox, Label, Radio, RadioGroup, Subtitle2, Switch, Text, Toolbar, ToolbarRadioButton, ToolbarRadioGroup, makeStyles, tokens, useId, type ToggleButtonProps } from "@fluentui/react-components";
 import { breakpointMedia } from "@/hooks/useBreakpoint";
 
 const divider = `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`;
@@ -20,6 +20,7 @@ const useStyles = makeStyles({
     },
     toggleRow: { flexWrap: "nowrap" },
     text: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalXXS, flex: "1 1 240px", minWidth: 0 },
+    label: { cursor: "pointer" },
     description: { color: tokens.colorNeutralForeground2, maxWidth: "72ch" },
     control: {
         display: "flex",
@@ -67,22 +68,26 @@ export function SettingsGroup({ title, description, children }: { title: string;
     );
 }
 
-function RowText({ title, description }: { title: string; description?: ReactNode }) {
+function RowText({ title, description, htmlFor }: { title: string; description?: ReactNode; htmlFor?: string }) {
     const styles = useStyles();
     return (
         <div className={styles.text}>
-            <Text weight="semibold">{title}</Text>
+            {htmlFor ? (
+                <Label htmlFor={htmlFor} weight="semibold" className={styles.label}>{title}</Label>
+            ) : (
+                <Text weight="semibold">{title}</Text>
+            )}
             {description ? <Text size={200} className={styles.description}>{description}</Text> : null}
         </div>
     );
 }
 
 /** One setting in a card: what it is on the left, its control on the right. */
-export function SettingsRow({ title, description, children }: { title: string; description?: ReactNode; children?: ReactNode }) {
+export function SettingsRow({ title, description, htmlFor, children }: { title: string; description?: ReactNode; htmlFor?: string; children?: ReactNode }) {
     const styles = useStyles();
     return (
         <div className={styles.row}>
-            <RowText title={title} description={description} />
+            <RowText title={title} description={description} htmlFor={htmlFor} />
             {children ? <div className={styles.control}>{children}</div> : null}
         </div>
     );
@@ -95,10 +100,11 @@ export function SettingsToggle({ title, description, checked, onChange }: {
     onChange: (checked: boolean) => void;
 }) {
     const styles = useStyles();
+    const id = useId("settings-toggle-");
     return (
         <div className={`${styles.row} ${styles.toggleRow}`}>
-            <RowText title={title} description={description} />
-            <Switch aria-label={title} checked={checked} onChange={(_, data) => onChange(data.checked)} />
+            <RowText title={title} description={description} htmlFor={id} />
+            <Switch id={id} checked={checked} onChange={(_, data) => onChange(data.checked)} />
         </div>
     );
 }

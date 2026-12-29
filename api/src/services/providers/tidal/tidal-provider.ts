@@ -89,6 +89,7 @@ export class TidalProvider implements StreamingProvider {
     videoPreviews: true,
     videoDownloads: true,
     artwork: true,
+    albumVideoCovers: true,
     editorialMetadata: true,
     providerIds: true,
     spatialFormats: ["DOLBY_ATMOS"],

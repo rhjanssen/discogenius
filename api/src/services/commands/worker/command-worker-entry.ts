@@ -54,8 +54,11 @@ async function runJob(message: Extract<MainToWorkerMessage, { kind: "run" }>): P
     const leaseMs = Math.max(1_000, message.leaseMs ?? 60_000);
     const physicalWorkerId = getCommandWorkerId();
 
+    const intervalMs = Math.min(message.heartbeatMs ?? 30_000, Math.max(250, leaseMs / 2));
+    const leaseExpiresMs = job.lease_expires_at ? Date.parse(job.lease_expires_at) : NaN;
     const stopHeartbeat = startExecutionHeartbeat({
-        intervalMs: Math.min(message.heartbeatMs ?? 30_000, Math.max(250, leaseMs / 2)),
+        intervalMs,
+        skipInitialRenew: Number.isFinite(leaseExpiresMs) && leaseExpiresMs > Date.now() + intervalMs,
         onHeartbeat: () => { if (job.worker_id) post({
             kind: "heartbeat",
             commandId: job.id,

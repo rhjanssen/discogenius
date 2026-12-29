@@ -15,19 +15,16 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 let dbModule: typeof import("../../database.js");
 let commandHistoryModule: typeof import("../commands/command-history.js");
 let queueModule: typeof import("../commands/command-queue-manager.js");
-let historyEventsModule: typeof import("../commands/history-events.js");
 
 before(async () => {
     dbModule = await import("../../database.js");
     queueModule = await import("../commands/command-queue-manager.js");
     commandHistoryModule = await import("../commands/command-history.js");
-    historyEventsModule = await import("../commands/history-events.js");
     dbModule.initDatabase();
 });
 
 beforeEach(() => {
     dbModule.db.prepare("DELETE FROM commands").run();
-    dbModule.db.prepare("DELETE FROM history_events").run();
     for (const table of ["ProviderItems", "Tracks", "Recordings", "AlbumEditions", "Albums", "ArtistMetadata"]) {
         dbModule.db.prepare(`DELETE FROM ${table}`).run();
     }
@@ -290,77 +287,6 @@ test("activity descriptions resolve download jobs from canonical provider items 
     assert.equal(descriptionById.get(albumJobId), "Canonical Album by Canonical Artist");
     assert.equal(descriptionById.get(trackJobId), "Canonical Track on Canonical Album by Canonical Artist");
     assert.equal(descriptionById.get(videoJobId), "Canonical Video by Canonical Artist");
-});
-
-test("activity events page merges task and history events with deterministic newest-first ordering", () => {
-    const pendingId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "events-album", artistName: "events-album", workflow: "curation" }, "events-album");
-    const completedId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CheckHealth, {});
-    queueModule.CommandQueueManager.complete(completedId);
-
-    const historyImportedId = historyEventsModule.recordHistoryEvent({
-        eventType: historyEventsModule.HISTORY_EVENT_TYPES.TrackFileImported,
-        sourceTitle: "Imported item",
-    });
-    const historyFailedId = historyEventsModule.recordHistoryEvent({
-        eventType: historyEventsModule.HISTORY_EVENT_TYPES.DownloadFailed,
-        sourceTitle: "Failed item",
-    });
-
-    dbModule.db.prepare("UPDATE commands SET created_at = ? WHERE id = ?").run("2024-02-01 08:00:00", pendingId);
-    dbModule.db.prepare("UPDATE commands SET created_at = ?, started_at = ?, completed_at = ? WHERE id = ?")
-        .run("2024-02-02 08:00:00", "2024-02-02 08:01:00", "2024-02-02 08:02:00", completedId);
-    dbModule.db.prepare("UPDATE history_events SET date = ? WHERE id = ?").run("2024-02-03 08:00:00", historyImportedId);
-    dbModule.db.prepare("UPDATE history_events SET date = ? WHERE id = ?").run("2024-02-04 08:00:00", historyFailedId);
-
-    const page = commandHistoryModule.getActivityEventsPage({ limit: 10, offset: 0 });
-    assert.equal(page.total, 4);
-    assert.equal(page.items.length, 4);
-    assert.deepEqual(page.items.map((item) => item.id), [
-        `history:${historyFailedId}`,
-        `history:${historyImportedId}`,
-        `task:${completedId}`,
-        `task:${pendingId}`,
-    ]);
-    assert.equal(page.items[0]?.level, "error");
-    assert.equal(page.items[1]?.level, "info");
-    assert.equal(page.items[2]?.source, "task");
-    assert.equal(page.items[3]?.source, "task");
-    assert.equal(page.hasMore, false);
-});
-
-test("activity events page pagination returns limit/offset/hasMore consistently", () => {
-    const taskId = queueModule.CommandQueueManager.push(queueModule.CommandNames.CurateArtist, { artistId: "events-pagination", artistName: "events-pagination", workflow: "curation" }, "events-pagination");
-    const historyOneId = historyEventsModule.recordHistoryEvent({
-        eventType: historyEventsModule.HISTORY_EVENT_TYPES.TrackFileImported,
-        sourceTitle: "Imported A",
-    });
-    const historyTwoId = historyEventsModule.recordHistoryEvent({
-        eventType: historyEventsModule.HISTORY_EVENT_TYPES.TrackFileImported,
-        sourceTitle: "Imported B",
-    });
-
-    dbModule.db.prepare("UPDATE commands SET created_at = ? WHERE id = ?").run("2024-03-01 08:00:00", taskId);
-    dbModule.db.prepare("UPDATE history_events SET date = ? WHERE id = ?").run("2024-03-02 08:00:00", historyOneId);
-    dbModule.db.prepare("UPDATE history_events SET date = ? WHERE id = ?").run("2024-03-03 08:00:00", historyTwoId);
-
-    const firstPage = commandHistoryModule.getActivityEventsPage({ limit: 2, offset: 0 });
-    assert.equal(firstPage.total, 3);
-    assert.equal(firstPage.limit, 2);
-    assert.equal(firstPage.offset, 0);
-    assert.equal(firstPage.items.length, 2);
-    assert.equal(firstPage.hasMore, true);
-    assert.deepEqual(firstPage.items.map((item) => item.id), [
-        `history:${historyTwoId}`,
-        `history:${historyOneId}`,
-    ]);
-
-    const secondPage = commandHistoryModule.getActivityEventsPage({ limit: 2, offset: 2 });
-    assert.equal(secondPage.total, 3);
-    assert.equal(secondPage.limit, 2);
-    assert.equal(secondPage.offset, 2);
-    assert.equal(secondPage.items.length, 1);
-    assert.equal(secondPage.hasMore, false);
-    assert.equal(secondPage.items[0]?.id, `task:${taskId}`);
 });
 
 test("activity page surfaces started tasks ahead of >100 newer queued tasks on default /queue/tasks query (#172)", () => {

@@ -333,3 +333,54 @@ test("of two editions with the same wanted songs the one without unwanted ones i
   const withConcert = candidate(1, 100, [1, 2, 3], { unwantedUnitCount: 12, planQualityRank: -1 });
   assert.deepEqual(curateLibraryReleases([withConcert, plain], true).selectedEditionIds, [101]);
 });
+
+test("a clean edition never gap-fills an explicit representative of the same release group", () => {
+  const explicitAlbum = candidate(1, 101, [1, 2, 3, 4], {
+    editionExplicitPreferenceRank: 2,
+    planExplicitPreferenceRank: 1,
+  });
+  const unlabelledWithExplicitPlan = candidate(2, 201, [10, 11, 12], {
+    editionExplicitPreferenceRank: 1,
+    planExplicitPreferenceRank: 1,
+  });
+  const cleanSplitIntro = candidate(1, 102, [1, 2, 3, 5, 6], {
+    editionExplicitPreferenceRank: 0,
+    planExplicitPreferenceRank: 0,
+  });
+  const cleanOfUnlabelled = candidate(2, 202, [10, 11, 13], {
+    editionExplicitPreferenceRank: 0,
+    planExplicitPreferenceRank: 0,
+  });
+  const unlabelledDeluxe = candidate(1, 103, [1, 2, 3, 7], {
+    editionExplicitPreferenceRank: 1,
+    planExplicitPreferenceRank: 0,
+  });
+  const unlabelledSuperset = candidate(1, 104, [1, 2, 3, 4, 7], {
+    editionExplicitPreferenceRank: 1,
+    planExplicitPreferenceRank: 0,
+  });
+  const cleanSingle = candidate(3, 301, [20], {
+    releaseTypeRank: 2,
+    editionExplicitPreferenceRank: 0,
+    planExplicitPreferenceRank: 0,
+  });
+
+  const explicitVsClean = curateLibraryReleases([explicitAlbum, cleanSplitIntro], true);
+  assert.deepEqual(explicitVsClean.selectedEditionIds, [101]);
+
+  const unlabelledPlanVsClean = curateLibraryReleases([unlabelledWithExplicitPlan, cleanOfUnlabelled], true);
+  assert.deepEqual(unlabelledPlanVsClean.selectedEditionIds, [201]);
+
+  const deluxeStillGapFills = curateLibraryReleases([explicitAlbum, cleanSplitIntro, unlabelledDeluxe, cleanSingle], true);
+  assert.deepEqual(deluxeStillGapFills.selectedEditionIds, [101, 103, 301]);
+  assert.ok(!deluxeStillGapFills.selectedEditionIds.includes(102));
+
+  const supersetBlocksClean = curateLibraryReleases([explicitAlbum, cleanSplitIntro, unlabelledSuperset, cleanSingle], true);
+  assert.deepEqual(supersetBlocksClean.selectedEditionIds, [104, 301]);
+
+  const manualCleanSurvives = curateLibraryReleases(
+    [explicitAlbum, { ...cleanSplitIntro, protected: true }],
+    true,
+  );
+  assert.deepEqual(manualCleanSurvives.selectedEditionIds, [101, 102]);
+});

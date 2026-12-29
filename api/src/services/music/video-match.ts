@@ -71,7 +71,7 @@ function resolveVariant(title: string, stored?: VideoVariant | string | null): V
   return parseVideoVariant(title);
 }
 
-function variantsCompatible(
+export function variantsCompatible(
   titleA: string,
   titleB: string,
   variantA?: VideoVariant | string | null,
@@ -113,7 +113,7 @@ function namedCutQualifiers(title: string): string[] {
     .filter(Boolean);
 }
 
-function namedCutQualifiersConflict(titleA: string, titleB: string): boolean {
+export function namedCutQualifiersConflict(titleA: string, titleB: string): boolean {
   const left = namedCutQualifiers(titleA);
   const right = namedCutQualifiers(titleB);
   if (left.length === 0 || right.length === 0) return false;
@@ -255,7 +255,7 @@ export function isExactVideoTwin(input: VideoIdentitySignals): boolean {
   return match.titleScore >= 0.95;
 }
 
-function conflictingIsrc(isrcsA?: string | string[] | null, isrcsB?: string | string[] | null): boolean {
+export function conflictingIsrc(isrcsA?: string | string[] | null, isrcsB?: string | string[] | null): boolean {
   return parseIsrcValues(isrcsA).length > 0 && parseIsrcValues(isrcsB).length > 0 && !sharedIsrc(isrcsA, isrcsB);
 }
 

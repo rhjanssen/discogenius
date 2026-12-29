@@ -3,7 +3,6 @@ import { db } from "../../database.js";
 import { Config } from "../config/config.js";
 import {CommandNames} from "../commands/command-names.js";
 import { type DownloadTrackOffer } from "../commands/command-bodies.js";
-import { updateAlbumDownloadStatus } from "../download/download-state.js";
 import { downloadProcessor } from "../download/download-processor.js";
 import { DownloadWaitQueue, isSpatialQualityOrOffer } from "../download/download-wait-queue.js";
 import { buildStreamingMediaUrl } from "../download/download-routing.js";
@@ -16,6 +15,7 @@ import { acquisitionProfileSlot, buildAcquisitionDownloadCommand, type Acquisiti
 import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
 import { probeAudioStreamMetrics } from "./audioUtils.js";
 import { streamingProviderManager } from "../providers/index.js";
+import { comesFromAnotherArtist } from "../metadata/derivative-release.js";
 
 export type UpgradeDetail = {
     mediaId: string;
@@ -62,6 +62,7 @@ type UpgradeCandidateRow = {
     current_bit_depth: number | null;
     current_bitrate: number | null;
     current_sample_rate: number | null;
+    current_duration: number | null;
     file_path: string | null;
     relative_path: string | null;
     library_root: string | null;
@@ -69,6 +70,7 @@ type UpgradeCandidateRow = {
     library_slot: string | null;
     library_id: number | null;
     expected_path: string | null;
+    damage_reason: string | null;
 };
 
 type AlbumUpgradeTarget = {
@@ -140,6 +142,8 @@ type UpgradeContext = {
 
     selectTrackVariants: Database.Statement;
     selectAlbumStereoFallback: Database.Statement;
+    selectAcceptedSource: Database.Statement;
+    selectTrackLengths: Database.Statement;
 
     countProviderAlbumTracksStmt: Database.Statement;
     selectWaitingQueueStmt: Database.Statement;
@@ -408,6 +412,34 @@ function resolveWinningTrack(
     return null;
 }
 
+const OTHER_LENGTH_SECONDS = 5;
+const SAME_LENGTH_SECONDS = 3;
+
+/**
+ * Why a file is not the music of its track, or null. A file from a source that
+ * is still accepted for the recording is left alone, so a replacement is final.
+ */
+function describeOtherMusic(
+    row: UpgradeCandidateRow,
+    winningTrack: WinningTrackItem,
+    trackId: number | null,
+    recordingId: number | null,
+    editionId: number | null,
+    context: UpgradeContext,
+): string | null {
+    const sourceId = row.file_provider_item_id;
+    if (sourceId == null || sourceId === winningTrack.provider_item_id || recordingId == null || editionId == null) return null;
+    if (context.selectAcceptedSource.get(sourceId, recordingId)) return null;
+
+    const lengths = context.selectTrackLengths.get(winningTrack.provider_item_id, trackId) as { track: number; source: number } | undefined;
+    if (lengths && Number(row.current_duration) > 0
+        && Math.abs(Number(row.current_duration) - lengths.track) > OTHER_LENGTH_SECONDS
+        && Math.abs(lengths.source - lengths.track) <= SAME_LENGTH_SECONDS) {
+        return `Other music: the file lasts ${Math.round(Number(row.current_duration))} s, the track ${Math.round(lengths.track)} s`;
+    }
+    return comesFromAnotherArtist(db, sourceId, editionId) ? "Other music: the file comes from another artist's release" : null;
+}
+
 function resolveWinningVideo(
     row: UpgradeCandidateRow,
     recordingId: number | null,
@@ -464,9 +496,8 @@ export class UpgraderService {
     static pendingDownloadCounts(): { upgrades: number; missing: number } {
         const row = db.prepare(`
             SELECT
-              COALESCE(SUM(CASE WHEN json_valid(payload) AND json_extract(payload, '$.reason') = 'upgrade' THEN 1 ELSE 0 END), 0) AS upgrades,
-              COUNT(*) AS total
-            FROM DownloadQueue
+              (SELECT COUNT(*) FROM DownloadQueue WHERE json_valid(payload) AND json_extract(payload, '$.reason') = 'upgrade') AS upgrades,
+              (SELECT COUNT(*) FROM DownloadQueue) AS total
         `).get() as { upgrades: number; total: number };
         return { upgrades: Number(row.upgrades), missing: Number(row.total) - Number(row.upgrades) };
     }
@@ -521,13 +552,15 @@ export class UpgraderService {
             lf.bit_depth AS current_bit_depth,
             lf.bitrate AS current_bitrate,
             lf.sample_rate AS current_sample_rate,
+            lf.duration AS current_duration,
             lf.file_path AS file_path,
             lf.relative_path AS relative_path,
             lf.library_root AS library_root,
             lf.filename AS filename,
             lf.library_slot AS library_slot,
             lf.library_id AS library_id,
-            lf.expected_path AS expected_path
+            lf.expected_path AS expected_path,
+            lf.damage_reason AS damage_reason
         FROM TrackFiles lf
         WHERE (lf.file_type = 'track' OR lf.file_type = 'video')
           ${artistId ? "AND lf.artist_metadata_id = ?" : ""}
@@ -855,6 +888,16 @@ export class UpgraderService {
                   AND release_item.entity_type = 'release'
                   AND release_item.provider_id = CAST(? AS TEXT)
             `),
+            selectAcceptedSource: db.prepare(`
+                SELECT 1 FROM ProviderTrackMatches
+                WHERE provider_track_item_id = ? AND recording_id = ? AND match_state = 'accepted'
+                LIMIT 1
+            `),
+            selectTrackLengths: db.prepare(`
+                SELECT track.length_ms / 1000.0 AS track, source.duration_ms / 1000.0 AS source
+                FROM Tracks track JOIN ProviderItems source ON source.id = ?
+                WHERE track.id = ? AND track.length_ms > 0 AND source.duration_ms > 0
+            `),
             selectWaitingQueueStmt: db.prepare(`
                 SELECT id
                 FROM DownloadQueue
@@ -946,8 +989,11 @@ export class UpgraderService {
                     extension: row.current_extension,
                 });
 
-                if (evaluation.needsChange) {
+                const damaged = row.damage_reason?.trim() || "";
+                const replaceDamaged = qualityProfile.allowRedownloads && Boolean(damaged);
+                if (evaluation.needsChange || replaceDamaged) {
                     const expectedTarget = evaluation.targetQuality || qualityProfile.videoCutoff;
+                    const reason = evaluation.needsChange ? evaluation.reason : `Damaged file: ${damaged}`;
                     if (hasRecentNoImprovementUpgradeAttempt(videoItem.provider_track_id, null, "video", resolverContext)) {
                         console.log(`[UPGRADER] Skipping video ${videoItem.provider_track_id}: recent upgrade attempt did not satisfy cutoff (${expectedTarget}).`);
                         continue;
@@ -956,7 +1002,7 @@ export class UpgraderService {
                     result.details.push({
                         mediaId: videoItem.provider_track_id,
                         type: "Music Video",
-                        reason: evaluation.reason,
+                        reason,
                         provider: videoItem.provider,
                         albumId: null,
                         action: "upgrade",
@@ -973,6 +1019,8 @@ export class UpgraderService {
 
             // --- AUDIO TRACK HANDLING ---
             // A file above the audio quality setting is conformed locally, whatever plan it came from.
+            // A damaged file skips local conversion (decoding fails) so upgrades can replace it.
+            const damaged = row.damage_reason?.trim() || "";
             const settingCheck = UpgradableSpecification.evaluateAudioChange({
                 profile: qualityProfile,
                 currentQuality: row.current_quality,
@@ -982,7 +1030,7 @@ export class UpgraderService {
                 bitDepth: row.current_bit_depth,
                 sampleRate: row.current_sample_rate,
             });
-            if (settingCheck.direction === "downgrade") {
+            if (settingCheck.direction === "downgrade" && !damaged) {
                 if (unitsUsed() >= budget) {
                     budgetSpent = true;
                     break scan;
@@ -1088,11 +1136,19 @@ export class UpgraderService {
 
             if (destination.slot === "spatial") {
                 if (isCurrentSpatial) {
-                    // Spatial files in spatial library are already satisfied
-                    continue;
-                }
-                // File in spatial library is currently stereo
-                if (spatialOffer) {
+                    if (!damaged || !spatialOffer) {
+                        // Spatial files in spatial library are already satisfied
+                        continue;
+                    }
+                    evaluation = {
+                        needsChange: qualityProfile.allowRedownloads,
+                        direction: "upgrade" as const,
+                        currentQuality: row.current_quality || "DOLBY_ATMOS",
+                        targetQuality: spatialOffer.effective_quality || "DOLBY_ATMOS",
+                        qualityCutoffNotMet: true,
+                        reason: `Damaged file: ${damaged}`,
+                    };
+                } else if (spatialOffer) {
                     // Rule 3: Stereo-only track gains Atmos in the winning album plan
                     const targetQual = spatialOffer.effective_quality || "DOLBY_ATMOS";
                     evaluation = {
@@ -1184,6 +1240,23 @@ export class UpgraderService {
 
             // Only the quality setting decides a downconvert (handled above); a
             // provider offer below the file is no reason to touch it.
+            const targetOffer = destination.slot === "spatial" ? spatialOffer : stereoOffer;
+            if (qualityProfile.allowRedownloads && targetOffer) {
+                const replacementReason = damaged
+                    ? `Damaged file: ${damaged}`
+                    : (!evaluation.needsChange
+                        ? describeOtherMusic(row, winningTrack, trackId, recordingId, editionId, resolverContext)
+                        : null);
+                if (replacementReason) {
+                    evaluation = {
+                        ...evaluation,
+                        needsChange: true,
+                        direction: "upgrade",
+                        targetQuality: targetOffer.effective_quality ?? evaluation.targetQuality,
+                        reason: replacementReason,
+                    };
+                }
+            }
             if (evaluation.direction === "downgrade") continue;
 
             if (evaluation.needsChange) {
@@ -1316,8 +1389,6 @@ export class UpgraderService {
                         continue;
                     }
                 }
-
-                updateAlbumDownloadStatus(target.albumId);
 
                 DownloadWaitQueue.enqueue({
                     refKey: target.albumId,

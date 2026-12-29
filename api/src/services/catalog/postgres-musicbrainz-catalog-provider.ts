@@ -50,6 +50,7 @@ import {
   mapMbRecordingToCatalog,
   type MbArtist,
   type MbReleaseGroup,
+  type MbArtistCreditName,
   type MbRelease,
   type MbMedium,
   type MbTrack,
@@ -203,53 +204,11 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
   // ---- release group (with full tracklist — the N+1 killer) ----
 
   async getReleaseGroup(releaseGroupMbid: string): Promise<LidarrReleaseGroupDetail> {
-    const [header] = await this.query<{
-      id: number; gid: string; name: string; primary_type: string | null; comment: string | null;
-      artist_gid: string | null; secondary_types: string[] | null;
-      y: number | null; m: number | null; d: number | null;
-    }>(
-      `SELECT rg.id, rg.gid, rg.name, rgpt.name AS primary_type, rg.comment,
-          rgm.first_release_date_year AS y, rgm.first_release_date_month AS m, rgm.first_release_date_day AS d,
-          (SELECT a.gid FROM artist_credit_name acn JOIN artist a ON a.id = acn.artist
-             WHERE acn.artist_credit = rg.artist_credit ORDER BY acn.position LIMIT 1) AS artist_gid,
-          (SELECT array_agg(st.name ORDER BY st.name)
-             FROM release_group_secondary_type_join j
-             JOIN release_group_secondary_type st ON st.id = j.secondary_type
-             WHERE j.release_group = rg.id) AS secondary_types
-       FROM release_group rg
-       LEFT JOIN release_group_primary_type rgpt ON rgpt.id = rg.type
-       LEFT JOIN release_group_meta rgm ON rgm.id = rg.id
-       WHERE rg.gid = $1`,
-      [releaseGroupMbid],
-    );
-    if (!header) {
+    const [loaded] = await this.getReleaseGroupDetails([releaseGroupMbid]);
+    if (!loaded) {
       throw new Error(`MB-local: release group ${releaseGroupMbid} not found`);
     }
-
-    const releases = await this.loadReleasesForGroup(header.id);
-    const curated = (await this.loadReleaseGroupCuratedFields([header.id])).get(header.id);
-
-    const rgDate = formatMbDate(header.y, header.m, header.d);
-    const earliestReleaseDate = releases
-      .map((release) => release.date ?? null)
-      .reduce<string | null>((acc, date) => earlierDate(acc, date), null);
-    const firstReleaseDate = rgDate ? earlierDate(rgDate, earliestReleaseDate) : earliestReleaseDate;
-
-    const mbReleaseGroup: MbReleaseGroup = {
-      id: header.gid,
-      title: header.name,
-      "primary-type": header.primary_type,
-      "secondary-types": Array.isArray(header.secondary_types) ? header.secondary_types.filter(Boolean) : [],
-      "first-release-date": firstReleaseDate,
-      disambiguation: header.comment || null,
-      "artist-credit": header.artist_gid ? [{ artist: { id: header.artist_gid } }] : [],
-      releases,
-      genres: curated?.genres ?? [],
-      aliases: curated?.aliases ?? [],
-      relations: curated?.relations ?? [],
-      rating: curated?.rating ?? null,
-    };
-    return mapMbReleaseGroupToLidarrDetail(mbReleaseGroup);
+    return loaded.detail;
   }
 
   /**
@@ -277,13 +236,12 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
 
     const headers = await this.query<{
       id: number; gid: string; name: string; primary_type: string | null; comment: string | null;
-      artist_gid: string | null; secondary_types: string[] | null;
+      artist_credit: number; secondary_types: string[] | null;
       y: number | null; m: number | null; d: number | null;
     }>(
       `SELECT rg.id, rg.gid, rg.name, rgpt.name AS primary_type, rg.comment,
           rgm.first_release_date_year AS y, rgm.first_release_date_month AS m, rgm.first_release_date_day AS d,
-          (SELECT a.gid FROM artist_credit_name acn JOIN artist a ON a.id = acn.artist
-             WHERE acn.artist_credit = rg.artist_credit ORDER BY acn.position LIMIT 1) AS artist_gid,
+          rg.artist_credit,
           (SELECT array_agg(st.name ORDER BY st.name)
              FROM release_group_secondary_type_join j
              JOIN release_group_secondary_type st ON st.id = j.secondary_type
@@ -300,6 +258,7 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
 
     const releasesByRgId = await this.loadReleasesForGroups(headers.map((header) => header.id));
     const curatedByRgId = await this.loadReleaseGroupCuratedFields(headers.map((header) => header.id));
+    const credits = await this.loadArtistCredits(headers.map((header) => header.artist_credit));
 
     return headers.map((header) => {
       const releases = releasesByRgId.get(header.id) ?? [];
@@ -316,7 +275,7 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
         "secondary-types": Array.isArray(header.secondary_types) ? header.secondary_types.filter(Boolean) : [],
         "first-release-date": firstReleaseDate,
         disambiguation: header.comment || null,
-        "artist-credit": header.artist_gid ? [{ artist: { id: header.artist_gid } }] : [],
+        "artist-credit": credits.get(header.artist_credit) ?? [],
         releases,
         genres: curated?.genres ?? [],
         aliases: curated?.aliases ?? [],
@@ -327,18 +286,35 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
     });
   }
 
-  /**
-   * Load every release in a release group WITH its media, tracks, recordings and
-   * ISRCs. Delegates to the bulk loader so single and bulk fetches share one
-   * assembly and can never diverge.
-   */
-  private async loadReleasesForGroup(releaseGroupId: number): Promise<MbRelease[]> {
-    return (await this.loadReleasesForGroups([releaseGroupId])).get(releaseGroupId) ?? [];
+  /** The names of many artist credits, in credit order, by MusicBrainz artist_credit id. */
+  private async loadArtistCredits(creditIds: number[]): Promise<Map<number, MbArtistCreditName[]>> {
+    const credits = new Map<number, MbArtistCreditName[]>();
+    const ids = [...new Set(creditIds.filter((id) => Number.isFinite(id)))];
+    if (ids.length === 0) return credits;
+    const rows = await this.query<{
+      artist_credit: number; artist_gid: string; artist_name: string; artist_sort_name: string | null; name: string; join_phrase: string | null;
+    }>(
+      `SELECT acn.artist_credit, a.gid AS artist_gid, a.name AS artist_name, a.sort_name AS artist_sort_name, acn.name, acn.join_phrase
+       FROM artist_credit_name acn JOIN artist a ON a.id = acn.artist
+       WHERE acn.artist_credit = ANY($1::int[])
+       ORDER BY acn.artist_credit, acn.position`,
+      [ids],
+    );
+    for (const row of rows) {
+      const list = credits.get(row.artist_credit) ?? [];
+      list.push({
+        name: row.name,
+        joinphrase: row.join_phrase ?? "",
+        artist: { id: row.artist_gid, name: row.artist_name, "sort-name": row.artist_sort_name ?? undefined },
+      });
+      credits.set(row.artist_credit, list);
+    }
+    return credits;
   }
 
   /**
    * Bulk variant: all releases (media, tracks, recordings, ISRCs) for MANY
-   * release groups in exactly two set-based queries, grouped by release_group id.
+   * release groups in a fixed number of set-based queries, grouped by release_group id.
    * This is what turns the per-RG N+1 into a fixed number of round-trips per
    * artist.
    */
@@ -357,6 +333,7 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
       recording_gid: string; recording_name: string; recording_length: number | null; video: boolean;
       recording_comment: string | null; isrcs: string | null;
       old_track_ids: string[]; old_recording_ids: string[];
+      release_credit: number; track_credit: number; recording_credit: number;
       script_iso?: string | null; language_iso?: string | null; amazon_asin?: string | null;
     }>(
       `SELECT
@@ -368,6 +345,7 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
           t.gid AS track_gid, t.position AS track_pos, t.number AS track_number, t.name AS track_name, t.length AS track_length,
           rec.gid AS recording_gid, rec.name AS recording_name, rec.length AS recording_length, rec.video,
           rec.comment AS recording_comment,
+          r.artist_credit AS release_credit, t.artist_credit AS track_credit, rec.artist_credit AS recording_credit,
           ARRAY(SELECT redirect.gid::text FROM track_gid_redirect redirect WHERE redirect.new_id=t.id ORDER BY redirect.gid) AS old_track_ids,
           ARRAY(SELECT redirect.gid::text FROM recording_gid_redirect redirect WHERE redirect.new_id=rec.id ORDER BY redirect.gid) AS old_recording_ids,
           (SELECT string_agg(i.isrc::text, ',') FROM isrc i WHERE i.recording = rec.id) AS isrcs
@@ -384,6 +362,8 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
        ORDER BY r.release_group, r.id, m.position, t.position`,
       [ids],
     );
+
+    const credits = await this.loadArtistCredits(rows.flatMap((row) => [row.release_credit, row.track_credit, row.recording_credit]));
 
     const dateRows = await this.query<{ release_gid: string; y: number | null; m: number | null; d: number | null; code: string | null }>(
       `SELECT r.gid AS release_gid, rc.date_year AS y, rc.date_month AS m, rc.date_day AS d, iso.code
@@ -476,6 +456,7 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
           language: String(row.language_iso || "").trim() || null,
           date: releaseDate.get(row.release_gid) ?? null,
           disambiguation: row.release_comment || null,
+          "artist-credit": credits.get(row.release_credit) ?? [],
           "label-info": labelsByRelease.get(row.release_gid) ?? [],
           relations: relationsByRelease.get(row.release_gid) ?? [],
           media: [],
@@ -502,7 +483,9 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
         position: row.track_pos,
         title: row.track_name,
         length: row.track_length,
+        "artist-credit": credits.get(row.track_credit) ?? [],
         recording: {
+          "artist-credit": credits.get(row.recording_credit) ?? [],
           id: row.recording_gid,
           oldIds: row.old_recording_ids,
           title: row.recording_name,
@@ -642,8 +625,8 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
       [releaseMbid],
     );
     if (!idRow) return null;
-    const releases = await this.loadReleasesForGroup(idRow.release_group);
-    const match = releases.find((release) => release.id === releaseMbid);
+    const releases = await this.loadReleasesForGroups([idRow.release_group]);
+    const match = releases.get(idRow.release_group)?.find((release) => release.id === releaseMbid);
     return match ? mapMbReleaseToLidarr(match) : null;
   }
 
@@ -943,25 +926,9 @@ export class PostgresMusicBrainzCatalogProvider implements CatalogProvider {
       [artistRow.id],
     );
 
-    // Resolve artist-credit lists for every involved artist_credit id in one pass.
-    const creditIds = new Set<number>();
-    videos.forEach((row) => creditIds.add(row.artist_credit));
-    relations.forEach((row) => creditIds.add(row.audio_credit));
-    const creditRows = creditIds.size > 0
-      ? await this.query<{ artist_credit: number; artist_gid: string; name: string; join_phrase: string | null }>(
-        `SELECT acn.artist_credit, a.gid AS artist_gid, acn.name, acn.join_phrase
-         FROM artist_credit_name acn JOIN artist a ON a.id = acn.artist
-         WHERE acn.artist_credit = ANY($1)
-         ORDER BY acn.artist_credit, acn.position`,
-        [Array.from(creditIds)],
-      )
-      : [];
-    const creditsByAc = new Map<number, CatalogVideoRecording["artist-credit"]>();
-    for (const row of creditRows) {
-      const list = creditsByAc.get(row.artist_credit) ?? [];
-      list.push({ name: row.name, joinphrase: row.join_phrase ?? "", artist: { id: row.artist_gid, name: row.name } });
-      creditsByAc.set(row.artist_credit, list);
-    }
+    const creditsByAc = await this.loadArtistCredits([
+      ...videos.map((row) => row.artist_credit), ...relations.map((row) => row.audio_credit),
+    ]);
 
     const relationsByVideo = new Map<number, NonNullable<CatalogVideoRecording["relations"]>>();
     for (const row of relations) {

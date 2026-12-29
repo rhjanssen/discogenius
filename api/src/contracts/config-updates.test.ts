@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  parseBackupConfigUpdate,
   parseFilteringConfigUpdate,
   parseMetadataConfigUpdate,
   parseMonitoringConfigUpdate,
@@ -189,6 +190,22 @@ test("config update parsers reject unsupported keys and invalid values", () => {
     }), RequestValidationError);
   }
 
+  const baseMonitoring = {
+    enabled: true,
+    monitorNewArtists: true,
+    removeUnmonitoredFiles: true,
+    recycleBinDays: 14,
+    recycleBinPath: "",
+    removeStrayFiles: false,
+  };
+  assert.deepEqual(parseMonitoringConfigUpdate({ recycleBinPath: "  /trash/discogenius  " }, baseMonitoring), {
+    recycleBinPath: "/trash/discogenius",
+  });
+  assert.deepEqual(parseMonitoringConfigUpdate({ recycleBinPath: "   " }, baseMonitoring), {
+    recycleBinPath: "",
+  });
+  assert.throws(() => parseMonitoringConfigUpdate({ recycleBinPath: "relative/bin" }, baseMonitoring), RequestValidationError);
+
   const synced = parseMetadataConfigUpdate({
     write_audio_tags_policy: "sync",
   }, {
@@ -212,4 +229,19 @@ test("config update parsers reject unsupported keys and invalid values", () => {
     embed_replaygain: true,
   });
   assert.equal(synced.write_audio_tags_policy, "sync");
+
+  assert.deepEqual(
+    parseBackupConfigUpdate({ retention_count: 5 }, { retention_count: 3, retention_days: 30 }),
+    { retention_count: 5 },
+  );
+  assert.deepEqual(
+    parseBackupConfigUpdate({ retention_days: 0 }, { retention_count: 3, retention_days: 30 }),
+    { retention_days: 0 },
+  );
+  for (const invalid of [{ retention_count: 0 }, { retention_count: 31 }, { retention_count: 2.5 }, { retention_days: -1 }, { retention_days: 3651 }]) {
+    assert.throws(
+      () => parseBackupConfigUpdate(invalid, { retention_count: 3, retention_days: 30 }),
+      RequestValidationError,
+    );
+  }
 });

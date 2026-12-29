@@ -1,10 +1,8 @@
-import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
 import { CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { invalidateReleaseGroupDownloadStatus, updateArtistDownloadStatus } from "../download/download-state.js";
 import {
     addArtistToLibraries,
     isArtistLibraryMonitored,
@@ -32,6 +30,7 @@ export type ArtistMonitorRow = Record<string, unknown> & {
     mbid?: string | null;
     picture?: string | null;
     cover_image_url?: string | null;
+    images?: string | null;
     popularity?: number | null;
     overview?: string | null;
     type?: string | null;
@@ -55,6 +54,7 @@ function identityToMonitorRow(identity: NonNullable<ReturnType<typeof loadArtist
         mbid: identity.mbid,
         picture: identity.picture,
         cover_image_url: identity.cover_image_url,
+        images: identity.images,
         popularity: identity.popularity,
         overview: identity.overview,
         type: identity.type,
@@ -89,13 +89,6 @@ export function requireArtistName(artistId: string): string {
 
 function isVariousArtists(artistId: string): boolean {
     return (loadArtistMetadataIdentity(artistId)?.mbid ?? artistId.trim().toLowerCase()) === VARIOUS_ARTISTS_MBID;
-}
-
-function refreshArtistProgress(artistMbid: string) {
-    const releaseGroupMbids = db.prepare(ARTIST_ALBUM_MBIDS_SQL).pluck().all(artistMbid, 1, artistMbid) as string[];
-    for (const mbid of releaseGroupMbids) invalidateReleaseGroupDownloadStatus(mbid);
-
-    updateArtistDownloadStatus(artistMbid);
 }
 
 export function applyArtistMonitoringState(artistId: string, monitored: boolean, libraryIds?: number[]) {
@@ -180,7 +173,6 @@ export function applyArtistMonitoringState(artistId: string, monitored: boolean,
     if (changes > 0) {
         const identity = loadArtistMetadataIdentity(artistId);
         const artistMbid = identity?.mbid ? String(identity.mbid) : artistId;
-        refreshArtistProgress(artistMbid);
         ArtistStatisticsService.refresh([artistMbid]);
         emitLibraryUpdated({
             reason: monitored ? "artist-monitored" : "artist-unmonitored",

@@ -8,6 +8,7 @@ import {
   loadArtistMetadataIdentity,
   stampArtistLibraryPath,
 } from "../music/managed-artists.js";
+import { withSqliteWriteGate } from "../../database.js";
 import { Config } from "../config/config.js";
 import { LibraryFilesService, removeEmptyParents, type RenameStatusSummary } from "./library-files.js";
 import {CommandNames} from "../commands/command-names.js";
@@ -94,29 +95,29 @@ function isCaseOnlySameDirectory(sourcePath: string, destinationPath: string): b
     && sameDirectoryEntry(sourcePath, destinationPath);
 }
 
-function moveDirectoryCrossDevice(sourcePath: string, destinationPath: string): void {
+async function moveDirectoryCrossDevice(sourcePath: string, destinationPath: string): Promise<void> {
   if (isCaseOnlySameDirectory(sourcePath, destinationPath)) {
     renameToCanonicalCase(sourcePath, destinationPath);
     return;
   }
 
-  fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+  await fs.promises.mkdir(path.dirname(destinationPath), { recursive: true });
 
   try {
-    fs.renameSync(sourcePath, destinationPath);
+    await fs.promises.rename(sourcePath, destinationPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== "EXDEV" || sameDirectoryEntry(sourcePath, destinationPath)) {
       throw error;
     }
     const stagingPath = path.join(path.dirname(destinationPath), `.discogenius-move-${randomUUID()}`);
     try {
-      fs.cpSync(sourcePath, stagingPath, { recursive: true, force: true, errorOnExist: true });
-      fs.renameSync(stagingPath, destinationPath);
+      await fs.promises.cp(sourcePath, stagingPath, { recursive: true, force: true, errorOnExist: true });
+      await fs.promises.rename(stagingPath, destinationPath);
     } catch (copyError) {
-      fs.rmSync(stagingPath, { recursive: true, force: true });
+      await fs.promises.rm(stagingPath, { recursive: true, force: true });
       throw copyError;
     }
-    fs.rmSync(sourcePath, { recursive: true, force: true });
+    await fs.promises.rm(sourcePath, { recursive: true, force: true });
   }
 }
 
@@ -199,11 +200,13 @@ export class MoveArtistService {
     };
   }
 
-  static executeMoveArtistJob(options: {
+  static async executeMoveArtistJob(options: {
     artistId: string;
     sourcePath?: string | null;
     destinationPath: string;
-  }): ExecuteMoveArtistJobResult {
+    yieldToEventLoop?: () => Promise<void>;
+    rebaseChunkSize?: number;
+  }): Promise<ExecuteMoveArtistJobResult> {
     const artist = loadArtistPathRow(options.artistId);
     if (!artist) {
       throw new Error(`Artist ${options.artistId} not found`);
@@ -223,11 +226,13 @@ export class MoveArtistService {
       };
     }
 
+    const yieldLoop = options.yieldToEventLoop ?? (() => new Promise<void>((resolve) => setImmediate(resolve)));
     const movedRoots: Array<{ sourceDir: string; destinationDir: string; rootPath: string }> = [];
     let cleanedDirectories = 0;
 
     try {
-      for (const libraryRoot of getLibraryRoots()) {
+      const roots = getLibraryRoots();
+      for (const libraryRoot of roots) {
         const sourceDir = path.join(libraryRoot.path, sourcePath);
         const destinationDir = path.join(libraryRoot.path, destinationPath);
 
@@ -236,16 +241,17 @@ export class MoveArtistService {
         }
 
         if (fs.existsSync(destinationDir) && !isCaseOnlySameDirectory(sourceDir, destinationDir)) {
-          const existingEntries = fs.readdirSync(destinationDir);
+          const existingEntries = await fs.promises.readdir(destinationDir);
           if (existingEntries.length > 0) {
             throw new Error(`Destination artist folder already exists in ${libraryRoot.key}: ${destinationDir}`);
           }
 
-          fs.rmdirSync(destinationDir);
+          await fs.promises.rmdir(destinationDir);
         }
+        await yieldLoop();
       }
 
-      for (const libraryRoot of getLibraryRoots()) {
+      for (const libraryRoot of roots) {
         const sourceDir = path.join(libraryRoot.path, sourcePath);
         const destinationDir = path.join(libraryRoot.path, destinationPath);
 
@@ -253,18 +259,21 @@ export class MoveArtistService {
           continue;
         }
 
-        moveDirectoryCrossDevice(sourceDir, destinationDir);
+        await moveDirectoryCrossDevice(sourceDir, destinationDir);
         libraryFoldersChanged(sourceDir, destinationDir);
         movedRoots.push({ sourceDir, destinationDir, rootPath: libraryRoot.path });
 
         const cleanupStart = path.dirname(sourceDir);
         cleanedDirectories += removeEmptyParents(cleanupStart, libraryRoot.path);
+        await yieldLoop();
       }
 
-      const rebased = LibraryFilesService.rebaseArtistPathsAfterMove({
+      const rebased = await LibraryFilesService.rebaseArtistPathsAfterMove({
         artistId: String(artist.id),
         sourcePath,
         destinationPath,
+        yieldToEventLoop: yieldLoop,
+        chunkSize: options.rebaseChunkSize,
       });
 
       return {
@@ -279,14 +288,17 @@ export class MoveArtistService {
       for (const movedRoot of movedRoots.reverse()) {
         try {
           if (fs.existsSync(movedRoot.destinationDir)) {
-            moveDirectoryCrossDevice(movedRoot.destinationDir, movedRoot.sourceDir);
+            await moveDirectoryCrossDevice(movedRoot.destinationDir, movedRoot.sourceDir);
           }
         } catch (rollbackError) {
           console.error("[MoveArtist] Failed to roll back moved artist folder:", rollbackError);
         }
       }
 
-      stampArtistLibraryPath(artist.id, sourcePath, true);
+      await withSqliteWriteGate(
+        () => stampArtistLibraryPath(artist.id, sourcePath, true),
+        "move-artist:rollback-path",
+      );
 
       throw error;
     }

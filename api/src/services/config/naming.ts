@@ -135,6 +135,7 @@ export function cleanPathSegment(segment: string): string {
 export const MAX_PATH_COMPONENT_BYTES = 255;
 
 const MBID_COMPONENT_SUFFIX_RE = /(\s*\{mbid-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\})$/i;
+const SPATIAL_COMPONENT_SUFFIX_RE = /( \[(?:Dolby Atmos|360 Reality Audio|Spatial)\])$/;
 const TRACK_NUMBER_PREFIX_RE = /^(\d+(?:-\d+)? - )/;
 
 function utf8ByteLength(value: string): number {
@@ -167,15 +168,19 @@ export function capPathComponent(component: string, reservedSuffix = ""): string
   if (maxBytes <= 0) return "";
   if (utf8ByteLength(component) <= maxBytes) return component;
 
-  const mbidMatch = component.match(MBID_COMPONENT_SUFFIX_RE);
+  const spatialMatch = component.match(SPATIAL_COMPONENT_SUFFIX_RE);
+  const spatialSuffix = spatialMatch ? spatialMatch[1] : "";
+  const withoutSpatial = spatialMatch ? component.slice(0, component.length - spatialSuffix.length) : component;
+  const mbidMatch = withoutSpatial.match(MBID_COMPONENT_SUFFIX_RE);
   const mbidSuffix = mbidMatch ? mbidMatch[1] : "";
-  const withoutMbid = mbidMatch ? component.slice(0, component.length - mbidSuffix.length) : component;
-  const prefixMatch = withoutMbid.match(TRACK_NUMBER_PREFIX_RE);
+  const withoutSuffixes = mbidMatch ? withoutSpatial.slice(0, withoutSpatial.length - mbidSuffix.length) : withoutSpatial;
+  const prefixMatch = withoutSuffixes.match(TRACK_NUMBER_PREFIX_RE);
   const prefix = prefixMatch ? prefixMatch[1] : "";
-  const title = prefixMatch ? withoutMbid.slice(prefix.length) : withoutMbid;
-  const titleMax = maxBytes - utf8ByteLength(prefix) - utf8ByteLength(mbidSuffix);
+  const title = prefixMatch ? withoutSuffixes.slice(prefix.length) : withoutSuffixes;
+  const preservedSuffix = `${mbidSuffix}${spatialSuffix}`;
+  const titleMax = maxBytes - utf8ByteLength(prefix) - utf8ByteLength(preservedSuffix);
   const truncatedTitle = truncateUtf8Bytes(title, Math.max(0, titleMax)).replace(/[- ._]+$/u, "").trimEnd();
-  let result = `${prefix}${truncatedTitle}${mbidSuffix}`;
+  let result = `${prefix}${truncatedTitle}${preservedSuffix}`;
   if (utf8ByteLength(result) > maxBytes) {
     result = truncateUtf8Bytes(result, maxBytes);
   }

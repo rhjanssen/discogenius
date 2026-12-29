@@ -60,7 +60,6 @@ import {
 } from "@/hooks/useHorizontalScrollRestore";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { readArtistViewMode, writeArtistViewMode, type ArtistViewMode } from "@/utils/artistViewMode";
-import { WarningBadge } from "@/components/ui/WarningBadge";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { DetailPageSkeleton } from "@/components/ui/LoadingSkeletons";
 import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock";
@@ -80,7 +79,8 @@ import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { getAlbumPath, navigateToAlbumTrack } from "@/utils/albumNavigation";
 import { navigateToVideo } from "@/utils/videoNavigation";
 import { isSpatialAudioQuality } from "@/utils/spatialAudio";
-import { DetailActions, useDetailActionButtonClass, type DetailAction } from "@/components/media/DetailActions";
+import { DetailActions, type DetailAction } from "@/components/media/DetailActions";
+import { useDetailActionButtonClass } from "@/components/media/detailStyles";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { DataGrid } from "@/components/DataGrid";
 import { albumQualities } from "@/utils/albumSelectedQualityOffers";
@@ -532,7 +532,7 @@ const ArtistPage = () => {
       dispatchActivityRefresh();
       toast({
         title: "Refresh & scan queued",
-        description: result?.message || "Refreshing MusicBrainz metadata, what the services have, and local files.",
+        description: result?.message || "Refreshing catalog metadata, streaming availability, and local files and sidecars (does not rewrite tags or download upgrades).",
       });
       dispatchLibraryUpdated();
       refetchPage();
@@ -705,9 +705,9 @@ const ArtistPage = () => {
         Locked
       </Badge>
     ) : (isRedundant && !isAlbumMonitored ? (
-      <WarningBadge>
+      <Badge appearance="filled" color="warning">
         Redundant
-      </WarningBadge>
+      </Badge>
     ) : null);
     const statusBadge = stateBadge
       ? <div className={styles.slotBadgeStack}>{stateBadge}</div>
@@ -849,6 +849,8 @@ const ArtistPage = () => {
           <TrackList
             tracks={visibleTracks}
             numbering="index"
+            showCover
+            showArtist
             showAlbum
             showQuality={false}
             contextArtistName={artistName}
@@ -1084,6 +1086,7 @@ const ArtistPage = () => {
       key: "refresh-scan",
       label: isScanBusy ? "Scanning..." : "Refresh & scan",
       icon: isScanBusy ? <Spinner size="tiny" /> : <ArrowSync24 />,
+      tooltip: "Refresh catalog metadata, check streaming availability, and reconcile local files and sidecars (does not rewrite tags or download upgrades)",
       primary: isMonitored && !hasBeenScanned,
       disabled: isScanBusy,
       onClick: syncArtist,

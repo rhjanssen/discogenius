@@ -859,8 +859,15 @@ test("explicit artwork preference job replaces existing full-resolution sidecar 
         assert.deepEqual(fs.readFileSync(cover),selected,"selected source must replace an existing cover, not only fill missing files");
         assert.deepEqual(dbModule.db.prepare("SELECT id FROM MetadataFiles WHERE file_path=?").get(cover),owner);
         const { parseFile } = await import("music-metadata");
+        const { prepareEmbeddedAudioCover } = await import("./audioUtils.js");
         const metadata = await parseFile(track.file_path);
-        assert.deepEqual(Buffer.from(metadata.common.picture?.[0]?.data ?? []),selected,"embedded artwork must follow the full-resolution sidecar");
+        const tempDirs: string[] = [];
+        try {
+            const expectedEmbedded = fs.readFileSync(await prepareEmbeddedAudioCover(track.file_path, cover, tempDirs));
+            assert.deepEqual(Buffer.from(metadata.common.picture?.[0]?.data ?? []),expectedEmbedded,"embedded artwork must match the deterministic derivative of the full-resolution sidecar");
+        } finally {
+            for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+        }
         assert.equal(pcm(),before,"artwork replacement must preserve decoded audio");
         const image = jpeg.decode(fs.readFileSync(cover));
         assert.equal(image.width,800); assert.equal(image.height,600);
@@ -912,5 +919,239 @@ test("the artist folder gets the portrait and the wide background, and loses bot
         assert.deepEqual(tracked(), []);
     } finally {
         setArtworkHttpFetcher(null);
+    }
+});
+
+test("artist-pictures:file and metadata-backfill:file execute zero fs.*Sync calls inside the SQLite write gate", async () => {
+    seedCanonicalLibraryFiles();
+    const { holdsSqliteWriteMutex, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+    const { saveArtistPictures } = await import("./artist-pictures.js");
+    const { getMediaCoverFolder } = await import("../metadata/media-cover-service.js");
+    const crypto = await import("node:crypto");
+
+    const artistDir = path.join(configModule.Config.getMusicPath(), "The Example Artist");
+    const folderJpg = path.join(artistDir, "folder.jpg");
+    const fanartJpg = path.join(artistDir, "fanart.jpg");
+    const coverBytes = Buffer.from(jpeg.encode({ width: 32, height: 32, data: Buffer.alloc(32 * 32 * 4, 90) }, 90).data);
+    fs.writeFileSync(folderJpg, coverBytes);
+    fs.writeFileSync(fanartJpg, coverBytes);
+
+    // Seed a legacy .poster.library.json manifest with no ArtworkLibraryLinks row so
+    // linkCachedMediaCoverSidecar would have called fs.readFileSync inside the write gate
+    // without prepareTrackedAssetWrite().
+    const coverHash = crypto.createHash("sha256").update(coverBytes).digest("hex");
+    const artistCacheDir = getMediaCoverFolder("artist-mbid-100", "Artist");
+    fs.mkdirSync(artistCacheDir, { recursive: true });
+    fs.writeFileSync(
+        path.join(artistCacheDir, ".poster.library.json"),
+        JSON.stringify({ sidecars: [{ path: folderJpg, hash: coverHash }] }),
+        "utf8",
+    );
+
+    const syncCallsInWriteGate: string[] = [];
+    const watched = ["readFileSync", "existsSync", "statSync", "lstatSync"] as const;
+    const originals = Object.fromEntries(watched.map((name) => [name, fs[name]])) as Record<(typeof watched)[number], any>;
+    const recordIfInTargetGate = (name: string, target: unknown) => {
+        if (!holdsSqliteWriteMutex()) return;
+        const label = sqliteWriteMutexDiagnostics().heldByLabel;
+        if (label === "artist-pictures:file" || label === "metadata-backfill:file") {
+            syncCallsInWriteGate.push(`${label}:${name}(${String(target)})`);
+        }
+    };
+    for (const name of watched) {
+        (fs as any)[name] = (...args: any[]) => {
+            recordIfInTargetGate(name, args[0]);
+            return originals[name].apply(fs, args);
+        };
+    }
+
+    try {
+        configModule.updateConfig("metadata", {
+            artwork_preference: "canonical",
+            save_album_cover: true,
+            save_artist_picture: true,
+            save_video_thumbnail: false,
+            embed_video_thumbnail: false,
+            save_nfo: true,
+            save_lyrics: false,
+        });
+
+        await saveArtistPictures({
+            artistId: "artist-mbid-100",
+            artistMbid: "artist-mbid-100",
+            artistDir,
+            libraryRoot: configModule.Config.getMusicPath(),
+            missingOnly: true,
+        });
+
+        const seededTrack = dbModule.db.prepare("SELECT file_path FROM TrackFiles WHERE file_type = 'track' LIMIT 1").get() as { file_path: string };
+        const albumDir = path.dirname(seededTrack.file_path);
+        const albumCover = path.join(albumDir, "cover.jpg");
+        fs.writeFileSync(albumCover, coverBytes);
+
+        await backfillModule.libraryMetadataBackfillService.fillMissingMetadataFiles("artist-mbid-100", {
+            repairMissingOnly: true,
+            writeEmbeddedMediaMetadata: false,
+        });
+
+        assert.deepEqual(syncCallsInWriteGate, [], `Unexpected fs.*Sync inside write gate: ${syncCallsInWriteGate.join(", ")}`);
+        const linked = dbModule.db.prepare(`
+            SELECT metadata_file_id FROM ArtworkLibraryLinks
+            WHERE cover_entity = 'Artist' AND entity_id = 'artist-mbid-100' AND cover_type = 'poster' AND file_path = ?
+        `).get(folderJpg) as { metadata_file_id: number | null } | undefined;
+        assert.ok(linked?.metadata_file_id && linked.metadata_file_id > 0, "legacy manifest link should be promoted without sync disk reads in the write gate");
+    } finally {
+        for (const name of watched) {
+            (fs as any)[name] = originals[name];
+        }
+    }
+});
+
+test("import:file-record executes zero fs.*Sync calls inside the write gate and skips unchanged sidecars", async () => {
+    seedCanonicalLibraryFiles();
+    const { holdsSqliteWriteMutex, resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+    const { OrganizerService } = await import("./organizer.js");
+    const { getMediaCoverFolder } = await import("../metadata/media-cover-service.js");
+    const crypto = await import("node:crypto");
+
+    const seededTrack = dbModule.db.prepare("SELECT file_path, canonical_release_group_mbid FROM TrackFiles WHERE file_type = 'track' LIMIT 1").get() as { file_path: string; canonical_release_group_mbid: string };
+    const albumDir = path.dirname(seededTrack.file_path);
+    const albumCover = path.join(albumDir, "cover.jpg");
+    const coverBytes = Buffer.from(jpeg.encode({ width: 32, height: 32, data: Buffer.alloc(32 * 32 * 4, 77) }, 90).data);
+    fs.writeFileSync(albumCover, coverBytes);
+
+    const coverHash = crypto.createHash("sha256").update(coverBytes).digest("hex");
+    const albumCacheDir = getMediaCoverFolder(seededTrack.canonical_release_group_mbid, "Album");
+    fs.mkdirSync(albumCacheDir, { recursive: true });
+    fs.writeFileSync(
+        path.join(albumCacheDir, ".cover.library.json"),
+        JSON.stringify({ sidecars: [{ path: albumCover, hash: coverHash }] }),
+        "utf8",
+    );
+
+    const syncCallsInWriteGate: string[] = [];
+    const watched = ["readFileSync", "existsSync", "statSync", "lstatSync"] as const;
+    const originals = Object.fromEntries(watched.map((name) => [name, fs[name]])) as Record<(typeof watched)[number], any>;
+    for (const name of watched) {
+        (fs as any)[name] = (...args: any[]) => {
+            if (holdsSqliteWriteMutex() && sqliteWriteMutexDiagnostics().heldByLabel === "import:file-record") {
+                syncCallsInWriteGate.push(`${name}(${String(args[0])})`);
+            }
+            return originals[name].apply(fs, args);
+        };
+    }
+
+    try {
+        resetSqliteWriteMutexStatsForTests();
+        const params = {
+            artistId: "artist-mbid-100",
+            filePath: albumCover,
+            libraryRoot: configModule.Config.getMusicPath(),
+            fileType: "cover" as const,
+            expectedPath: albumCover,
+            canonicalReleaseGroupMbid: seededTrack.canonical_release_group_mbid,
+            librarySlot: "stereo",
+        };
+        const firstId = await (OrganizerService as any).upsertLibraryFile(params);
+        assert.ok(firstId > 0);
+        assert.deepEqual(syncCallsInWriteGate, [], `Unexpected fs.*Sync inside import:file-record: ${syncCallsInWriteGate.join(", ")}`);
+
+        const linked = dbModule.db.prepare(`
+            SELECT metadata_file_id FROM ArtworkLibraryLinks
+            WHERE cover_entity = 'Album' AND entity_id = ? AND cover_type = 'cover' AND file_path = ?
+        `).get(seededTrack.canonical_release_group_mbid, albumCover) as { metadata_file_id: number | null } | undefined;
+        assert.equal(linked?.metadata_file_id, firstId, "legacy cover manifest should be linked to the MetadataFiles row");
+
+        // Second identical call must skip without acquiring import:file-record.
+        resetSqliteWriteMutexStatsForTests();
+        const secondId = await (OrganizerService as any).upsertLibraryFile(params);
+        assert.equal(secondId, firstId);
+        const fileRecordGrants = sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "import:file-record")?.grants ?? 0;
+        assert.equal(fileRecordGrants, 0, "unchanged sidecar must not re-acquire import:file-record");
+    } finally {
+        for (const name of watched) {
+            (fs as any)[name] = originals[name];
+        }
+    }
+});
+
+test("metadata-backfill:file executes zero fs.*Sync calls inside the write gate even when duplicate sibling sidecars exist", async () => {
+    seedCanonicalLibraryFiles();
+    const { holdsSqliteWriteMutex, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+
+    const musicRoot = configModule.Config.getMusicPath();
+    const seededTrack = dbModule.db.prepare("SELECT file_path FROM TrackFiles WHERE file_type = 'track' LIMIT 1").get() as { file_path: string };
+    const albumDir = path.dirname(seededTrack.file_path);
+    const artistDir = path.join(musicRoot, "The Example Artist");
+    const albumCover = path.join(albumDir, "cover.jpg");
+    const albumCoverAlias = `${albumDir}${path.sep}.${path.sep}cover.jpg`;
+    const missingSiblingCover = path.join(albumDir, "stale-cover.jpg");
+    const artistNfo = path.join(artistDir, "artist.nfo");
+    const artistNfoAlias = `${artistDir}${path.sep}.${path.sep}artist.nfo`;
+    const coverBytes = Buffer.from(jpeg.encode({ width: 32, height: 32, data: Buffer.alloc(32 * 32 * 4, 120) }, 90).data);
+    fs.writeFileSync(albumCover, coverBytes);
+
+    // Pre-seed duplicate alias + missing sibling rows so enforceTrackedAssetIdentity
+    // runs compareTrackedAssets and removeDuplicateTrackedAssetRows during backfill.
+    dbModule.db.prepare(`
+        INSERT INTO MetadataFiles (
+            artist_id, canonical_release_group_mbid, canonical_release_mbid,
+            provider, provider_entity_type, provider_id,
+            type, file_type, library_root, library_slot,
+            file_path, relative_path, extension
+        ) VALUES
+            ('artist-mbid-100', 'release-group-mbid-200', 'release-mbid-200', 'tidal', 'album', '200', 'AlbumImage', 'cover', ?, 'stereo', ?, ?, 'jpg'),
+            ('artist-mbid-100', 'release-group-mbid-200', 'release-mbid-200', 'tidal', 'album', '200', 'AlbumImage', 'cover', ?, 'stereo', ?, ?, 'jpg'),
+            ('artist-mbid-100', NULL, NULL, NULL, NULL, NULL, 'ArtistMetadata', 'nfo', ?, 'stereo', ?, ?, 'nfo')
+    `).run(
+        musicRoot, albumCoverAlias, path.relative(musicRoot, albumCover),
+        musicRoot, missingSiblingCover, path.relative(musicRoot, missingSiblingCover),
+        musicRoot, artistNfoAlias, path.relative(musicRoot, artistNfo),
+    );
+
+    const syncCallsInWriteGate: string[] = [];
+    const watched = ["readFileSync", "existsSync", "statSync", "lstatSync"] as const;
+    const originals = Object.fromEntries(watched.map((name) => [name, fs[name]])) as Record<(typeof watched)[number], any>;
+    for (const name of watched) {
+        (fs as any)[name] = (...args: any[]) => {
+            if (holdsSqliteWriteMutex() && sqliteWriteMutexDiagnostics().heldByLabel === "metadata-backfill:file") {
+                syncCallsInWriteGate.push(`${name}(${String(args[0])})`);
+            }
+            return originals[name].apply(fs, args);
+        };
+    }
+
+    try {
+        configModule.updateConfig("metadata", {
+            artwork_preference: "canonical",
+            save_album_cover: true,
+            save_artist_picture: false,
+            save_video_thumbnail: false,
+            embed_video_thumbnail: false,
+            save_nfo: true,
+            save_lyrics: false,
+        });
+
+        await backfillModule.libraryMetadataBackfillService.fillMissingMetadataFiles("artist-mbid-100", {
+            repairMissingOnly: true,
+            writeEmbeddedMediaMetadata: false,
+        });
+
+        assert.deepEqual(syncCallsInWriteGate, [], `Unexpected fs.*Sync inside metadata-backfill:file: ${syncCallsInWriteGate.join(", ")}`);
+        const coverRows = dbModule.db.prepare("SELECT file_path FROM MetadataFiles WHERE file_type = 'cover' ORDER BY file_path").pluck().all() as string[];
+        assert.equal(coverRows.includes(albumCover), true);
+        assert.equal(coverRows.includes(albumCoverAlias), false, "duplicate album cover alias should be merged during upsert");
+        const artistNfoRows = dbModule.db.prepare(`
+            SELECT file_path FROM MetadataFiles
+            WHERE artist_id = 'artist-mbid-100'
+              AND canonical_release_group_mbid IS NULL
+              AND file_type = 'nfo'
+              AND library_root = ?
+        `).pluck().all(musicRoot) as string[];
+        assert.deepEqual(artistNfoRows, [artistNfo], "duplicate artist.nfo alias should be merged during upsert");
+    } finally {
+        for (const name of watched) {
+            (fs as any)[name] = originals[name];
+        }
     }
 });

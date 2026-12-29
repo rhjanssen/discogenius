@@ -222,13 +222,13 @@ function recentOk(row: ProviderAuthRow | null, now = Date.now()): boolean {
 }
 
 function heldCount(provider: string): number {
-  if (!authTableReady()) return 0;
+  if (!provider || !authTableReady()) return 0;
   try {
     const row = db.prepare(`
       SELECT COUNT(*) AS count
       FROM DownloadQueue
       WHERE command_id IS NULL
-        AND LOWER(provider) = ?
+        AND LOWER(COALESCE(provider, '')) = ?
     `).get(provider) as { count?: number } | undefined;
     return Number(row?.count || 0);
   } catch {
@@ -236,14 +236,15 @@ function heldCount(provider: string): number {
   }
 }
 
-const AUTH_HOLD_QUEUE_CHUNK_SIZE = 100;
+const AUTH_HOLD_QUEUE_CHUNK_SIZE = 25;
 
 async function stampHeld(provider: string, message: string): Promise<void> {
+  if (!provider) return;
   const rows = db.prepare(`
     SELECT id
     FROM DownloadQueue
     WHERE command_id IS NULL
-      AND LOWER(provider) = ?
+      AND LOWER(COALESCE(provider, '')) = ?
       AND id NOT IN (
         SELECT id
         FROM DownloadQueue

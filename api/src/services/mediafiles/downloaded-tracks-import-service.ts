@@ -4,10 +4,6 @@ import path from "path";
 import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
 import { OrganizerService, type OrganizeResult } from "./organizer.js";
 import {
-    updateAlbumDownloadStatus,
-    updateArtistDownloadStatusFromMedia,
-} from "../download/download-state.js";
-import {
     AudioTagService,
     isAudioTagMaintenanceEnabled,
     type RetagApplyResult,
@@ -16,6 +12,7 @@ import { removeInterruptedRewrites } from "./media-file-rewrite.js";
 import { VideoTagService } from "./video-tag-service.js";
 import { getDownloadWorkspacePath, validateDownloadWorkspacePath } from "../download/download-routing.js";
 import { getExistingLibraryFiles } from "../download/download-recovery.js";
+import { clearOfferBugsForImportedMedia } from "../download/offer-availability.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import {type CommandModelOf} from "../commands/command-model.js";
 import type { DownloadTrackOffer, EnrichImportedFilesCommand } from "../commands/command-bodies.js";
@@ -36,7 +33,7 @@ import { classifyNeutralAudio } from "../providers/provider-quality.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
 import { addArtistOfChosenAlbum } from "../music/library-album-monitoring.js";
 import { evaluateAcquisitionDownload } from "../music/acquisition-download-command.js";
-import { ensurePlayableAudio } from "./audio-damage.js";
+import { ensurePlayableAudio, findVideoDamage } from "./audio-damage.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { transcodeForQualityProfile } from "./quality-profile-transcoder.js";
 import { losslessStorageEnabled, repackStagedLosslessAsFlac, type CarriedReplayGain } from "./lossless-flac-encoder.js";
@@ -635,6 +632,31 @@ interface PreparedImportQuality {
     repackedToFlac?: boolean;
 }
 
+const VIDEO_IMPORT_EXTENSIONS = new Set([".mp4", ".mkv", ".mov", ".m4v", ".webm"]);
+
+async function verifyVideoWorkspace(
+    downloadPath: string,
+    isCancelled?: () => boolean,
+): Promise<void> {
+    const files = listWorkspaceFiles(downloadPath, VIDEO_IMPORT_EXTENSIONS);
+    let validCount = 0;
+    let firstDamage: string | null = null;
+    for (const filePath of files) {
+        if (isCancelled?.()) throw new ImportDownloadCancelledError("video verification");
+        const damage = await findVideoDamage(filePath);
+        if (damage) {
+            firstDamage ??= `Downloaded video ${path.basename(filePath)} is damaged and was not imported: ${damage}`;
+            console.warn(`[ImportDownload] ${path.basename(filePath)} is damaged and was not imported: ${damage}`);
+            fs.rmSync(filePath, { force: true });
+            continue;
+        }
+        validCount += 1;
+    }
+    if (files.length > 0 && validCount === 0) {
+        throw new Error(firstDamage ?? "No playable video files to import");
+    }
+}
+
 async function prepareWorkspaceForLibraryProfile(
     downloadPath: string,
     libraryId: number,
@@ -646,11 +668,13 @@ async function prepareWorkspaceForLibraryProfile(
     `).get(libraryId) as { quality_profile_id: number } | undefined;
     if (!library) throw new Error(`Import library ${libraryId} is unavailable`);
     const profile = new QualityProfileRepository(db).get(library.quality_profile_id);
+    const profileAllowsSpatial = profile.allowedQualities.has("spatial");
     const outcomes = new Map<string, PreparedImportQuality>();
 
     const files = listWorkspaceFiles(downloadPath, AUDIO_IMPORT_EXTENSIONS);
     const assessed: Array<{ filePath: string; decision: ImportQualityDecision }> = [];
     let damaged: string | null = null;
+    let spatialRejected: string | null = null;
     for (const filePath of files) {
         if (isCancelled?.()) throw new ImportDownloadCancelledError("quality-profile conversion");
         const metrics = await parseAudioFile(filePath);
@@ -669,18 +693,22 @@ async function prepareWorkspaceForLibraryProfile(
         if (!metrics.codec || !normalizedQuality) {
             throw new Error(`Cannot verify audio quality for ${path.basename(filePath)} from its stream codec/profile`);
         }
-        assessed.push({
-            filePath,
-            decision: decideImportedQuality(profile, {
-                quality: normalizedQuality,
-                codec: metrics.codec,
-                extension: path.extname(filePath),
-                bitDepth: metrics.bitDepth,
-                sampleRate: metrics.sampleRate,
-                bitrate: metrics.bitrate,
-                spatialFormat: normalizedQuality === "spatial" ? legacyQuality : null,
-            }),
+        const decision = decideImportedQuality(profile, {
+            quality: normalizedQuality,
+            codec: metrics.codec,
+            extension: path.extname(filePath),
+            bitDepth: metrics.bitDepth,
+            sampleRate: metrics.sampleRate,
+            bitrate: metrics.bitrate,
+            spatialFormat: normalizedQuality === "spatial" ? legacyQuality : null,
         });
+        if (!profileAllowsSpatial && decision.sourceQuality === "spatial") {
+            spatialRejected ??= `Source ${path.basename(filePath)} is spatial audio and cannot be imported into ${profile.name}`;
+            console.warn(`[ImportDownload] ${spatialRejected}; skipping file`);
+            fs.rmSync(filePath, { force: true });
+            continue;
+        }
+        assessed.push({ filePath, decision });
     }
 
     /**
@@ -694,6 +722,7 @@ async function prepareWorkspaceForLibraryProfile(
      *
      * The gate itself stays. If *nothing* here satisfies the profile then the
      * download was wrong for this library, and that is a failure worth having.
+     * Spatial audio never fills a stereo-only library (rejected above).
      */
     const satisfying = assessed.filter(({ decision }) => decision.accepted && decision.importedQuality);
     const convertLossless = losslessStorageEnabled();
@@ -702,7 +731,7 @@ async function prepareWorkspaceForLibraryProfile(
         throw new Error(
             first
                 ? `Source ${path.basename(first.filePath)} does not satisfy ${profile.name}: ${first.decision.reason}`
-                : damaged ?? `No audio files to import for ${profile.name}`,
+                : spatialRejected ?? damaged ?? `No audio files to import for ${profile.name}`,
         );
     }
     for (let index = 0; index < assessed.length; index += 1) {
@@ -1330,38 +1359,6 @@ export function releaseGroupMbidFromJobContext(context: ImportReconcileContext):
     return row?.release_group_mbid ?? null;
 }
 
-/**
- * The release group implied by a provider RELEASE's accepted matches, returned
- * only when every one of them agrees.
- *
- * One provider release can be accepted against several canonical releases (an
- * edition superset), and `ORDER BY confidence LIMIT 1` would silently pick a
- * winner — reconciling download state onto the wrong album. Disagreement yields
- * null so the caller falls back to something it can justify.
- */
-function agreedReleaseGroupMbidForProviderRelease(
-    providerId: string,
-    provider: string | null,
-): string | null {
-    const row = db.prepare(`
-        SELECT CASE
-            WHEN COUNT(DISTINCT release_group.mbid) = 1 THEN MAX(release_group.mbid)
-        END AS release_group_mbid
-        FROM ProviderItems provider_release
-        JOIN ProviderEditionMatches release_match
-          ON release_match.provider_edition_item_id = provider_release.id
-         AND release_match.match_state = 'accepted'
-        JOIN AlbumEditions release
-          ON release.id = release_match.edition_id
-        JOIN Albums release_group
-          ON release_group.id = release.release_group_id
-        WHERE provider_release.entity_type = 'release'
-          AND provider_release.provider_id = CAST(? AS TEXT)
-          AND (? IS NULL OR provider_release.provider = ?)
-    `).get(providerId, provider, provider) as { release_group_mbid?: string | null } | undefined;
-    return row?.release_group_mbid ?? null;
-}
-
 /** Same agree-or-null rule for a provider TRACK, via its typed track edges. */
 function agreedReleaseGroupMbidForProviderTrack(
     providerId: string,
@@ -1406,32 +1403,25 @@ export function reconcileImportedDownload(
         if (processedIds.length < expected) {
             console.warn(`[ImportDownload] Album ${providerId}: only ${processedIds.length}/${expected} tracks were imported. Partial download.`);
         }
-
-        const releaseGroupMbid = releaseGroupMbidFromJobContext(context)
-            ?? agreedReleaseGroupMbidForProviderRelease(providerId, normalizedProvider);
-        if (releaseGroupMbid) {
-            updateAlbumDownloadStatus(releaseGroupMbid);
-        } else {
-            // No canonical group we can name. Recompute from the provider resource
-            // instead of invalidating whatever album happens to share this id.
-            updateArtistDownloadStatusFromMedia(String(providerId), normalizedProvider);
-        }
         return;
     }
 
     if (type === "video") {
-        updateArtistDownloadStatusFromMedia(String(providerId), normalizedProvider);
         return;
     }
 
     const releaseGroupMbid = releaseGroupMbidFromJobContext(context)
         ?? agreedReleaseGroupMbidForProviderTrack(providerId, normalizedProvider);
     if (releaseGroupMbid) {
-        updateAlbumDownloadStatus(releaseGroupMbid);
         const album = db.prepare("SELECT id FROM Albums WHERE mbid = ?").get(releaseGroupMbid) as { id: number } | undefined;
         if (album && context.libraryId != null) addArtistOfChosenAlbum(db, context.libraryId, album.id);
-    } else {
-        updateArtistDownloadStatusFromMedia(String(providerId), normalizedProvider);
+    }
+}
+
+export class MissingImportFilesError extends Error {
+    constructor(type: string, providerId: string) {
+        super(`Import files for ${type} ${providerId} are no longer available. Re-download the item to retry import.`);
+        this.name = "MissingImportFilesError";
     }
 }
 
@@ -1505,7 +1495,7 @@ export class DownloadedTracksImportService {
         if (!workspaceHasMedia) {
             const recovered = recoverExistingLibraryImport(type, providerId, provider, job.payload.libraryId);
             if (!recovered) {
-                throw new Error(`Import files for ${type} ${providerId} are no longer available. Re-download the item to retry import.`);
+                throw new MissingImportFilesError(type, providerId);
             }
 
             organizeResult = recovered;
@@ -1540,7 +1530,15 @@ export class DownloadedTracksImportService {
                 }
             }
             await markImportLibraryMutationStarted(job.id);
-            if (type !== "video" && job.payload.libraryId != null) {
+            if (type === "video") {
+                options.updateState({
+                    progress: 10,
+                    description: "ImportDownload: verifying video file",
+                    statusMessage: "Verifying video file",
+                    state: "importing",
+                });
+                await verifyVideoWorkspace(downloadPath, options.isCancelled);
+            } else if (job.payload.libraryId != null) {
                 options.updateState({
                     progress: 10,
                     description: "ImportDownload: applying quality profile",
@@ -1734,9 +1732,14 @@ export class DownloadedTracksImportService {
                 assertImportedAudioTagsApplied(retagResult, `${type} ${providerId}`);
             }
             cancellationCheckpoint("after applying audio tag rules");
-            if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig) || metadataConfig.save_lyrics
-                || qualityConfig.embed_lyrics || organizeResult.albumVideoCover) {
-                await withSqliteWriteGate(() => CommandQueueManager.push(CommandNames.EnrichImportedFiles, {
+            if (shouldQueueImportEnrichment({
+                metadataConfig,
+                qualityConfig,
+                provider,
+                type,
+                albumVideoCover: organizeResult.albumVideoCover,
+            })) {
+                await withSqliteWriteGate(() => CommandQueueManager.enqueueOrCoalesceEnrichImportedFiles({
                     title: [resolved?.title ?? job.payload.title, resolved?.artist ?? job.payload.artist].filter(Boolean).join(" by "),
                     fileIds: importedFileIds,
                     provider,
@@ -1780,13 +1783,38 @@ export class DownloadedTracksImportService {
         try {
             const settledFileIds = importedLibraryFileIds(organizeResult);
             if (settledFileIds.length > 0) {
-                const recordingIds = (db.prepare(`
-                    SELECT DISTINCT recording_id AS id
+                const importedRows = db.prepare(`
+                    SELECT DISTINCT track_id, recording_id, album_edition_id, library_id
                     FROM TrackFiles
                     WHERE id IN ${SQL_JSON_LIST}
-                      AND recording_id IS NOT NULL
-                `).all(jsonList(settledFileIds)) as Array<{ id: number }>).map((row) => row.id);
+                `).all(jsonList(settledFileIds)) as Array<{
+                    track_id: number | null;
+                    recording_id: number | null;
+                    album_edition_id: number | null;
+                    library_id: number | null;
+                }>;
+                const recordingIds = [...new Set(
+                    importedRows.map((row) => row.recording_id).filter((id): id is number => id != null),
+                )];
                 await settleImportedRecordings(recordingIds);
+                const trackIds = [...new Set(
+                    importedRows.map((row) => row.track_id).filter((id): id is number => id != null),
+                )];
+                const editionIds = [...new Set(
+                    importedRows.map((row) => row.album_edition_id).filter((id): id is number => id != null),
+                )];
+                const clearedBugs = await withSqliteWriteGate(
+                    () => clearOfferBugsForImportedMedia(db, {
+                        trackIds,
+                        recordingIds,
+                        editionIds,
+                        libraryId: job.payload.libraryId ?? null,
+                    }),
+                    "import:clear-offer-bugs",
+                );
+                if (clearedBugs > 0) {
+                    console.log(`[ImportDownload] Cleared ${clearedBugs} resolved offer bug warning(s) after importing ${type} ${providerId}`);
+                }
             }
         } catch (settleError) {
             console.warn("[ImportDownload] Unmonitored-file settlement failed:", settleError);
@@ -1993,17 +2021,44 @@ export class DownloadedTracksImportService {
 }
 
 
+function needsTagSupplementRefresh(metadataConfig: ReturnType<typeof Config.getMetadataConfig>): boolean {
+    return (metadataConfig.write_audio_tags_policy ?? "no") !== "no"
+        || metadataConfig.embed_replaygain !== false;
+}
+
+export function shouldQueueImportEnrichment(options: {
+    metadataConfig: ReturnType<typeof Config.getMetadataConfig>;
+    qualityConfig: ReturnType<typeof Config.getQualityConfig>;
+    provider: string | null | undefined;
+    type: string;
+    albumVideoCover?: unknown;
+}): boolean {
+    const wantsSupplements = Boolean(options.provider)
+        && (options.type === "album" || options.type === "track")
+        && needsTagSupplementRefresh(options.metadataConfig);
+    const wantsLyrics = Boolean(options.metadataConfig.save_lyrics || options.qualityConfig.embed_lyrics);
+    return wantsSupplements || wantsLyrics || Boolean(options.albumVideoCover);
+}
+
 /**
  * Network extras for files an import already filed: provider tag supplements,
  * lyrics and the animated album cover. Each tolerates provider failure; the
  * audio stays filed either way. Re-running converges: sidecars that exist are
- * kept and the retag writes the same tags.
+ * kept and the retag writes the same tags only when new DB facts or
+ * embeddable lyrics arrived.
  */
 export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): Promise<void> {
     const fileIds = payload.fileIds;
-    if (payload.provider && (payload.albumProviderIds.length > 0 || payload.trackProviderIds.length > 0)) {
+    const metadataConfig = Config.getMetadataConfig();
+    const qualityConfig = Config.getQualityConfig();
+    let supplementsChanged = 0;
+    if (
+        needsTagSupplementRefresh(metadataConfig)
+        && payload.provider
+        && (payload.albumProviderIds.length > 0 || payload.trackProviderIds.length > 0)
+    ) {
         try {
-            await ProviderTrackTagSupplementService.refresh({
+            supplementsChanged = await ProviderTrackTagSupplementService.refresh({
                 providerId: payload.provider,
                 albumProviderIds: payload.albumProviderIds,
                 trackProviderIds: payload.trackProviderIds,
@@ -2012,22 +2067,48 @@ export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): 
             console.warn(`[ImportEnrichment] Provider tag supplements failed for ${payload.provider}; tagging without them:`, error);
         }
     }
-    if (payload.albumVideoCover) {
-        await OrganizerService.saveAlbumVideoCover(payload.albumVideoCover);
+    const videoCoverRequests = [
+        ...(payload.albumVideoCover ? [payload.albumVideoCover] : []),
+        ...(Array.isArray(payload.albumVideoCovers) ? payload.albumVideoCovers : []),
+    ];
+    const seenVideoCovers = new Set<string>();
+    for (const videoCover of videoCoverRequests) {
+        const key = JSON.stringify([
+            String(videoCover.provider || "").trim(),
+            String(videoCover.providerAlbumId || "").trim(),
+            String(videoCover.albumDir || "").trim(),
+        ]);
+        if (seenVideoCovers.has(key)) continue;
+        seenVideoCovers.add(key);
+        try {
+            await OrganizerService.saveAlbumVideoCover(videoCover);
+        } catch (error) {
+            console.warn(
+                `[ImportEnrichment] Album video cover failed for ${videoCover.provider} album ${videoCover.providerAlbumId}; continuing batch:`,
+                error,
+            );
+        }
     }
     let lyricResult: TrackLyricsMaterializeResult | null = null;
-    try {
-        lyricResult = await TrackLyricsMaterializer.materializeForFileIds(fileIds);
-    } catch (error) {
-        console.warn(`[ImportEnrichment] Lyrics failed for ${fileIds.length} imported file(s):`, error);
+    if (metadataConfig.save_lyrics || qualityConfig.embed_lyrics) {
+        try {
+            lyricResult = await TrackLyricsMaterializer.materializeForFileIds(fileIds);
+        } catch (error) {
+            console.warn(`[ImportEnrichment] Lyrics failed for ${fileIds.length} imported file(s):`, error);
+        }
     }
-    const metadataConfig = Config.getMetadataConfig();
-    const qualityConfig = Config.getQualityConfig();
-    if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig)) {
-        const retagResult = await AudioTagService.apply(fileIds, {
+    const embeddableLyricFileIds = qualityConfig.embed_lyrics === true && lyricResult
+        ? fileIds.filter((id) => lyricResult!.lyricsByFileId.get(id) != null)
+        : [];
+    if (
+        isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig)
+        && (supplementsChanged > 0 || embeddableLyricFileIds.length > 0)
+    ) {
+        const retagFileIds = supplementsChanged > 0 ? fileIds : embeddableLyricFileIds;
+        const retagResult = await AudioTagService.apply(retagFileIds, {
             lyricsByFileId: lyricResult?.lyricsByFileId,
         });
-        assertImportedAudioTagsApplied(retagResult, `${fileIds.length} imported file(s)`);
+        assertImportedAudioTagsApplied(retagResult, `${retagFileIds.length} imported file(s)`);
     }
 }
 

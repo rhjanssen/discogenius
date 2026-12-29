@@ -1,10 +1,6 @@
 import { db, withSqliteWriteGate } from "../../database.js";
 import { deleteArtistLibraryFiles } from "../mediafiles/library-file-delete-service.js";
 import {
-  invalidateAllDownloadState,
-  invalidateArtistDownloadStatus,
-} from "../download/download-state.js";
-import {
   loadArtistMetadataIdentity,
   removeArtistFromLibraries,
   resolveArtistMetadataId,
@@ -73,13 +69,6 @@ export async function deleteArtistFromLibrary(
     removeArtistFromLibraries(metadataId);
   });
   await withSqliteWriteGate(() => tx(), "artist-delete");
-
-  try {
-    invalidateArtistDownloadStatus(identity.mbid);
-    invalidateAllDownloadState();
-  } catch {
-    // best-effort
-  }
 
   return {
     artistId: identity.mbid,

@@ -19,7 +19,7 @@ import {
   type WriteAudioTagsPolicy,
   getConfigSection,
 } from "../config/config.js";
-import { embedAudioCover, compareEmbeddedAudioCover, type CoverImageInfo, type EmbeddedCoverComparison, writeMetadataWithCover, removeAllTags } from "./audioUtils.js";
+import { embedAudioCover, compareEmbeddedAudioCover, EMBEDDED_AUDIO_COVER_PROFILE, prepareEmbeddedAudioCover, type CoverImageInfo, type EmbeddedCoverComparison, writeMetadataWithCover, removeAllTags } from "./audioUtils.js";
 import { resolveUsableAlbumCover } from "./album-cover-repair.js";
 import { metadataWriteFailureKind } from "./tag-write-failure.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
@@ -33,7 +33,9 @@ import { TAG_STANDARD_ID, resolveAlbumArtistMode, type AlbumArtistMode } from ".
 import { CREDIT_TAG_KEYS, relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
 import type { RecordingWorkLink, RelationshipCredit } from "../catalog/relationship-credit-model.js";
 import { loadCreditSnapshot } from "../metadata/relationship-credit-store.js";
+import { MusicBrainzArtistCreditService, type CanonicalArtistCreditPart } from "../metadata/musicbrainz-artist-credit-service.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
+import { parseJsonStringList } from "../../utils/json.js";
 
 export type ManagedTag = {
   key: string;
@@ -208,6 +210,11 @@ type RetagTrackRow = {
   canonical_release_mbid: string | null;
   canonical_track_mbid: string | null;
   canonical_recording_mbid: string | null;
+  canonical_track_row_id?: number | null;
+  canonical_recording_row_id?: number | null;
+  canonical_track_credits?: CanonicalArtistCreditPart[];
+  canonical_recording_credits?: CanonicalArtistCreditPart[];
+  fallback_artist_identities?: Map<string, { name: string; sortName: string | null }>;
   recording_artist_credit: string | null;
   recording_data: string | null;
   /** True after a mirror refresh has stored this recording's relationship credits. */
@@ -390,7 +397,7 @@ async function resolvePreferredEmbeddedCover(
   const albumMbid = String(row.canonical_release_group_mbid || row.album_mb_release_group_id || "").trim();
   if (!releaseMbid && !albumMbid) return null;
 
-  const key = `cover:${row.library_root}:${releaseMbid || albumMbid}:${config.album_cover_resolution}:${path.extname(_resolvedMediaPath).toLowerCase()}`;
+  const key = `cover:${row.library_root}:${releaseMbid || albumMbid}:${config.album_cover_resolution}`;
   let pending = context.byAlbum.get(key);
   if (!pending) {
     pending = (async () => {
@@ -408,6 +415,30 @@ async function resolvePreferredEmbeddedCover(
         return null;
       }
     })();
+    context.byAlbum.set(key, pending);
+  }
+  return pending;
+}
+
+async function prepareStagedEmbeddedCover(
+  coverPath: string,
+  config: MetadataConfig,
+  mediaPath: string,
+  context: EmbeddedCoverContext,
+): Promise<string | null> {
+  const key = `staged:${coverPath}:${config.album_cover_resolution}`;
+  let pending = context.byAlbum.get(key);
+  if (!pending) {
+    pending = prepareEmbeddedAudioCover(
+      mediaPath,
+      coverPath,
+      context.temporaryDirectories,
+      config.album_cover_resolution,
+    ).catch((error) => {
+      const reason = error instanceof Error ? error.message : "unreadable image";
+      context.warnings.push(`Staged album cover is unreadable (${reason}); falling back to cached artwork`);
+      return null;
+    });
     context.byAlbum.set(key, pending);
   }
   return pending;
@@ -941,20 +972,6 @@ function restoreReleaseTypeParts(parts: string[]): string[] {
     restored.push(current);
   }
   return restored;
-}
-
-/** Parse Albums.genres / AlbumEditions.label JSON arrays into trimmed strings. */
-function parseJsonStringList(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map((item) => (typeof item === "string" ? item.trim() : ""))
-      .filter((item) => item.length > 0);
-  } catch {
-    return [];
-  }
 }
 
 function normalizeValue(value: unknown): string | null {
@@ -1678,9 +1695,13 @@ export class AudioTagService {
         OR lf.canonical_release_group_mbid = ?
         OR lf.canonical_release_mbid = ?
         OR lf.album_edition_id IN (
+          SELECT ed.id FROM AlbumEditions ed WHERE ed.release_group_id = ?
+          UNION
           SELECT ed.id FROM AlbumEditions ed
           JOIN Albums alb ON alb.id = ed.release_group_id
-          WHERE alb.id = ? OR alb.mbid = ? OR ed.mbid = ?
+          WHERE alb.mbid = ?
+          UNION
+          SELECT ed.id FROM AlbumEditions ed WHERE ed.mbid = ?
         )
       )`);
       params.push(albumTarget, albumTarget, albumTarget, albumTarget, albumTarget, albumTarget);
@@ -1732,6 +1753,8 @@ export class AudioTagService {
       replaygain: config.embed_replaygain !== false,
       lyrics: quality.embed_lyrics === true,
       cover: quality.embed_cover === true,
+      coverResolution: quality.embed_cover === true ? config.album_cover_resolution : null,
+      coverProfile: quality.embed_cover === true ? EMBEDDED_AUDIO_COVER_PROFILE : null,
       tags: tags.map((tag) => [tag.key, tag.targetValue]),
     })).digest("hex")}`;
   }
@@ -1777,27 +1800,31 @@ export class AudioTagService {
     generation: number,
     options: RetagScopeOptions,
     includeVideo: boolean,
-  ): { folder: string; ids: number[] } | null {
+    afterPath?: string,
+  ): { folder: string; ids: number[]; lastFilePath?: string } | null {
     const scope = this.buildScope(options);
     if (includeVideo) scope.where[0] = "lf.file_type IN ('track', 'video')";
     const where = scope.where.join(" AND ");
+    const cursorPath = afterPath ?? (db.prepare(`
+      SELECT done.file_path AS file_path
+      FROM CommandFileWork work
+      CROSS JOIN TrackFiles done ON done.id = work.track_file_id
+      WHERE work.command_id = ? AND work.generation = ?
+      ORDER BY work.ordinal DESC
+      LIMIT 1
+    `).get(commandId, generation) as { file_path: string } | undefined)?.file_path ?? "";
     const first = db.prepare(`
       SELECT lf.file_path AS file_path
       FROM TrackFiles lf
       WHERE ${where}
-        AND lf.file_path > COALESCE((
-          SELECT MAX(done.file_path)
-          FROM CommandFileWork work
-          JOIN TrackFiles done ON done.id = work.track_file_id
-          WHERE work.command_id = ? AND work.generation = ?
-        ), '')
+        AND lf.file_path > ?
         AND NOT EXISTS (
           SELECT 1 FROM CommandFileWork work
           WHERE work.command_id = ? AND work.generation = ? AND work.track_file_id = lf.id
         )
       ORDER BY lf.file_path
       LIMIT 1
-    `).get(...scope.params, commandId, generation, commandId, generation) as { file_path: string } | undefined;
+    `).get(...scope.params, cursorPath, commandId, generation) as { file_path: string } | undefined;
     if (!first?.file_path) return null;
     const folder = albumFolderKey(first.file_path);
     const column = comparablePathColumnSql("lf.file_path");
@@ -1813,8 +1840,13 @@ export class AudioTagService {
         )
       ORDER BY lf.file_path
     `).all(...scope.params, ...(below ? [below.lower, below.upper] : []), commandId, generation) as Array<{ id: number; file_path: string }>;
-    const ids = rows.filter(row => albumFolderKey(row.file_path) === folder).map(row => row.id);
-    return ids.length > 0 ? { folder, ids } : null;
+    const albumRows = rows.filter(row => albumFolderKey(row.file_path) === folder);
+    if (albumRows.length === 0) return null;
+    return {
+      folder,
+      ids: albumRows.map(row => row.id),
+      lastFilePath: albumRows[albumRows.length - 1].file_path,
+    };
   }
 
   private static managedStampEquals(row: RetagTrackRow, fingerprint: string): boolean {
@@ -1826,9 +1858,22 @@ export class AudioTagService {
   }
 
   static getAffectedArtistIds(options: RetagScopeOptions & { ids?: number[] }): string[] {
-    const scope = options.ids?.length
-      ? { where: ["lf.id IN (SELECT value FROM json_each(?))"], params: [JSON.stringify(options.ids)] }
-      : this.buildScope(options);
+    if (options.ids?.length) {
+      const uniqueIds = Array.from(
+        new Set(options.ids.map(Number).filter((id) => Number.isInteger(id))),
+      ).sort((a, b) => a - b);
+      if (uniqueIds.length === 0) return [];
+      return (db.prepare(`
+        SELECT COALESCE(artist.mbid, CAST(artist.id AS TEXT)) AS artist_id
+        FROM (
+          SELECT DISTINCT lf.artist_metadata_id
+          FROM json_each(?) je
+          JOIN TrackFiles lf ON lf.id = CAST(je.value AS INTEGER)
+        ) affected
+        JOIN ArtistMetadata artist ON artist.id = affected.artist_metadata_id
+      `).all(JSON.stringify(uniqueIds)) as Array<{ artist_id: string }>).map(row => row.artist_id);
+    }
+    const scope = this.buildScope(options);
     return (db.prepare(`
       SELECT DISTINCT COALESCE(artist.mbid, CAST(artist.id AS TEXT)) AS artist_id
       FROM TrackFiles lf JOIN ArtistMetadata artist ON artist.id = lf.artist_metadata_id
@@ -1838,16 +1883,68 @@ export class AudioTagService {
 
   private static attachRelationshipCredits(rows: RetagTrackRow[]): RetagTrackRow[] {
     if (rows.length === 0) return rows;
+    const trackCreditsById = MusicBrainzArtistCreditService.getTrackArtistCreditsMap(
+      rows.map((row) => row.canonical_track_row_id),
+    );
+    const missingRecordingIds: Array<number | null | undefined> = [];
+    for (const row of rows) {
+      const trackId = row.canonical_track_row_id;
+      if (!(trackId != null && (trackCreditsById.get(trackId)?.length ?? 0) > 0)) {
+        missingRecordingIds.push(row.canonical_recording_row_id);
+      }
+    }
+    const recordingCreditsById = MusicBrainzArtistCreditService.getRecordingArtistCreditsMap(missingRecordingIds);
+
+    const fallbackMbids = new Set<string>();
+    for (const row of rows) {
+      const trackParts = row.canonical_track_row_id != null ? trackCreditsById.get(row.canonical_track_row_id) : undefined;
+      const recordingParts = row.canonical_recording_row_id != null ? recordingCreditsById.get(row.canonical_recording_row_id) : undefined;
+      if ((trackParts?.length ?? 0) > 0 || (recordingParts?.length ?? 0) > 0) continue;
+      for (const part of parseRecordingCreditParts(row.recording_data)) {
+        if (part.artistMbid) fallbackMbids.add(part.artistMbid);
+      }
+      const ownerMbid = String(row.artist_mbid || "").trim();
+      if (ownerMbid) fallbackMbids.add(ownerMbid);
+    }
+
+    const fallbackArtistIdentities = new Map<string, { name: string; sortName: string | null }>();
+    if (fallbackMbids.size > 0) {
+      const mbids = Array.from(fallbackMbids);
+      const found = db.prepare(
+        `SELECT mbid, name, sort_name FROM ArtistMetadata WHERE mbid IN ${SQL_JSON_LIST}`,
+      ).all(jsonList(mbids)) as Array<{ mbid: string; name: string | null; sort_name: string | null }>;
+      for (const artist of found) {
+        const name = String(artist.name || "").trim();
+        if (!name) continue;
+        fallbackArtistIdentities.set(artist.mbid, {
+          name,
+          sortName: String(artist.sort_name || "").trim() || null,
+        });
+      }
+    }
+
     const snapshot = loadCreditSnapshot(
       db,
       rows.map((row) => row.canonical_recording_mbid),
       rows.map((row) => row.canonical_release_mbid),
     );
-    if (!snapshot || snapshot.known.size === 0) return rows;
     return rows.map((row) => {
+      const canonical_track_credits = row.canonical_track_row_id != null
+        ? trackCreditsById.get(row.canonical_track_row_id) ?? []
+        : [];
+      const canonical_recording_credits = row.canonical_recording_row_id != null
+        ? recordingCreditsById.get(row.canonical_recording_row_id) ?? []
+        : [];
+      const base: RetagTrackRow = {
+        ...row,
+        canonical_track_credits,
+        canonical_recording_credits,
+        fallback_artist_identities: fallbackArtistIdentities,
+      };
+      if (!snapshot || snapshot.known.size === 0) return base;
       const recording = String(row.canonical_recording_mbid || "").trim().toLowerCase();
       const release = String(row.canonical_release_mbid || "").trim().toLowerCase();
-      if (!recording || !snapshot.known.has(recording)) return row;
+      if (!recording || !snapshot.known.has(recording)) return base;
       const works = snapshot.works.filter((work) => work.recordingMbid === recording);
       const workIds = new Set(works.map((work) => work.workMbid));
       const credits = snapshot.credits.filter((credit) =>
@@ -1855,7 +1952,7 @@ export class AudioTagService {
         || (credit.scope === "release" && credit.entityMbid === release)
         || (credit.scope === "work" && workIds.has(credit.entityMbid)));
       return {
-        ...row,
+        ...base,
         relationship_credits_known: true,
         relationship_credits: credits,
         recording_works: works,
@@ -1892,22 +1989,18 @@ export class AudioTagService {
         lf.file_size AS file_size,
         lf.modified_at AS file_modified_at,
         artist.name AS primary_artist_name,
-        COALESCE(canonical_track.title, canonical_recording.title, provider_track.title) AS media_title,
+        COALESCE(canonical_track.title, canonical_recording.title) AS media_title,
         NULL AS media_version,
         COALESCE(
           CASE WHEN canonical_track.length_ms IS NOT NULL THEN ROUND(canonical_track.length_ms / 1000.0) END,
-          CASE WHEN canonical_recording.length_ms IS NOT NULL THEN ROUND(canonical_recording.length_ms / 1000.0) END,
-          CASE WHEN provider_track.duration_ms IS NOT NULL THEN ROUND(provider_track.duration_ms / 1000.0) END
+          CASE WHEN canonical_recording.length_ms IS NOT NULL THEN ROUND(canonical_recording.length_ms / 1000.0) END
         ) AS media_duration,
         canonical_release.date AS media_release_date,
         canonical_track.position AS media_track_number,
         canonical_track.medium_position AS media_volume_number,
-        COALESCE(
-          CASE WHEN json_valid(canonical_recording.isrcs)
-            THEN (SELECT group_concat(value, '; ') FROM json_each(canonical_recording.isrcs))
-            ELSE NULLIF(canonical_recording.isrcs, '') END,
-          provider_track.isrc
-        ) AS media_isrc,
+        CASE WHEN json_valid(canonical_recording.isrcs)
+          THEN (SELECT group_concat(value, '; ') FROM json_each(canonical_recording.isrcs))
+          ELSE NULLIF(canonical_recording.isrcs, '') END AS media_isrc,
         COALESCE(
           canonical_recording.copyright,
           provider_track.copyright,
@@ -1920,11 +2013,11 @@ export class AudioTagService {
         lf.replaygain_album_gain AS file_replaygain_album_gain,
         lf.replaygain_album_peak AS file_replaygain_album_peak,
         provider_track.musical_key AS media_musical_key,
-        COALESCE(NULLIF(TRIM(canonical_release.title), ''), canonical_group.title, provider_album.title) AS album_title,
+        COALESCE(NULLIF(TRIM(canonical_release.title), ''), canonical_group.title) AS album_title,
         NULL AS album_version,
         canonical_release.date AS album_release_date,
         canonical_release.media_count AS album_num_volumes,
-        COALESCE(canonical_release.barcode, provider_album.upc) AS album_upc,
+        canonical_release.barcode AS album_upc,
         COALESCE(canonical_group.genres, artist.genres) AS album_genres,
         canonical_group.first_release_date AS album_original_date,
         COALESCE(
@@ -1979,6 +2072,8 @@ export class AudioTagService {
         COALESCE(lf.canonical_release_mbid, canonical_release.mbid) AS canonical_release_mbid,
         COALESCE(lf.canonical_track_mbid, canonical_track.mbid) AS canonical_track_mbid,
         COALESCE(lf.canonical_recording_mbid, canonical_recording.mbid) AS canonical_recording_mbid,
+        canonical_track.id AS canonical_track_row_id,
+        canonical_recording.id AS canonical_recording_row_id,
         canonical_recording.artist_credit AS recording_artist_credit,
         canonical_recording.credits AS recording_data
       FROM ${fromClause}
@@ -2203,8 +2298,19 @@ export class AudioTagService {
             desiredTags: desiredTagsArr,
             removals,
             embeddedCoverContext,
+            skipCover: true,
           });
-          if (!preview.missing && preview.changes.length === 0) {
+          let combinedCover: string | null = null;
+          if (quality.embed_cover !== false) {
+            const coverPath = item.coverPath && fs.existsSync(item.coverPath)
+              ? await prepareStagedEmbeddedCover(item.coverPath, config, item.stagedPath, embeddedCoverContext)
+                ?? await resolvePreferredEmbeddedCover(row, config, item.stagedPath, embeddedCoverContext)
+              : await resolvePreferredEmbeddedCover(row, config, item.stagedPath, embeddedCoverContext);
+            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(item.stagedPath, coverPath, undefined, { coverPrepared: true }))) {
+              combinedCover = coverPath;
+            }
+          }
+          if (!preview.missing && preview.changes.length === 0 && !combinedCover) {
             results.set(item.stagedPath, {
               stagedPath: item.stagedPath,
               managedTagFingerprint: fingerprint,
@@ -2228,17 +2334,7 @@ export class AudioTagService {
           const desiredTags = this.buildAudioTagWriteMap(desiredTagsArr, row.extension);
           const removalKeys = preview.removalKeys ?? this.buildAudioTagRemovalKeys(removals, row.extension);
 
-          let combinedCover: string | null = null;
-          if (quality.embed_cover !== false) {
-            const coverPath = item.coverPath && fs.existsSync(item.coverPath)
-              ? item.coverPath
-              : await resolvePreferredEmbeddedCover(row, config, item.stagedPath, embeddedCoverContext);
-            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(item.stagedPath, coverPath))) {
-              combinedCover = coverPath;
-            }
-          }
-
-          const write = await writeMetadataWithCover(item.stagedPath, desiredTags, removalKeys, combinedCover);
+          const write = await writeMetadataWithCover(item.stagedPath, desiredTags, removalKeys, combinedCover, { coverPrepared: true });
           if (!write.success) {
             results.set(item.stagedPath, {
               stagedPath: item.stagedPath,
@@ -2251,13 +2347,8 @@ export class AudioTagService {
           }
 
           if (!write.coverEmbedded && combinedCover) {
-            const coverOutcome = await this.syncEmbeddedCoverForRow(
-              row,
-              config,
-              item.stagedPath,
-              embeddedCoverContext,
-            );
-            if (coverOutcome === "failed") {
+            const embedded = await embedAudioCover(item.stagedPath, combinedCover, { coverPrepared: true });
+            if (!embedded) {
               results.set(item.stagedPath, {
                 stagedPath: item.stagedPath,
                 managedTagFingerprint: null,
@@ -2303,43 +2394,29 @@ export class AudioTagService {
    *     exposes no per-track credit).
    */
   private static getTrackArtistCreditParts(row: RetagTrackRow): TrackArtistCreditPart[] {
+    if (row.canonical_track_credits && row.canonical_track_credits.length > 0) {
+      return row.canonical_track_credits;
+    }
+
+    if (row.canonical_recording_credits && row.canonical_recording_credits.length > 0) {
+      return row.canonical_recording_credits;
+    }
+
+    const identities = row.fallback_artist_identities;
     const recordingCredit = parseRecordingCreditParts(row.recording_data).map((part) => {
-      const artist = part.artistMbid ? this.getArtistIdentity(part.artistMbid) : null;
+      const artist = part.artistMbid ? identities?.get(part.artistMbid) : undefined;
       return {
         ...part,
         artistName: artist?.name || part.artistName || part.creditedName,
         artistSortName: artist?.sortName ?? part.artistSortName ?? null,
       };
     });
-    const ownerMbid = String(row.artist_mbid || "").trim();
-    const normalizedOwnerMbid = ownerMbid.toLowerCase();
-    const isPlainOwnerStub = (parts: TrackArtistCreditPart[]) =>
-      parts.length === 1
-      && parts[0].artistMbid.toLowerCase() === normalizedOwnerMbid
-      && parts[0].creditedName === parts[0].artistName
-      && !parts[0].joinPhrase;
-
-    const trackMbid = String(row.canonical_track_mbid || "").trim().toLowerCase();
-    if (trackMbid) {
-      const published = readTrackArtistCreditNames(trackMbid);
-      if (published.length > 0 && !(recordingCredit.length > 0 && isPlainOwnerStub(published))) {
-        return published;
-      }
-    }
-
-    const recordingMbid = String(row.canonical_recording_mbid || "").trim().toLowerCase();
-    if (recordingMbid) {
-      const publishedRecording = readRecordingArtistCreditNames(recordingMbid);
-      if (publishedRecording.length > 0 && !(recordingCredit.length > 0 && isPlainOwnerStub(publishedRecording))) {
-        return publishedRecording;
-      }
-    }
-
     if (recordingCredit.length > 0) {
       return recordingCredit;
     }
 
-    const owner = ownerMbid ? this.getArtistIdentity(ownerMbid) : null;
+    const ownerMbid = String(row.artist_mbid || "").trim();
+    const owner = ownerMbid ? identities?.get(ownerMbid) : undefined;
     const ownerName = owner?.name || String(row.primary_artist_name || "").trim();
     if (!ownerName) return [];
     return [{
@@ -2349,14 +2426,6 @@ export class AudioTagService {
       creditedName: ownerName,
       joinPhrase: "",
     }];
-  }
-
-  private static getArtistIdentity(mbid: string): { name: string; sortName: string | null } | null {
-    const found = db.prepare("SELECT name, sort_name FROM ArtistMetadata WHERE mbid = ? LIMIT 1")
-      .get(mbid) as { name?: string | null; sort_name?: string | null } | undefined;
-    const name = String(found?.name || "").trim();
-    if (!name) return null;
-    return { name, sortName: String(found?.sort_name || "").trim() || null };
   }
 
   private static getTrackArtistTagPlan(row: RetagTrackRow): TrackArtistTagPlan {
@@ -3704,20 +3773,23 @@ export class AudioTagService {
         const ownsContext = !options.embeddedCoverContext;
         const coverContext = options.embeddedCoverContext
           ?? { byAlbum: new Map(), temporaryDirectories: [], warnings: [], repair: false };
-        const preferredCover = await resolvePreferredEmbeddedCover(row, config, resolvedPath, coverContext);
-        if (preferredCover) {
-          const comparison = await compareEmbeddedAudioCover(resolvedPath, preferredCover);
-          if (!shouldSkipCoverEmbed(comparison)) {
-            changes.push({
-              field: "Cover Art",
-              oldValue: formatCoverInfo(comparison.current),
-              newValue: formatCoverInfo(comparison.target),
-            });
+        try {
+          const preferredCover = await resolvePreferredEmbeddedCover(row, config, resolvedPath, coverContext);
+          if (preferredCover) {
+            const comparison = await compareEmbeddedAudioCover(resolvedPath, preferredCover, undefined, { coverPrepared: true });
+            if (!shouldSkipCoverEmbed(comparison)) {
+              changes.push({
+                field: "Cover Art",
+                oldValue: formatCoverInfo(comparison.current),
+                newValue: formatCoverInfo(comparison.target),
+              });
+            }
           }
-        }
-        if (ownsContext) {
-          for (const tempDir of coverContext.temporaryDirectories) {
-            try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+        } finally {
+          if (ownsContext) {
+            for (const tempDir of coverContext.temporaryDirectories) {
+              try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+            }
           }
         }
       }
@@ -3805,10 +3877,10 @@ export class AudioTagService {
     if (quality.embed_cover === false) return "unchanged";
     const coverPath = await resolvePreferredEmbeddedCover(row, config, mediaPath, context);
     if (!coverPath) return "unchanged";
-    if (shouldSkipCoverEmbed(await compareEmbeddedAudioCover(mediaPath, coverPath))) {
+    if (shouldSkipCoverEmbed(await compareEmbeddedAudioCover(mediaPath, coverPath, undefined, { coverPrepared: true }))) {
       return "unchanged";
     }
-    return await embedAudioCover(mediaPath, coverPath) ? "embedded" : "failed";
+    return await embedAudioCover(mediaPath, coverPath, { coverPrepared: true }) ? "embedded" : "failed";
   }
 
   /**
@@ -3859,7 +3931,7 @@ export class AudioTagService {
           if (outcome === "embedded") {
             const coverPath = await resolvePreferredEmbeddedCover(row, config, mediaPath, context);
             const verified = coverPath
-              ? shouldSkipCoverEmbed(await compareEmbeddedAudioCover(mediaPath, coverPath))
+              ? shouldSkipCoverEmbed(await compareEmbeddedAudioCover(mediaPath, coverPath, undefined, { coverPrepared: true }))
               : false;
             if (!verified) {
               result.errors.push({ id, error: "Embedded cover verification failed" });
@@ -3901,10 +3973,18 @@ export class AudioTagService {
   static createRetagSession(): {
     apply: (ids: number[], options?: { deferPersistence?: boolean }) => Promise<RetagApplyResult>;
     warmAlbumCovers: (ids: number[]) => Promise<void>;
+    flushAlbum: () => void;
     warnings: () => string[];
     close: () => void;
   } {
     const embeddedCoverContext: EmbeddedCoverContext = { byAlbum: new Map(), temporaryDirectories: [], warnings: [], repair: true };
+    const flushAlbum = () => {
+      for (const directory of embeddedCoverContext.temporaryDirectories) {
+        try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* best-effort session cleanup */ }
+      }
+      embeddedCoverContext.byAlbum.clear();
+      embeddedCoverContext.temporaryDirectories.length = 0;
+    };
     return {
       apply: (ids, options) => this.apply(ids, {
         trackCreditsSynced: true,
@@ -3922,14 +4002,9 @@ export class AudioTagService {
           await resolvePreferredEmbeddedCover(row, metadata, resolvedPath, embeddedCoverContext);
         }
       },
+      flushAlbum,
       warnings: () => [...embeddedCoverContext.warnings],
-      close: () => {
-        for (const directory of embeddedCoverContext.temporaryDirectories) {
-          try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* best-effort session cleanup */ }
-        }
-        embeddedCoverContext.byAlbum.clear();
-        embeddedCoverContext.temporaryDirectories.length = 0;
-      },
+      close: flushAlbum,
     };
   }
 
@@ -4080,11 +4155,11 @@ export class AudioTagService {
           let combinedCover: string | null = null;
           if (quality.embed_cover !== false && !onlyTagKeys) {
             const coverPath = await resolvePreferredEmbeddedCover(row, config, resolvedPath, embeddedCoverContext);
-            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(resolvedPath, coverPath))) {
+            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(resolvedPath, coverPath, undefined, { coverPrepared: true }))) {
               combinedCover = coverPath;
             }
           }
-          const write = await writeMetadataWithCover(resolvedPath, desiredTags, removalKeys, combinedCover);
+          const write = await writeMetadataWithCover(resolvedPath, desiredTags, removalKeys, combinedCover, { coverPrepared: true });
           if (!write.success) {
             const message = write.error || "Metadata write failed";
             if (metadataWriteFailureKind(message) === "warning") {

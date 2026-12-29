@@ -678,3 +678,84 @@ test("a video without its own MusicBrainz ID keeps the provider's, and the album
     assert.match(nfo, /<musicbrainzalbumid>album-mbid-200<\/musicbrainzalbumid>/);
     assert.throws(() => metadataFilesModule.saveVideoNfoFile("tidal", "unknown", nfoPath), /not in the catalogue/);
 });
+
+test("video NFO prefers canonical RecordingArtistCredits over stale Recordings.credits JSON", () => {
+    seedMusicBrainzMetadata();
+    const { db } = dbModule;
+    const videoRec = db.prepare("SELECT id FROM Recordings WHERE mbid = 'video-mbid-400'").get() as { id: number };
+    const main = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('nfo-main-mbid', 'Canonical Main') RETURNING id").get() as { id: number };
+    const guest = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('nfo-guest-mbid', 'Canonical Guest') RETURNING id").get() as { id: number };
+    db.prepare("UPDATE Recordings SET credits = ? WHERE id = ?")
+        .run(JSON.stringify([{ name: "Stale Provider Artist" }]), videoRec.id);
+    db.prepare(`INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name, join_phrase)
+        VALUES (?, ?, 0, 'Canonical Main', ' & '), (?, ?, 1, 'Canonical Guest', '')`)
+        .run(videoRec.id, main.id, videoRec.id, guest.id);
+
+    const nfoPath = path.join(tempDir, "video-canonical-credits.nfo");
+    metadataFilesModule.saveVideoNfoFile("tidal", "400", nfoPath);
+    const nfo = fs.readFileSync(nfoPath, "utf-8");
+    assert.match(nfo, /<artist>Canonical Main<\/artist>/);
+    assert.match(nfo, /<artist>Canonical Guest<\/artist>/);
+    assert.doesNotMatch(nfo, /Stale Provider Artist/);
+});
+
+test("saveArtistNfoFile preserves the existing NFO and cleans up temp files on mid-write failure", async () => {
+    seedMusicBrainzMetadata();
+    const artistPath = path.join(tempDir, "atomic-artist.nfo");
+    const originalContent = "<artist><title>Existing</title></artist>\n";
+    fs.writeFileSync(artistPath, originalContent, "utf8");
+
+    const originalWriteSync = fs.writeSync;
+    const originalFsyncSync = fs.fsyncSync;
+    let fsynced = false;
+    try {
+        fs.writeSync = ((fd: number, buffer: NodeJS.ArrayBufferView, offset?: number, length?: number, position?: number | null) => {
+            originalWriteSync(fd, buffer, offset as number, Math.min(8, length ?? 0), position as number | null);
+            throw Object.assign(new Error("simulated ENOSPC"), { code: "ENOSPC" });
+        }) as unknown as typeof fs.writeSync;
+        await assert.rejects(() => metadataFilesModule.saveArtistNfoFile("100", artistPath), /ENOSPC/);
+        assert.equal(fs.readFileSync(artistPath, "utf8"), originalContent);
+        assert.deepEqual(fs.readdirSync(tempDir).filter((name) => name.startsWith(".discogenius-")), []);
+
+        fs.writeSync = originalWriteSync;
+        fs.fsyncSync = ((fd: number) => {
+            fsynced = true;
+            return originalFsyncSync(fd);
+        }) as typeof fs.fsyncSync;
+        assert.equal(await metadataFilesModule.saveArtistNfoFile("100", artistPath), true);
+        assert.equal(fsynced, true);
+        assert.match(fs.readFileSync(artistPath, "utf8"), /The Example Artist/);
+        assert.deepEqual(fs.readdirSync(tempDir).filter((name) => name.startsWith(".discogenius-")), []);
+    } finally {
+        fs.writeSync = originalWriteSync;
+        fs.fsyncSync = originalFsyncSync;
+    }
+});
+
+test("downloadAlbumVideoCover HLS failure preserves existing cover and leaves no temp file", async () => {
+    const { streamingProviderManager } = await import("../providers/index.js");
+    const outputPath = path.join(tempDir, "hls-cover.mp4");
+    fs.writeFileSync(outputPath, "existing-mp4-bytes");
+    const originalGet = streamingProviderManager.getStreamingProvider.bind(streamingProviderManager);
+    streamingProviderManager.getStreamingProvider = ((id: string) => ({
+        id,
+        name: "Apple Music",
+        capabilities: {} as any,
+        async getArtworkUrl() {
+            return "https://example.invalid/nonexistent.m3u8";
+        },
+    }) as any) as typeof streamingProviderManager.getStreamingProvider;
+    try {
+        await metadataFilesModule.downloadAlbumVideoCover(
+            "hls-id",
+            "origin",
+            outputPath,
+            { provider: "apple-music", providerAlbumId: "1" },
+        );
+        assert.equal(fs.readFileSync(outputPath, "utf8"), "existing-mp4-bytes");
+        assert.equal(fs.existsSync(`${outputPath}.partial.mp4`), false);
+        assert.deepEqual(fs.readdirSync(tempDir).filter((name) => name.startsWith(".discogenius-")), []);
+    } finally {
+        streamingProviderManager.getStreamingProvider = originalGet;
+    }
+});

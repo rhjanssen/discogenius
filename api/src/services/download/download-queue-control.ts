@@ -1,4 +1,5 @@
-import { db, withSqliteWriteGate } from "../../database.js";
+import { withSqliteWriteGate } from "../../database.js";
+import { getRuntimeControl, setRuntimeControl } from "../commands/runtime-control.js";
 
 const DOWNLOAD_QUEUE_PAUSED_KEY = "download_queue_paused";
 
@@ -25,13 +26,9 @@ function parsePersistedBoolean(value: unknown): boolean | null {
  * paused or resumed the queue, the persisted row wins on every later restart.
  */
 export function getDownloadQueueControlState(): DownloadQueueControlState {
-  let row: { value: string; updated_at: string } | undefined;
+  let row: ReturnType<typeof getRuntimeControl>;
   try {
-    row = db.prepare(`
-      SELECT value, updated_at
-      FROM runtime_controls
-      WHERE control_key = ?
-    `).get(DOWNLOAD_QUEUE_PAUSED_KEY) as { value: string; updated_at: string } | undefined;
+    row = getRuntimeControl(DOWNLOAD_QUEUE_PAUSED_KEY);
   } catch (error) {
     // Bootstrap diagnostics can run before schema creation. The first-start
     // default is the only state available at that point; writes still fail
@@ -64,13 +61,7 @@ export function getDownloadQueueControlState(): DownloadQueueControlState {
  * a pause/resume that is immediately forgotten on restart.
  */
 export async function setDownloadQueuePaused(isPaused: boolean): Promise<DownloadQueueControlState> {
-  await withSqliteWriteGate(() => db.prepare(`
-    INSERT INTO runtime_controls (control_key, value, updated_at)
-    VALUES (?, ?, CURRENT_TIMESTAMP)
-    ON CONFLICT(control_key) DO UPDATE SET
-      value = excluded.value,
-      updated_at = CURRENT_TIMESTAMP
-  `).run(DOWNLOAD_QUEUE_PAUSED_KEY, isPaused ? "true" : "false"), "download:queue-control");
+  await withSqliteWriteGate(() => setRuntimeControl(DOWNLOAD_QUEUE_PAUSED_KEY, String(isPaused)), "download:queue-control");
 
   return getDownloadQueueControlState();
 }

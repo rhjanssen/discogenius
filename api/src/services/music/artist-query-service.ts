@@ -1,8 +1,10 @@
 import { db } from "../../database.js";
 import {
     getArtistDownloadStats,
-    getReleaseGroupDownloadStatsMap,
+    getArtistVideoDownloadStats,
+    type AlbumDownloadStats,
 } from "../download/download-state.js";
+import { getEnabledDownloadLibrarySlots } from "../download/download-library-slots.js";
 import { hydrateTrackRows } from "./track-query-service.js";
 import {
     buildLibraryArtistMonitoredExistsSql,
@@ -10,7 +12,6 @@ import {
     loadArtistLibraryMembershipMap,
 } from "./managed-artists.js";
 import { loadArtistWithEffectiveMonitor } from "./artist-monitoring.js";
-import { LibraryFilesService } from "../mediafiles/library-files.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
 import type { ArtistContract, ArtistsListResponseContract } from "../../contracts/catalog.js";
 import {
@@ -26,12 +27,13 @@ import {
 import { getConfigSection } from "../config/config.js";
 import { resolveArtistDisplayName } from "../metadata/artist-locale-names.js";
 import { isSpatialAudioQuality } from "../../utils/spatial-audio.js";
+import { parseJsonStringList } from "../../utils/json.js";
+import { jsonList } from "../../utils/sql-id-list.js";
 import {
-    ARTIST_WANTED_RELEASE_GROUPS_SQL,
     planQualityExpression,
     releaseGroupLibraryStateCte,
 } from "./release-group-library-state-sql.js";
-import { ARTIST_TOP_TRACK_LIMIT, resolveArtistProjectionIdentity } from "./artist-top-track-service.js";
+import { ARTIST_TOP_TRACK_LIMIT } from "./artist-top-track-service.js";
 import { streamingProviderManager } from "../providers/index.js";
 
 const managedArtistPredicate = buildManagedArtistPredicate("a");
@@ -61,9 +63,8 @@ function artistArtworkUrl(artistMbid: unknown, ...values: unknown[]): string | n
 }
 
 /** The wide photo, in full size: it fills the top of a page and only the artist page shows it, so nothing stores a copy. */
-function artistPhotoUrl(artistMbid: unknown): string | null {
-    const row = db.prepare("SELECT images FROM ArtistMetadata WHERE mbid = ?").get(artistMbid ?? "") as { images: string | null } | undefined;
-    return mediaCoverProxyUrl(getServarrMetadataArtistImageUrl(imageContainerFromImagesColumn(row?.images), ["Fanart"]));
+function artistPhotoUrl(images: unknown): string | null {
+    return mediaCoverProxyUrl(getServarrMetadataArtistImageUrl(imageContainerFromImagesColumn(images == null ? null : String(images)), ["Fanart"]));
 }
 
 export interface ArtistListQuery {
@@ -92,21 +93,6 @@ export interface ArtistActivitySnapshot {
     libraryScan: boolean;
     totalActive: number;
     jobs: Array<{ id: number; type: string; status: string }>;
-}
-
-function parseJsonStringArray(value: unknown): string[] {
-    if (Array.isArray(value)) {
-        return value.map((entry) => String(entry || "").trim()).filter(Boolean);
-    }
-
-    try {
-        const parsed = JSON.parse(String(value || "[]"));
-        return Array.isArray(parsed)
-            ? parsed.map((entry) => String(entry || "").trim()).filter(Boolean)
-            : [];
-    } catch {
-        return [];
-    }
 }
 
 function mergeQualityTags(...groups: Array<unknown>): string[] {
@@ -138,7 +124,7 @@ function normalizeReleaseGroupPrimaryType(value: unknown): string {
 }
 
 function releaseGroupBucket(row: any): keyof typeof RELEASE_GROUP_BUCKETS {
-    const secondaryTypes = parseJsonStringArray(row.secondary_types).map((type) => type.toLowerCase());
+    const secondaryTypes = parseJsonStringList(row.secondary_types).map((type) => type.toLowerCase());
     if (secondaryTypes.includes("live")) return "LIVE";
     if (secondaryTypes.includes("compilation")) return "COMPILATION";
     if (secondaryTypes.includes("soundtrack")) return "SOUNDTRACK";
@@ -177,6 +163,7 @@ export function mapReleaseGroupCard(row: Record<string, any>, options: {
         albumMbid: row.mbid,
         images: imageContainerFromImagesColumn(row.images),
         providerCandidates,
+        skipStoredImageLookup: "images" in row,
     });
 
     return {
@@ -229,16 +216,35 @@ export function mapReleaseGroupCard(row: Record<string, any>, options: {
     };
 }
 
+// Resolve artist release groups via UNION using ArtistReleaseGroups.release_group_id
+// directly so SQLite avoids probing Albums.mbid for every credited row (falling back
+// to mbid only for rows whose integer FK is still NULL).
+const ARTIST_WANTED_RELEASE_GROUPS_UNION_SQL = `
+    SELECT id
+    FROM Albums
+    WHERE artist_mbid = ?
+    UNION
+    SELECT scope.release_group_id
+    FROM ArtistReleaseGroups scope
+    WHERE scope.artist_mbid = ?
+      AND scope.release_group_id IS NOT NULL
+    UNION
+    SELECT album.id
+    FROM ArtistReleaseGroups scope
+    JOIN Albums album ON album.mbid = scope.release_group_mbid
+    WHERE scope.artist_mbid = ?
+      AND scope.release_group_id IS NULL
+`;
+
 function loadArtistReleaseGroupRows(artistMbid: string): any[] {
     const stereoQuality = planQualityExpression("stereo.selected_plan_id");
     const spatialQuality = planQualityExpression("spatial.selected_plan_id");
-    return db.prepare(`
-      ${releaseGroupLibraryStateCte(ARTIST_WANTED_RELEASE_GROUPS_SQL)}
+    const rows = db.prepare(`
+      ${releaseGroupLibraryStateCte(ARTIST_WANTED_RELEASE_GROUPS_UNION_SQL)}
       SELECT
         release_group.*,
         COALESCE(stereo.selected_provider, spatial.selected_provider) AS selected_provider,
         COALESCE(stereo.selected_provider_id, spatial.selected_provider_id) AS selected_provider_id,
-        COALESCE(${stereoQuality}, ${spatialQuality}) AS selected_quality,
         stereo.selected_provider AS stereo_provider,
         stereo.selected_provider_id AS stereo_provider_id,
         stereo.provider_url AS stereo_provider_url,
@@ -286,7 +292,138 @@ function loadArtistReleaseGroupRows(artistMbid: string): any[] {
         (release_group.first_release_date IS NULL) ASC,
         release_group.first_release_date DESC,
         release_group.title ASC
-    `).all(artistMbid, artistMbid) as any[];
+    `).all(artistMbid, artistMbid, artistMbid) as any[];
+    // Derived in JS so SQLite evaluates planQualityExpression once per library class, not twice.
+    for (const row of rows) {
+        row.selected_quality = row.stereo_quality ?? row.spatial_quality ?? null;
+    }
+    return rows;
+}
+
+/**
+ * Compute monitored release-group track completion and primary-artist audio
+ * summary from already-loaded release-group rows using integer IDs and
+ * covering index `idx_track_files_audio_completion` (zero Albums re-lookups
+ * and zero TrackFiles table-heap reads).
+ */
+function loadArtistReleaseGroupDownloadStats(
+    releaseGroupRows: Array<{ id: number; mbid: string; artist_mbid?: string | null; wanted?: number | boolean }>,
+    artistMbid: string | null | undefined,
+): {
+    releaseGroups: Map<string, AlbumDownloadStats>;
+    artistAudio: { totalItems: number; downloadedItems: number };
+} {
+    const wantedIds: number[] = [];
+    const metaById = new Map<number, { mbid: string; artistMbid: string | null }>();
+    for (const row of releaseGroupRows) {
+        if (!row.wanted) continue;
+        const id = Number(row.id);
+        if (!Number.isInteger(id) || id <= 0 || metaById.has(id)) continue;
+        wantedIds.push(id);
+        metaById.set(id, {
+            mbid: String(row.mbid),
+            artistMbid: row.artist_mbid == null ? null : String(row.artist_mbid),
+        });
+    }
+    if (wantedIds.length === 0) {
+        return {
+            releaseGroups: new Map(),
+            artistAudio: { totalItems: 0, downloadedItems: 0 },
+        };
+    }
+
+    const enabled = getEnabledDownloadLibrarySlots();
+    const includeStereo = 1;
+    const includeSpatial = enabled.audio.includes("spatial") ? 1 : 0;
+
+    const rows = db.prepare(`
+      WITH audio_libraries AS MATERIALIZED (
+        SELECT library.id
+        FROM Libraries library
+        JOIN quality_profiles quality_profile ON quality_profile.id = library.quality_profile_id
+        WHERE (
+          (? = 1 AND EXISTS (
+            SELECT 1
+            FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
+            WHERE allowed.value <> 'spatial'
+          ))
+          OR
+          (? = 1 AND EXISTS (
+            SELECT 1
+            FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
+            WHERE allowed.value = 'spatial'
+          ))
+        )
+        AND library.enabled = 1
+      )
+      SELECT
+        library_group.release_group_id AS release_group_id,
+        library_group.library_id AS library_id,
+        COUNT(*) AS total_tracks,
+        SUM(EXISTS (
+          SELECT 1
+          FROM TrackFiles release_group_file INDEXED BY idx_track_files_audio_completion
+          WHERE release_group_file.library_id = library_release.library_id
+            AND release_group_file.track_id = entry.track_id
+            AND release_group_file.file_class = 'audio'
+        )) AS downloaded_tracks
+      FROM json_each(?) target
+      CROSS JOIN LibraryAlbums library_group ON library_group.release_group_id = target.value
+      CROSS JOIN audio_libraries ON audio_libraries.id = library_group.library_id
+      CROSS JOIN AlbumEditions release ON release.release_group_id = library_group.release_group_id
+      CROSS JOIN LibraryEditions library_release
+        ON library_release.edition_id = release.id
+       AND library_release.library_id = library_group.library_id
+      CROSS JOIN TrackLibraryIndex entry ON entry.album_edition_id = release.id
+      GROUP BY library_group.release_group_id, library_group.library_id
+    `).all(includeStereo, includeSpatial, jsonList(wantedIds)) as Array<{
+        release_group_id: number;
+        library_id: number;
+        total_tracks: number;
+        downloaded_tracks: number;
+    }>;
+
+    const totalsByMbid = new Map<string, { total: number; downloaded: number }>();
+    let totalItems = 0;
+    let downloadedItems = 0;
+
+    for (const row of rows) {
+        const meta = metaById.get(Number(row.release_group_id));
+        if (!meta) continue;
+        const total = Number(row.total_tracks || 0);
+        const downloaded = Number(row.downloaded_tracks || 0);
+        const current = totalsByMbid.get(meta.mbid) ?? { total: 0, downloaded: 0 };
+        current.total += total;
+        current.downloaded += downloaded;
+        totalsByMbid.set(meta.mbid, current);
+
+        if (artistMbid && meta.artistMbid === artistMbid) {
+            totalItems += 1;
+            if (total > 0 && downloaded >= total) {
+                downloadedItems += 1;
+            }
+        }
+    }
+
+    const releaseGroups = new Map<string, AlbumDownloadStats>();
+    for (const [mbid, totals] of totalsByMbid.entries()) {
+        const normalizedTotal = Math.max(0, totals.total);
+        const normalizedDownloaded = Math.max(0, totals.downloaded);
+        releaseGroups.set(mbid, {
+            albumId: mbid,
+            totalTracks: normalizedTotal,
+            downloadedTracks: normalizedDownloaded,
+            downloadedPercent: normalizedTotal > 0
+                ? Math.min(100, Math.round((normalizedDownloaded / normalizedTotal) * 100))
+                : 0,
+            isDownloaded: normalizedTotal > 0 && normalizedDownloaded >= normalizedTotal,
+        });
+    }
+
+    return {
+        releaseGroups,
+        artistAudio: { totalItems, downloadedItems },
+    };
 }
 
 const RELEASE_GROUP_BUCKETS = {
@@ -525,7 +662,7 @@ export class ArtistQueryService {
             id: String(artist.id),
             name: resolveArtistDisplayName(artist.mbid, String(artist.name || "Unknown Artist")),
             picture: artistArtworkUrl(artist.mbid, artist.picture),
-            cover_image_url: artistPhotoUrl(artist.mbid),
+            cover_image_url: artistPhotoUrl(artist.images),
             last_scanned: artist.last_scanned == null ? null : String(artist.last_scanned),
             bio: biography,
             biography,
@@ -547,7 +684,7 @@ export class ArtistQueryService {
 
         const rows = loadArtistReleaseGroupRows(artistMbid);
 
-        const downloadStats = getReleaseGroupDownloadStatsMap(rows.map((row) => row.mbid));
+        const { releaseGroups: downloadStats } = loadArtistReleaseGroupDownloadStats(rows, artistMbid);
 
         const includeSpatial = getConfigSection("filtering").include_spatial === true;
         const artistName = resolveArtistDisplayName(artist.mbid, String(artist.name || "Unknown Artist"));
@@ -651,16 +788,68 @@ export class ArtistQueryService {
 
         // Scope to this artist's video recordings via a UNION of the two
         // artist-link columns — each branch uses a covering index
-        // (artist_metadata_id, is_video) / (artist_mbid, is_video). The prior
-        // form filtered `is_video = 1 AND (CAST(...) = ? OR ...)`, whose CAST +
-        // OR-join to ArtistMetadata forced a scan of EVERY artist's videos on
-        // every artist-page load. All rows here belong to `artist`, so the
-        // ArtistMetadata join is gone and id/name are bound directly.
+        // (artist_metadata_id, is_video) / (artist_mbid, is_video). Monitoring
+        // joins LibraryVideos once via UNIQUE(library_id, video_recording_id)
+        // driven by enabled libraries so disabled-library video rows are never
+        // probed. When TrackFiles holds no video rows at all (O(1) probe on
+        // partial covering index idx_track_files_videos), skip the 3-way
+        // TrackFiles video completion probes altogether.
+        const hasVideoFiles = includeVideos
+            ? Boolean(db.prepare(`
+                SELECT 1
+                FROM TrackFiles INDEXED BY idx_track_files_videos
+                WHERE file_type = 'video'
+                LIMIT 1
+              `).get())
+            : false;
+        const downloadedVideosCte = hasVideoFiles ? `,
+         downloaded_videos(recording_id) AS (
+           SELECT DISTINCT artist_videos.id
+           FROM artist_videos
+           CROSS JOIN TrackFiles file INDEXED BY idx_track_files_videos
+           WHERE file.file_type = 'video'
+             AND file.recording_id = artist_videos.id
+
+           UNION
+
+           SELECT DISTINCT artist_videos.id
+           FROM artist_videos
+           JOIN Recordings recording ON recording.id = artist_videos.id
+           CROSS JOIN TrackFiles file INDEXED BY idx_track_files_canonical_recording_type
+           WHERE recording.mbid IS NOT NULL
+             AND file.file_type = 'video'
+             AND file.canonical_recording_mbid = recording.mbid
+
+           UNION
+
+           SELECT DISTINCT provider_video.recording_id
+           FROM provider_videos provider_video
+           CROSS JOIN TrackFiles file INDEXED BY idx_track_files_provider_resource
+           WHERE provider_video.rank = 1
+             AND file.file_type = 'video'
+             AND file.provider = provider_video.provider
+             AND file.provider_entity_type = 'video'
+             AND file.provider_id = provider_video.provider_id
+         )` : "";
         const videos = includeVideos ? db.prepare(`
-         WITH artist_videos(id) AS (
+         WITH artist_videos(id) AS MATERIALIZED (
            SELECT id FROM Recordings WHERE is_video = 1 AND artist_metadata_id = @artistMetadataId
            UNION
            SELECT id FROM Recordings WHERE is_video = 1 AND artist_mbid = @artistMbid
+         ),
+         enabled_libraries AS MATERIALIZED (
+           SELECT id FROM Libraries WHERE enabled = 1
+         ),
+         monitored_videos AS (
+           SELECT
+             selected_video.video_recording_id AS recording_id,
+             MAX(CASE WHEN selected_video.selection_mode = 'manual' THEN 1 ELSE 0 END) AS monitored_lock
+           FROM enabled_libraries
+           CROSS JOIN artist_videos
+           CROSS JOIN LibraryVideos selected_video
+             ON selected_video.library_id = enabled_libraries.id
+            AND selected_video.video_recording_id = artist_videos.id
+           GROUP BY selected_video.video_recording_id
          ),
          provider_videos AS (
            SELECT
@@ -675,7 +864,6 @@ export class ArtistQueryService {
              provider_item.video_quality AS quality,
              provider_item.cover_id AS asset_id,
              provider_item.provider_url,
-             provider_item.popularity,
              ROW_NUMBER() OVER (
                PARTITION BY video_match.recording_id
                ORDER BY
@@ -716,35 +904,7 @@ export class ArtistQueryService {
            CROSS JOIN ProviderItems provider_item
              ON provider_item.id = video_match.provider_video_item_id
             AND provider_item.entity_type = 'video'
-         ),
-         downloaded_videos(recording_id) AS (
-           SELECT DISTINCT artist_videos.id
-           FROM artist_videos
-           CROSS JOIN TrackFiles file INDEXED BY idx_track_files_recording_id
-           WHERE file.file_type = 'video'
-             AND file.recording_id = artist_videos.id
-
-           UNION
-
-           SELECT DISTINCT artist_videos.id
-           FROM artist_videos
-           JOIN Recordings recording ON recording.id = artist_videos.id
-           CROSS JOIN TrackFiles file INDEXED BY idx_track_files_canonical_recording_type
-           WHERE recording.mbid IS NOT NULL
-             AND file.file_type = 'video'
-             AND file.canonical_recording_mbid = recording.mbid
-
-           UNION
-
-           SELECT DISTINCT provider_video.recording_id
-           FROM provider_videos provider_video
-           CROSS JOIN TrackFiles file INDEXED BY idx_track_files_provider_resource
-           WHERE provider_video.rank = 1
-             AND file.file_type = 'video'
-             AND file.provider = provider_video.provider
-             AND file.provider_entity_type = 'video'
-             AND file.provider_id = provider_video.provider_id
-         )
+         )${downloadedVideosCte}
          SELECT
            CAST(recording.id AS TEXT) AS id,
            CASE
@@ -752,22 +912,28 @@ export class ArtistQueryService {
                AND TRIM(recording.title) != ''
                AND LOWER(TRIM(recording.title)) != 'unknown video'
              THEN recording.title
-             ELSE COALESCE(
+             WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+             THEN COALESCE(
                NULLIF(TRIM(provider_item.title), ''),
                NULLIF(TRIM(recording.title), ''),
                'Unknown Video'
              )
+             ELSE COALESCE(NULLIF(TRIM(recording.title), ''), 'Unknown Video')
            END AS title,
-           COALESCE(
+           CASE
+             WHEN COALESCE(recording.length_ms, 0) > 0
+             THEN CAST(ROUND(recording.length_ms / 1000.0) AS INT)
+             WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+             THEN COALESCE(provider_item.duration, 0)
+             ELSE 0
+           END AS duration,
+           CAST(
              CASE
-               WHEN COALESCE(recording.length_ms, 0) > 0
-               THEN CAST(ROUND(recording.length_ms / 1000.0) AS INT)
-               ELSE NULL
-             END,
-             provider_item.duration,
-             0
-           ) AS duration,
-           CAST(COALESCE(recording.release_date, provider_item.release_date) AS TEXT) AS release_date,
+               WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog'
+               THEN COALESCE(recording.release_date, provider_item.release_date)
+               ELSE recording.release_date
+             END AS TEXT
+           ) AS release_date,
            provider_item.version,
            provider_item.explicit,
            provider_item.provider AS provider,
@@ -778,34 +944,29 @@ export class ArtistQueryService {
            provider_item.provider_url AS url,
            CAST(COALESCE(recording.artist_metadata_id, @artistIdNum) AS TEXT) AS artist_id,
            @artistName AS artist_name,
-           EXISTS (SELECT 1 FROM LibraryVideos selected_video JOIN Libraries selected_video_library ON selected_video_library.id = selected_video.library_id AND selected_video_library.enabled = 1 WHERE selected_video.video_recording_id = recording.id) AS monitored,
-           EXISTS (SELECT 1 FROM LibraryVideos selected_video JOIN Libraries selected_video_library ON selected_video_library.id = selected_video.library_id AND selected_video_library.enabled = 1 WHERE selected_video.video_recording_id = recording.id AND selected_video.selection_mode = 'manual') AS monitored_lock,
+           CASE WHEN monitored_video.recording_id IS NOT NULL THEN 1 ELSE 0 END AS monitored,
+           COALESCE(monitored_video.monitored_lock, 0) AS monitored_lock,
            recording.updated_at AS last_scanned,
-           MAX(
-             COALESCE(CAST(recording.popularity AS REAL), 0),
-             COALESCE(CAST(provider_item.popularity AS REAL), 0)
-           ) AS video_popularity,
-           CASE WHEN downloaded_video.recording_id IS NOT NULL THEN 1 ELSE 0 END AS is_downloaded
-         FROM Recordings recording
-         JOIN artist_videos av ON av.id = recording.id
+           COALESCE(recording.popularity, 0) AS video_popularity,
+           ${hasVideoFiles ? "CASE WHEN downloaded_video.recording_id IS NOT NULL THEN 1 ELSE 0 END" : "0"} AS is_downloaded
+         FROM artist_videos av
+         JOIN Recordings recording ON recording.id = av.id
+         LEFT JOIN monitored_videos monitored_video
+           ON monitored_video.recording_id = recording.id
          LEFT JOIN provider_videos provider_item
            ON provider_item.recording_id = recording.id
           AND provider_item.rank = 1
-         LEFT JOIN downloaded_videos downloaded_video
-           ON downloaded_video.recording_id = recording.id
-         ORDER BY COALESCE(video_popularity, 0) DESC, (COALESCE(recording.release_date, provider_item.release_date) IS NULL) ASC, COALESCE(recording.release_date, provider_item.release_date) DESC, recording.title ASC, recording.id ASC
+         ${hasVideoFiles ? "LEFT JOIN downloaded_videos downloaded_video ON downloaded_video.recording_id = recording.id" : ""}
+         ORDER BY
+           video_popularity DESC,
+           (CASE WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog' THEN COALESCE(recording.release_date, provider_item.release_date) ELSE recording.release_date END IS NULL) ASC,
+           CASE WHEN recording.mbid IS NULL AND recording.metadata_status = 'provider_catalog' THEN COALESCE(recording.release_date, provider_item.release_date) ELSE recording.release_date END DESC,
+           recording.title ASC,
+           recording.id ASC
        `).all({
-            artistMetadataId: (() => {
-                const mbid = String(artist.mbid || artistId);
-                const row = db.prepare(`SELECT id FROM ArtistMetadata WHERE mbid = ? LIMIT 1`).get(mbid) as { id?: number } | undefined;
-                return Number(row?.id) || -1;
-            })(),
+            artistMetadataId: Number(artist.artist_metadata_id) || -1,
             artistMbid: String(artist.mbid || artistId),
-            artistIdNum: (() => {
-                const mbid = String(artist.mbid || artistId);
-                const row = db.prepare(`SELECT id FROM ArtistMetadata WHERE mbid = ? LIMIT 1`).get(mbid) as { id?: number } | undefined;
-                return Number(row?.id) || null;
-            })(),
+            artistIdNum: Number(artist.artist_metadata_id) || null,
             artistName: (artist as any).name ?? null,
         }) as any[] : [];
         const musicBrainzReleaseGroups = includeReleaseGroups && artist.mbid
@@ -816,11 +977,9 @@ export class ArtistQueryService {
         // MusicBrainz / the online catalog has no similar-artist concept and Discogenius has no such
         // section, so the feature was removed during the provider-table retirement.
 
-        const topTrackIdentity = includeTracks
-            ? resolveArtistProjectionIdentity(artistId, String(artist.mbid || artistId))
-            : null;
+        const artistMetadataId = Number(artist.artist_metadata_id) || null;
         const providerPreferenceOrderSql = buildProviderPreferenceOrderSql("provider_item.provider");
-        const topTracks = includeTracks && topTrackIdentity ? db.prepare(`
+        const topTracks = includeTracks && artistMetadataId != null ? db.prepare(`
       -- Ranking is maintained off the page-read path in ArtistTopTracks. The
       -- request only materializes and enriches a bounded top-100 integer-id
       -- slice, so large discographies do not rescan/sort every edition track.
@@ -828,6 +987,19 @@ export class ArtistQueryService {
       -- these joins previously walked every selected acquisition plan before
       -- checking whether its tracks belonged to the requested artist's page.
       WITH
+      library_meta AS MATERIALIZED (
+        SELECT
+          library.id,
+          library.enabled,
+          CASE WHEN EXISTS (
+            SELECT 1
+            FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
+            WHERE allowed.value = 'spatial'
+          ) THEN 1 ELSE 0 END AS is_spatial
+        FROM Libraries library
+        JOIN quality_profiles quality_profile
+          ON quality_profile.id = library.quality_profile_id
+      ),
       top_tracks AS MATERIALIZED (
         SELECT
           projection.popularity,
@@ -846,6 +1018,7 @@ export class ArtistQueryService {
           release_group.mbid AS release_group_mbid,
           release_group.title AS release_group_title,
           release_group.first_release_date,
+          release_group.images AS album_images,
           artist_metadata.name AS artist_name,
           artist_metadata.mbid AS artist_mbid,
           recording.length_ms AS recording_length_ms,
@@ -861,12 +1034,36 @@ export class ArtistQueryService {
         ORDER BY projection.rank
         LIMIT ?
       ),
-      provider_tracks AS (
+      -- Resolve monitored editions and their current selected plan once so
+      -- provider_tracks probes AcquisitionPlanTracks by UNIQUE (plan_id, track_id)
+      -- instead of scanning every alternative/stale plan for track_id.
+      selected_editions AS MATERIALIZED (
         SELECT
           top_tracks.id AS track_id,
+          top_tracks.track_row_id,
+          top_tracks.release_group_row_id,
+          library_release.id AS library_edition_id,
+          library_release.library_id,
+          library_release.updated_at AS library_release_updated_at,
+          library_meta.is_spatial,
+          plan.id AS plan_id
+        FROM top_tracks
+        CROSS JOIN LibraryEditions library_release
+          ON library_release.edition_id = top_tracks.album_release_row_id
+        CROSS JOIN library_meta
+          ON library_meta.id = library_release.library_id
+         AND library_meta.enabled = 1
+        LEFT JOIN AcquisitionPlans plan
+          ON plan.library_id = library_release.library_id
+         AND plan.edition_id = library_release.edition_id
+         AND plan.plan_key = library_release.preferred_plan_key
+         AND plan.state = 'current'
+      ),
+      provider_tracks AS (
+        SELECT
+          selected_editions.track_id,
           provider_item.provider,
           provider_item.provider_id,
-          provider_item.duration_ms AS duration,
           provider_item.explicit,
           COALESCE(
             NULLIF(TRIM(CASE
@@ -878,31 +1075,17 @@ export class ArtistQueryService {
             variant.quality_class
           ) AS quality,
           ROW_NUMBER() OVER (
-            PARTITION BY top_tracks.id
+            PARTITION BY selected_editions.track_id
             ORDER BY
-              CASE WHEN EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              ) THEN 1 ELSE 0 END,
+              selected_editions.is_spatial,
               ${providerPreferenceOrderSql},
-              library_release.updated_at DESC,
+              selected_editions.library_release_updated_at DESC,
               plan_track.id DESC
           ) AS rank
-        FROM top_tracks
+        FROM selected_editions
         CROSS JOIN AcquisitionPlanTracks plan_track
-          ON plan_track.track_id = top_tracks.track_row_id
-        CROSS JOIN SelectedAcquisitionPlans plan
-          ON plan.id = plan_track.plan_id
-         AND plan.state = 'current'
-        CROSS JOIN LibraryEditions library_release
-          ON library_release.id = plan.library_edition_id
-         AND library_release.edition_id = top_tracks.album_release_row_id
-        CROSS JOIN Libraries library
-          ON library.id = library_release.library_id
-         AND library.enabled = 1
-        CROSS JOIN quality_profiles quality_profile
-          ON quality_profile.id = library.quality_profile_id
+          ON plan_track.plan_id = selected_editions.plan_id
+         AND plan_track.track_id = selected_editions.track_row_id
         CROSS JOIN ProviderTrackMatches track_match
           ON track_match.id = plan_track.provider_track_match_id
          AND track_match.match_state = 'accepted'
@@ -912,91 +1095,49 @@ export class ArtistQueryService {
           ON provider_item.id = member.member_item_id
         CROSS JOIN ProviderItemAudioVariants variant
           ON variant.id = plan_track.provider_audio_variant_id
-      ),
-      provider_albums AS (
-        SELECT
-          top_tracks.id AS track_id,
-          provider_item.cover_id AS asset_id,
-          ROW_NUMBER() OVER (
-            PARTITION BY top_tracks.id
-            ORDER BY
-              CASE WHEN EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              ) THEN 1 ELSE 0 END,
-              ${providerPreferenceOrderSql},
-              library_release.updated_at DESC,
-              source.sort_order,
-              source.id
-        ) AS rank
-        FROM top_tracks
-        CROSS JOIN LibraryEditions library_release
-          ON library_release.edition_id = top_tracks.album_release_row_id
-        CROSS JOIN Libraries library
-          ON library.id = library_release.library_id
-         AND library.enabled = 1
-        CROSS JOIN quality_profiles quality_profile
-          ON quality_profile.id = library.quality_profile_id
-        CROSS JOIN SelectedAcquisitionPlans plan
-          ON plan.library_edition_id = library_release.id
-         AND plan.state = 'current'
-        CROSS JOIN AcquisitionPlanSources source
-          ON source.plan_id = plan.id
-        CROSS JOIN ProviderEditionMatches release_match
-          ON release_match.id = source.provider_edition_match_id
-         AND release_match.match_state = 'accepted'
-        CROSS JOIN ProviderItems provider_item
-          ON provider_item.id = release_match.provider_edition_item_id
+        WHERE selected_editions.plan_id IS NOT NULL
       ),
       selected_libraries AS (
         SELECT
-          top_tracks.id AS track_id,
+          selected_editions.track_id,
           library_group.locked AS monitored_lock,
           ROW_NUMBER() OVER (
-            PARTITION BY top_tracks.id
+            PARTITION BY selected_editions.track_id
             ORDER BY
-              CASE WHEN EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              ) THEN 1 ELSE 0 END,
-              library_release.updated_at DESC,
-              library_release.id DESC
+              selected_editions.is_spatial,
+              selected_editions.library_release_updated_at DESC,
+              selected_editions.library_edition_id DESC
         ) AS rank
-        FROM top_tracks
-        CROSS JOIN LibraryEditions library_release
-          ON library_release.edition_id = top_tracks.album_release_row_id
+        FROM selected_editions
         CROSS JOIN LibraryAlbums library_group
-          ON library_group.library_id = library_release.library_id
-         AND library_group.release_group_id = top_tracks.release_group_row_id
-        CROSS JOIN Libraries library
-          ON library.id = library_release.library_id
-         AND library.enabled = 1
-        CROSS JOIN quality_profiles quality_profile
-          ON quality_profile.id = library.quality_profile_id
+          ON library_group.library_id = selected_editions.library_id
+         AND library_group.release_group_id = selected_editions.release_group_row_id
+      ),
+      track_files AS MATERIALIZED (
+        SELECT
+          top_tracks.id AS track_id,
+          top_tracks.track_row_id,
+          file.id AS file_id,
+          file.library_id,
+          file.quality
+        FROM top_tracks
+        CROSS JOIN TrackFiles file INDEXED BY idx_track_files_track_id
+          ON file.track_id = top_tracks.track_row_id
+        WHERE file.file_class = 'audio' OR file.file_type = 'track'
       ),
       primary_files AS (
         SELECT
-          top_tracks.id AS track_id,
-          file.quality,
+          track_files.track_id,
+          track_files.quality,
           ROW_NUMBER() OVER (
-            PARTITION BY top_tracks.id
+            PARTITION BY track_files.track_id
             ORDER BY
-              CASE WHEN EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              ) THEN 1 ELSE 0 END,
-              file.id ASC
+              library_meta.is_spatial,
+              track_files.file_id ASC
           ) AS rank
-        FROM top_tracks
-        CROSS JOIN TrackFiles file
-          ON file.track_id = top_tracks.track_row_id
-         AND (file.file_class = 'audio' OR file.file_type = 'track')
-        CROSS JOIN Libraries library ON library.id = file.library_id
-        CROSS JOIN quality_profiles quality_profile
-          ON quality_profile.id = library.quality_profile_id
+        FROM track_files
+        CROSS JOIN library_meta
+          ON library_meta.id = track_files.library_id
       ),
       quality_values(track_id, quality) AS (
         SELECT provider_track.track_id, provider_track.quality
@@ -1004,11 +1145,10 @@ export class ArtistQueryService {
         WHERE provider_track.quality IS NOT NULL
           AND TRIM(provider_track.quality) != ''
         UNION
-        SELECT top_tracks.id, file.quality
-        FROM top_tracks
-        CROSS JOIN TrackFiles file ON file.track_id = top_tracks.track_row_id
-        WHERE (file.file_class = 'audio' OR file.file_type = 'track')
-          AND file.quality IS NOT NULL AND TRIM(file.quality) != ''
+        SELECT track_files.track_id, track_files.quality
+        FROM track_files
+        WHERE track_files.quality IS NOT NULL
+          AND TRIM(track_files.quality) != ''
       ),
       quality_tags AS (
         SELECT track_id, GROUP_CONCAT(quality) AS tags
@@ -1020,41 +1160,54 @@ export class ArtistQueryService {
         FROM top_tracks
         CROSS JOIN LibraryAlbums library_group
           ON library_group.release_group_id = top_tracks.release_group_row_id
-        CROSS JOIN Libraries library
-          ON library.id = library_group.library_id
-         AND library.enabled = 1
+        CROSS JOIN library_meta
+          ON library_meta.id = library_group.library_id
+         AND library_meta.enabled = 1
       ),
       downloaded_tracks(track_id) AS (
-        SELECT DISTINCT top_tracks.id
-        FROM top_tracks
-        CROSS JOIN TrackFiles file ON file.track_id = top_tracks.track_row_id
-        WHERE file.file_class = 'audio' OR file.file_type = 'track'
+        SELECT DISTINCT track_id
+        FROM track_files
         UNION
-        SELECT DISTINCT top_tracks.id
+        SELECT top_tracks.id
         FROM top_tracks
-        CROSS JOIN TrackFiles file ON file.recording_id = top_tracks.recording_row_id
-        WHERE file.file_class = 'audio' OR file.file_type = 'track'
+        WHERE top_tracks.recording_row_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1
+            FROM track_files
+            WHERE track_files.track_row_id = top_tracks.track_row_id
+          )
+          AND EXISTS (
+            SELECT 1
+            FROM Libraries library
+            CROSS JOIN TrackFiles file INDEXED BY idx_track_files_library_recording
+              ON file.library_id = library.id
+             AND file.recording_id = top_tracks.recording_row_id
+            WHERE library.enabled = 1
+              AND file.file_class = 'audio'
+          )
       )
       SELECT
         top_tracks.id,
         top_tracks.track_row_id,
+        top_tracks.recording_row_id,
         top_tracks.release_group_mbid AS album_id,
         top_tracks.title,
         NULL AS version,
         COALESCE(
-          ROUND(COALESCE(top_tracks.length_ms, top_tracks.recording_length_ms, provider_track.duration, 0) / 1000.0),
+          ROUND(COALESCE(top_tracks.length_ms, top_tracks.recording_length_ms, 0) / 1000.0),
           0
         ) AS duration,
         top_tracks.position AS track_number,
         top_tracks.medium_position AS volume_number,
         COALESCE(provider_track.explicit, 0) AS explicit,
-        COALESCE(provider_track.quality, primary_file.quality, '') AS quality,
+        COALESCE(primary_file.quality, provider_track.quality, '') AS quality,
         quality_tags.tags AS quality_tags,
         CASE WHEN monitored_groups.release_group_row_id IS NOT NULL THEN 1 ELSE 0 END AS is_monitored,
         COALESCE(selected_library.monitored_lock, 0) AS monitored_lock,
         top_tracks.popularity AS popularity,
         top_tracks.release_group_title AS album_title,
-        provider_album.asset_id AS album_cover,
+        top_tracks.album_images AS album_images,
+        NULL AS album_cover,
         top_tracks.artist_name,
         top_tracks.artist_mbid AS artist_id,
         top_tracks.recording_credits,
@@ -1070,19 +1223,58 @@ export class ArtistQueryService {
         CASE WHEN downloaded_tracks.track_id IS NOT NULL THEN 1 ELSE 0 END AS is_downloaded
       FROM top_tracks
       LEFT JOIN provider_tracks provider_track ON provider_track.track_id = top_tracks.id AND provider_track.rank = 1
-      LEFT JOIN provider_albums provider_album ON provider_album.track_id = top_tracks.id AND provider_album.rank = 1
       LEFT JOIN selected_libraries selected_library ON selected_library.track_id = top_tracks.id AND selected_library.rank = 1
       LEFT JOIN primary_files primary_file ON primary_file.track_id = top_tracks.id AND primary_file.rank = 1
       LEFT JOIN quality_tags ON quality_tags.track_id = top_tracks.id
       LEFT JOIN monitored_groups ON monitored_groups.release_group_row_id = top_tracks.release_group_row_id
       LEFT JOIN downloaded_tracks ON downloaded_tracks.track_id = top_tracks.id
       ORDER BY popularity DESC, release_date DESC, id ASC
-    `).all(topTrackIdentity.artistMetadataId, ARTIST_TOP_TRACK_LIMIT) as any[] : [];
+    `).all(artistMetadataId, ARTIST_TOP_TRACK_LIMIT) as any[] : [];
 
-        const releaseGroupDownloadStats = getReleaseGroupDownloadStatsMap(musicBrainzReleaseGroups.map((album) => album.mbid));
-        const artistDownloadStats = includeStatistics
-            ? getArtistDownloadStats(artistId)
-            : { downloadedPercent: 0, isDownloaded: false };
+        const {
+            releaseGroups: releaseGroupDownloadStats,
+            artistAudio: artistAudioStats,
+        } = includeReleaseGroups
+            ? loadArtistReleaseGroupDownloadStats(
+                musicBrainzReleaseGroups,
+                artist.mbid ? String(artist.mbid) : null,
+            )
+            : {
+                releaseGroups: new Map(),
+                artistAudio: { totalItems: 0, downloadedItems: 0 },
+            };
+        const artistDownloadStats = (() => {
+            if (!includeStatistics) {
+                return { downloadedPercent: 0, isDownloaded: false };
+            }
+            if (!includeReleaseGroups) {
+                return getArtistDownloadStats(artistId);
+            }
+            let totalItems = artistAudioStats.totalItems;
+            let downloadedItems = artistAudioStats.downloadedItems;
+            if (getEnabledDownloadLibrarySlots().video) {
+                if (includeVideos) {
+                    for (const video of videos) {
+                        if (!video.monitored) continue;
+                        totalItems += 1;
+                        if (video.is_downloaded) downloadedItems += 1;
+                    }
+                } else {
+                    const videoStats = getArtistVideoDownloadStats(
+                        artist.mbid ? String(artist.mbid) : null,
+                        artistMetadataId,
+                    );
+                    totalItems += videoStats.totalItems;
+                    downloadedItems += videoStats.downloadedItems;
+                }
+            }
+            return {
+                downloadedPercent: totalItems > 0
+                    ? Math.min(100, Math.round((downloadedItems / totalItems) * 100))
+                    : 0,
+                isDownloaded: totalItems > 0 && downloadedItems >= totalItems,
+            };
+        })();
 
         // Exclude raw provider albums from modules to restrict discography entirely to MusicBrainz release groups.
 
@@ -1104,9 +1296,7 @@ export class ArtistQueryService {
                 album: {
                     id: track.album_id == null ? null : String(track.album_id),
                     title: sourceTrack?.album_title || null,
-                    cover_id: albumCoverLocalUrl({
-                        albumMbid: track.album_id == null ? null : String(track.album_id),
-                    }) || null,
+                    cover_id: track.album_cover || null,
                 },
             };
         });
@@ -1149,7 +1339,8 @@ export class ArtistQueryService {
         }
 
         const bio = artist.overview || null;
-        const artistFiles = LibraryFilesService.resolveExistingFiles(db.prepare(`
+        const { images: artistImages, ...artistPayload } = artist;
+        const artistFiles = db.prepare(`
       SELECT id AS id,
         COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
         file_type AS file_type,
@@ -1165,7 +1356,7 @@ export class ArtistQueryService {
         NULL AS bit_depth,
         NULL AS codec,
         NULL AS duration
-      FROM MetadataFiles
+      FROM MetadataFiles INDEXED BY idx_metadata_files_artist
       WHERE artist_id = ?
         AND canonical_release_group_mbid IS NULL
         AND canonical_release_mbid IS NULL
@@ -1190,7 +1381,7 @@ export class ArtistQueryService {
         NULL AS bit_depth,
         NULL AS codec,
         NULL AS duration
-      FROM ExtraFiles
+      FROM ExtraFiles INDEXED BY idx_extra_files_artist
       WHERE artist_id = ?
         AND canonical_release_group_mbid IS NULL
         AND canonical_release_mbid IS NULL
@@ -1198,13 +1389,13 @@ export class ArtistQueryService {
         AND canonical_recording_mbid IS NULL
         AND file_type IN ('cover', 'bio')
       ORDER BY file_type ASC, id ASC
-    `).all(artistId, artistId) as any[]);
+    `).all(artistId, artistId) as any[];
 
         return {
             artist: {
-                ...artist,
+                ...artistPayload,
                 picture: artistArtworkUrl(artist.mbid, artist.picture),
-                cover_image_url: artistPhotoUrl(artist.mbid),
+                cover_image_url: artistPhotoUrl(artistImages),
                 bio,
                 files: artistFiles,
                 downloaded: artistDownloadStats.downloadedPercent,

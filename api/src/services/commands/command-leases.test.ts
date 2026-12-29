@@ -1123,3 +1123,1010 @@ test("command whose DB lease expired is protected while worker IPC heartbeat is 
         await running.catch(() => {});
     }
 });
+
+test("computeAvailableCommandSlots reserves 1 worker for pending import handoffs without deadlocking", async () => {
+    const { computeAvailableCommandSlots } = await import("./command-executor.js");
+
+    // 3-worker pool with 1 idle worker and a pending import handoff (no active import): reserve the last worker.
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 1,
+            poolActive: true,
+            poolTotalWorkers: 3,
+            poolIdleWorkers: 1,
+            hasPendingImportHandoff: true,
+            importExecutionActive: false,
+        }),
+        0,
+    );
+
+    // 3-worker pool with all 3 idle and a pending import handoff: allow at most 2 non-download commands.
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 3,
+            poolActive: true,
+            poolTotalWorkers: 3,
+            poolIdleWorkers: 3,
+            hasPendingImportHandoff: true,
+            importExecutionActive: false,
+        }),
+        2,
+    );
+
+    // Pool of size 1: never reserve 1 (would deadlock all non-download commands).
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 1,
+            poolActive: true,
+            poolTotalWorkers: 1,
+            poolIdleWorkers: 1,
+            hasPendingImportHandoff: true,
+            importExecutionActive: false,
+        }),
+        1,
+    );
+
+    // Import already executing: do not reserve an extra worker.
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 2,
+            poolActive: true,
+            poolTotalWorkers: 3,
+            poolIdleWorkers: 2,
+            hasPendingImportHandoff: true,
+            importExecutionActive: true,
+        }),
+        2,
+    );
+
+    // No pending import handoff (or expired lease): full idle capacity available.
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 3,
+            poolActive: true,
+            poolTotalWorkers: 3,
+            poolIdleWorkers: 1,
+            hasPendingImportHandoff: false,
+            importExecutionActive: false,
+        }),
+        1,
+    );
+
+    // Paused background work returns 0; inactive pool returns executorSlots.
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: true,
+            executorSlots: 3,
+            poolActive: true,
+            poolTotalWorkers: 3,
+            poolIdleWorkers: 3,
+            hasPendingImportHandoff: false,
+            importExecutionActive: false,
+        }),
+        0,
+    );
+    assert.equal(
+        computeAvailableCommandSlots({
+            paused: false,
+            executorSlots: 2,
+            poolActive: false,
+            poolTotalWorkers: 0,
+            poolIdleWorkers: 0,
+            hasPendingImportHandoff: true,
+            importExecutionActive: false,
+        }),
+        2,
+    );
+});
+
+test("CommandExecutor loop leaves 1 worker free for a live importPending handoff when RefreshArtist is queued", async (t) => {
+    const { CommandExecutor } = await import("./command-executor.js");
+    const executorAny = CommandExecutor as any;
+
+    const runSingleLoopPass = async (workers: Array<{ busy: boolean }>): Promise<number[]> => {
+        const startedIds: number[] = [];
+        const isActiveMock = t.mock.method(poolModule.CommandWorkerPool, "isActive", () => true);
+        const snapshotMock = t.mock.method(poolModule.CommandWorkerPool, "getSnapshot", () => ({
+            workers: workers.map((w, idx) => ({ workerIndex: idx, busy: w.busy })),
+            queued: 0,
+        }) as any);
+        const recoverMock = t.mock.method(executorAny, "maybeRecoverStaleJobs", async () => {});
+        const startJobMock = t.mock.method(executorAny, "startJob", async (job: { id: number }) => {
+            startedIds.push(job.id);
+        });
+        const sleepMock = t.mock.method(executorAny, "sleep", async () => {
+            executorAny.isRunning = false;
+        });
+
+        try {
+            executorAny.isRunning = true;
+            await executorAny.loop();
+            return startedIds;
+        } finally {
+            executorAny.isRunning = false;
+            isActiveMock.mock.restore();
+            snapshotMock.mock.restore();
+            recoverMock.mock.restore();
+            startJobMock.mock.restore();
+            sleepMock.mock.restore();
+        }
+    };
+
+    const seedDownloadHandoff = (suffix: string, options: { lease: "live" | "expired"; state: "importPending" | "importing" }) => {
+        const id = queueNamedCommand(queueModule.CommandNames.DownloadAlbum, {
+            provider: "tidal",
+            providerId: `handoff-${suffix}`,
+            downloadState: { state: options.state, progress: 100 },
+            downloadImportHandoff: {
+                readyAt: new Date().toISOString(),
+                importPayload: { target: suffix },
+                ...(options.state === "importing" ? { executionStartedAt: new Date().toISOString() } : {}),
+            },
+        }, `handoff-${suffix}`);
+        const leaseMs = options.lease === "live" ? 60_000 : -60_000;
+        const leaseExpiry = new Date(Date.now() + leaseMs).toISOString();
+        dbModule.db.prepare(`
+            UPDATE commands
+            SET status = 'started', worker_id = ?, lease_expires_at = ?, progress_phase = ?
+            WHERE id = ?
+        `).run(`download-worker-${suffix}`, leaseExpiry, options.state === "importing" ? "importing" : "waiting to import", id);
+        return id;
+    };
+
+    const refreshId = queueNamedCommand(
+        queueModule.CommandNames.RefreshArtist,
+        { artistId: "artist-reserve", artistName: "Reserve Artist" },
+        "artist-reserve",
+    );
+
+    // 1. Live importPending handoff + 3 workers (2 busy, 1 idle): RefreshArtist must leave the last worker free.
+    const liveHandoffId = seedDownloadHandoff("live", { lease: "live", state: "importPending" });
+    assert.deepEqual(
+        await runSingleLoopPass([{ busy: true }, { busy: true }, { busy: false }]),
+        [],
+        "queued RefreshArtist must not take the last idle worker while an importPending handoff is waiting",
+    );
+
+    // 2. Same live handoff, but poolSize === 1 (1 idle): must NOT deadlock.
+    assert.deepEqual(
+        await runSingleLoopPass([{ busy: false }]),
+        [refreshId],
+        "single-worker pool must not deadlock on pending import reservation",
+    );
+
+    // 3. Another import is already executing (live lease): RefreshArtist may take the idle worker.
+    const activeImportId = seedDownloadHandoff("active-import", { lease: "live", state: "importing" });
+    assert.deepEqual(
+        await runSingleLoopPass([{ busy: true }, { busy: true }, { busy: false }]),
+        [refreshId],
+        "queued RefreshArtist may proceed when an import is already actively executing",
+    );
+    dbModule.db.prepare("DELETE FROM commands WHERE id = ?").run(activeImportId);
+
+    // 4. Handoff lease expired: RefreshArtist must NOT stay blocked.
+    dbModule.db.prepare("UPDATE commands SET lease_expires_at = ? WHERE id = ?")
+        .run(new Date(Date.now() - 60_000).toISOString(), liveHandoffId);
+    assert.deepEqual(
+        await runSingleLoopPass([{ busy: true }, { busy: true }, { busy: false }]),
+        [refreshId],
+        "expired importPending lease must not reserve a worker slot",
+    );
+});
+
+test("slow-DB pressure defers a 2nd concurrent RefreshArtist while split-tier (fast DB + slow media) allows it and pins file pass to 1", async () => {
+    const { CommandManager } = await import("./command.js");
+    const { shouldDeferConcurrentRefreshArtist } = await import("./command-executor.js");
+    const { updateConfig } = await import("../config/config.js");
+    const {
+        resetSqliteWriteGateContentionForTests,
+        sqliteWritePressure,
+        withSqliteWriteMutexSync,
+    } = await import("../../database/sqlite-write-mutex.js");
+    const {
+        resetMediaIoTelemetryForTests,
+        withAlbumFolder,
+        withHddIoPermit,
+    } = await import("./disk-admission.js");
+    const { runAdaptivePool } = await import("../mediafiles/file-pass-pool.js");
+
+    const prevSource = (await import("../config/config.js")).getConfigSection("catalog").source;
+    const prevEnv = process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY;
+    const actualNow = Date.now;
+    delete process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY;
+    updateConfig("catalog", { source: "musicbrainz" });
+    resetSqliteWriteGateContentionForTests();
+    resetMediaIoTelemetryForTests();
+
+    try {
+        // Pure helper assertions.
+        assert.equal(shouldDeferConcurrentRefreshArtist({
+            candidateName: queueModule.CommandNames.RefreshArtist,
+            activeRefreshArtistCount: 0,
+            dbWritePressure: true,
+        }), false, "first RefreshArtist must still run under DB pressure");
+        assert.equal(shouldDeferConcurrentRefreshArtist({
+            candidateName: queueModule.CommandNames.RefreshArtist,
+            activeRefreshArtistCount: 1,
+            dbWritePressure: true,
+        }), true, "2nd RefreshArtist must defer when SQLite write pressure is true");
+        assert.equal(shouldDeferConcurrentRefreshArtist({
+            candidateName: queueModule.CommandNames.RefreshArtist,
+            activeRefreshArtistCount: 1,
+            dbWritePressure: false,
+        }), false, "2nd RefreshArtist is allowed when DB is healthy");
+
+        // Start 1 RefreshArtist in DB.
+        const firstId = queueNamedCommand(
+            queueModule.CommandNames.RefreshArtist,
+            { artistId: "artist-1", artistName: "Artist 1" },
+            "artist-1",
+        );
+        claim(firstId, "refresh-owner-1", new Date(), 60_000);
+
+        // Split-tier scenario: fast DB (!sqliteWritePressure()) + slow media (> 1000ms permit hold).
+        let now = Date.now();
+        Date.now = () => now;
+        await withAlbumFolder("/library/split-tier-slow-hdd", { role: "other", commandId: 99 }, () =>
+            withHddIoPermit({ role: "other", commandId: 99 }, async () => {
+                now += 1_200;
+            }),
+        );
+        Date.now = actualNow;
+
+        assert.equal(sqliteWritePressure(), false, "slow media must not create DB write pressure");
+        assert.equal(
+            CommandManager.canStartCommand(
+                queueModule.CommandNames.RefreshArtist,
+                { artistId: "artist-2" },
+                "artist-2",
+            ).canStart,
+            true,
+            "split-tier fast DB + slow media must still allow a 2nd concurrent RefreshArtist",
+        );
+
+        let peakWorkers = 0;
+        let runningWorkers = 0;
+        await runAdaptivePool(
+            [1, 2, 3, 4, 5, 6],
+            { maxConcurrency: 4 },
+            async () => {
+                runningWorkers += 1;
+                peakWorkers = Math.max(peakWorkers, runningWorkers);
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                runningWorkers -= 1;
+            },
+        );
+        assert.equal(peakWorkers, 1, "split-tier slow media must hold adaptive file pass at 1 worker");
+
+        // Slow-DB scenario: simulate a >= 250ms SQLite write hold ending right now -> sqliteWritePressure() becomes true.
+        now = actualNow() - 300;
+        Date.now = () => now;
+        withSqliteWriteMutexSync(() => {
+            now += 300;
+        }, "test:slow-db-refresh");
+        Date.now = actualNow;
+
+        assert.equal(sqliteWritePressure(), true, "300ms SQLite hold must set sqliteWritePressure()");
+        const secondDecision = CommandManager.canStartCommand(
+            queueModule.CommandNames.RefreshArtist,
+            { artistId: "artist-2" },
+            "artist-2",
+        );
+        assert.equal(
+            secondDecision.canStart,
+            false,
+            "slow DB (sqliteWritePressure() === true) must defer a 2nd concurrent RefreshArtist",
+        );
+
+        // With 0 active RefreshArtist runs, even a slow DB still lets the 1st RefreshArtist start.
+        dbModule.db.prepare("DELETE FROM commands WHERE id = ?").run(firstId);
+        now = actualNow() - 300;
+        Date.now = () => now;
+        withSqliteWriteMutexSync(() => {
+            now += 300;
+        }, "test:slow-db-refresh-first-allowed");
+        Date.now = actualNow;
+        assert.equal(sqliteWritePressure(), true, "pressure must remain active after deleting prior command");
+        assert.equal(
+            CommandManager.canStartCommand(
+                queueModule.CommandNames.RefreshArtist,
+                { artistId: "artist-2" },
+                "artist-2",
+            ).canStart,
+            true,
+            "slow DB must still allow the 1st RefreshArtist to run",
+        );
+
+        // Verify CommandExecutor.loop() itself defers the 2nd queued RefreshArtist when sqliteWritePressure() is true.
+        const { CommandExecutor } = await import("./command-executor.js");
+        const executorAny = CommandExecutor as any;
+        const firstQueued = queueNamedCommand(
+            queueModule.CommandNames.RefreshArtist,
+            { artistId: "artist-loop-1", artistName: "Loop 1" },
+            "artist-loop-1",
+        );
+        const secondQueued = queueNamedCommand(
+            queueModule.CommandNames.RefreshArtist,
+            { artistId: "artist-loop-2", artistName: "Loop 2" },
+            "artist-loop-2",
+        );
+        now = actualNow() - 300;
+        Date.now = () => now;
+        withSqliteWriteMutexSync(() => {
+            now += 300;
+        }, "test:slow-db-executor-loop");
+        Date.now = actualNow;
+        assert.equal(sqliteWritePressure(), true);
+
+        const startedInLoop: number[] = [];
+        const origIsActive = poolModule.CommandWorkerPool.isActive;
+        const origGetSnapshot = poolModule.CommandWorkerPool.getSnapshot;
+        const origRecover = executorAny.maybeRecoverStaleJobs;
+        const origStartJob = executorAny.startJob;
+        const origSleep = executorAny.sleep;
+        try {
+            poolModule.CommandWorkerPool.isActive = () => true;
+            poolModule.CommandWorkerPool.getSnapshot = () => ({
+                workers: [{ workerIndex: 0, busy: false }, { workerIndex: 1, busy: false }],
+                queued: 0,
+            }) as any;
+            executorAny.maybeRecoverStaleJobs = async () => {};
+            executorAny.startJob = async (job: { id: number }) => { startedInLoop.push(job.id); };
+            executorAny.sleep = async () => { executorAny.isRunning = false; };
+            executorAny.isRunning = true;
+            await executorAny.loop();
+        } finally {
+            executorAny.isRunning = false;
+            poolModule.CommandWorkerPool.isActive = origIsActive;
+            poolModule.CommandWorkerPool.getSnapshot = origGetSnapshot;
+            executorAny.maybeRecoverStaleJobs = origRecover;
+            executorAny.startJob = origStartJob;
+            executorAny.sleep = origSleep;
+        }
+        assert.deepEqual(
+            startedInLoop,
+            [firstQueued],
+            `CommandExecutor.loop() must start only the 1st RefreshArtist under DB pressure (not ${secondQueued})`,
+        );
+    } finally {
+        Date.now = actualNow;
+        resetSqliteWriteGateContentionForTests();
+        resetMediaIoTelemetryForTests();
+        if (prevEnv === undefined) delete process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY;
+        else process.env.DISCOGENIUS_LOCAL_MB_REFRESH_CONCURRENCY = prevEnv;
+        updateConfig("catalog", { source: prevSource });
+    }
+});
+
+test("enqueueOrCoalesceRetagFiles merges ids-only queued rows, enforces cap, skips started and scoped rows", () => {
+    const queue = queueModule.CommandQueueManager;
+    assert.equal(queue.enqueueOrCoalesceRetagFiles([]), -1);
+    assert.equal(queue.enqueueOrCoalesceRetagFiles([0, -5, Number.NaN]), -1);
+
+    const first = queue.enqueueOrCoalesceRetagFiles([10, 20, 10], "retag-files:moved:10,20");
+    assert.ok(first > 0);
+    const second = queue.enqueueOrCoalesceRetagFiles([20, 30, 40], "retag-files:moved:20,30,40");
+    assert.equal(second, first);
+    const third = queue.enqueueOrCoalesceRetagFiles([40, 50], "import-tag-repair:99");
+    assert.equal(third, first);
+
+    const queuedRows = dbModule.db.prepare("SELECT id, payload FROM commands WHERE name = 'RetagFiles' AND status = 'queued'").all() as Array<{ id: number; payload: string }>;
+    assert.equal(queuedRows.length, 1);
+    assert.deepEqual(JSON.parse(queuedRows[0].payload).ids, [10, 20, 30, 40, 50]);
+
+    // A non-ids scoped RetagFiles row must never be merged into.
+    dbModule.db.prepare("DELETE FROM commands").run();
+    const scopedArtist = queue.push(queueModule.CommandNames.RetagFiles, { ids: [1], artistId: "artist-1" }, "scope:artist");
+    const scopedAlbum = queue.push(queueModule.CommandNames.RetagFiles, { albumId: "album-1", applyAll: true }, "scope:album");
+    const scopedStrip = queue.push(queueModule.CommandNames.RetagFiles, { ids: [2], stripOnly: true }, "scope:strip");
+    const scopedLibrary = queue.push(queueModule.CommandNames.RetagFiles, { ids: [3], library: true }, "scope:library");
+    const scopedDescribed = queue.push(queueModule.CommandNames.RetagFiles, { ids: [4], description: "Manual retag" }, "scope:manual");
+    const fresh = queue.enqueueOrCoalesceRetagFiles([99], "retag-files:moved:99");
+    assert.ok(![scopedArtist, scopedAlbum, scopedStrip, scopedLibrary, scopedDescribed].includes(fresh));
+    assert.deepEqual(queue.get(scopedArtist)?.payload.ids, [1]);
+    assert.equal(queue.get(scopedAlbum)?.payload.ids, undefined);
+    assert.deepEqual(queue.get(scopedStrip)?.payload.ids, [2]);
+    assert.deepEqual(queue.get(scopedLibrary)?.payload.ids, [3]);
+    assert.deepEqual(queue.get(scopedDescribed)?.payload.ids, [4]);
+    assert.deepEqual(queue.get(fresh)?.payload.ids, [99]);
+
+    // A started RetagFiles row must never be mutated.
+    dbModule.db.prepare("DELETE FROM commands").run();
+    const running = queue.enqueueOrCoalesceRetagFiles([101, 102], "retag-files:moved:101,102");
+    claim(running, "retag-worker", new Date(), 60_000);
+    // Same dedupKey while started does not duplicate into a new queued batch.
+    assert.equal(queue.enqueueOrCoalesceRetagFiles([101, 102], "retag-files:moved:101,102"), running);
+    // New batch creates a separate queued row; started row stays untouched.
+    const nextBatch = queue.enqueueOrCoalesceRetagFiles([103, 104], "retag-files:moved:103,104");
+    assert.notEqual(nextBatch, running);
+    assert.deepEqual(queue.get(running)?.payload.ids, [101, 102]);
+    assert.deepEqual(queue.get(nextBatch)?.payload.ids, [103, 104]);
+
+    // Cap overflow (2000 unique IDs) starts a second queued row cleanly.
+    dbModule.db.prepare("DELETE FROM commands").run();
+    const capIds = Array.from({ length: 1995 }, (_, index) => index + 1);
+    const batchA = queue.enqueueOrCoalesceRetagFiles(capIds, "retag-files:batch-a");
+    const overflowIds = Array.from({ length: 10 }, (_, index) => 2000 + index);
+    const batchB = queue.enqueueOrCoalesceRetagFiles(overflowIds, "retag-files:batch-b");
+    assert.notEqual(batchB, batchA);
+    assert.equal(queue.get(batchA)?.payload.ids?.length, 1995);
+    assert.deepEqual(queue.get(batchB)?.payload.ids, overflowIds);
+    // Subsequent small batch coalesces into batchB (the row with room).
+    const batchC = queue.enqueueOrCoalesceRetagFiles([3001], "retag-files:batch-c");
+    assert.equal(batchC, batchB);
+    assert.equal(queue.get(batchB)?.payload.ids?.length, 11);
+});
+
+test("coalesceQueuedRetagFiles collapses fragmented queued ids-only rows into bounded survivors and is idempotent", async (t) => {
+    const queue = queueModule.CommandQueueManager;
+    const { appEvents, AppEvent } = await import("./app-events.js");
+
+    // 5 fragmented queued ids-only rows with duplicates (unique IDs: 1..10).
+    const frag1 = queue.push(queueModule.CommandNames.RetagFiles, { ids: [1, 2, 2] }, "legacy:1");
+    const frag2 = queue.push(queueModule.CommandNames.RetagFiles, { ids: [2, 3, 4] }, "legacy:2");
+    const frag3 = queue.push(queueModule.CommandNames.RetagFiles, { ids: [4, 5, 6] }, "legacy:3");
+    const frag4 = queue.push(queueModule.CommandNames.RetagFiles, { ids: [7, 8] }, "legacy:4");
+    const frag5 = queue.push(queueModule.CommandNames.RetagFiles, { ids: [8, 9, 10] }, "legacy:5");
+
+    // 1 overflow > 2000-ID set (unique IDs: 11..2015, total unique across eligible = 2015).
+    const overflowIds = Array.from({ length: 2005 }, (_, index) => 11 + index);
+    const overflowRow = queue.push(queueModule.CommandNames.RetagFiles, { ids: overflowIds }, "legacy:overflow");
+
+    // 1 started RetagFiles row — must never be touched.
+    const startedRow = queue.push(queueModule.CommandNames.RetagFiles, { ids: [9001, 9002] }, "legacy:started");
+    claim(startedRow, "retag-started-worker", new Date(), 60_000);
+
+    // Scoped rows — must never be touched.
+    const scopedArtist = queue.push(queueModule.CommandNames.RetagFiles, { ids: [8001], artistId: "artist-1" }, "legacy:artist");
+    const scopedAlbum = queue.push(queueModule.CommandNames.RetagFiles, { albumId: "album-1", applyAll: true }, "legacy:album");
+    const scopedLibrary = queue.push(queueModule.CommandNames.RetagFiles, { ids: [8002], library: true }, "legacy:library");
+    const scopedStrip = queue.push(queueModule.CommandNames.RetagFiles, { ids: [8003], stripOnly: true }, "legacy:strip");
+    const scopedDescribed = queue.push(queueModule.CommandNames.RetagFiles, { ids: [8004], description: "Manual retag" }, "legacy:desc");
+
+    // Malformed rows — must never be touched.
+    const malformedShapeInfo = dbModule.db.prepare(`
+        INSERT INTO commands (name, payload, priority, status, created_at, updated_at)
+        VALUES ('RetagFiles', '[]', 0, 'queued', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `).run();
+    const malformedShapeId = Number(malformedShapeInfo.lastInsertRowid);
+    const malformedIdsInfo = dbModule.db.prepare(`
+        INSERT INTO commands (name, payload, priority, status, created_at, updated_at)
+        VALUES ('RetagFiles', ?, 0, 'queued', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `).run(JSON.stringify({ ids: [7001, -5] }));
+    const malformedIdsId = Number(malformedIdsInfo.lastInsertRowid);
+
+    const updatedEvents: number[] = [];
+    let queueClearedEvents = 0;
+    const onUpdated = (event: { id: number }) => updatedEvents.push(event.id);
+    const onCleared = () => { queueClearedEvents += 1; };
+    appEvents.on(AppEvent.COMMAND_UPDATED, onUpdated);
+    appEvents.on(AppEvent.QUEUE_CLEARED, onCleared);
+
+    try {
+        const first = queue.coalesceQueuedRetagFiles();
+        assert.deepEqual(first, { collapsed: 4, survivors: 2 });
+
+        assert.deepEqual(updatedEvents, [frag1, frag2]);
+        assert.equal(queueClearedEvents, 1);
+
+        const expectedAllIds = Array.from({ length: 2015 }, (_, index) => index + 1);
+        const survivor1 = queue.get(frag1);
+        const survivor2 = queue.get(frag2);
+        assert.deepEqual(survivor1?.payload.ids, expectedAllIds.slice(0, queueModule.RETAG_FILES_COALESCE_MAX_IDS));
+        assert.deepEqual(survivor2?.payload.ids, expectedAllIds.slice(queueModule.RETAG_FILES_COALESCE_MAX_IDS));
+
+        for (const deletedId of [frag3, frag4, frag5, overflowRow]) {
+            assert.equal(queue.get(deletedId), null, `absorbed row #${deletedId} must be deleted`);
+        }
+
+        // Started, scoped, and malformed rows remain untouched.
+        assert.equal(queue.get(startedRow)?.status, "started");
+        assert.deepEqual(queue.get(startedRow)?.payload.ids, [9001, 9002]);
+        assert.deepEqual(queue.get(scopedArtist)?.payload.ids, [8001]);
+        assert.equal(queue.get(scopedArtist)?.payload.artistId, "artist-1");
+        assert.equal(queue.get(scopedAlbum)?.payload.albumId, "album-1");
+        assert.deepEqual(queue.get(scopedLibrary)?.payload.ids, [8002]);
+        assert.deepEqual(queue.get(scopedStrip)?.payload.ids, [8003]);
+        assert.deepEqual(queue.get(scopedDescribed)?.payload.ids, [8004]);
+        const rawMalformedShape = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(malformedShapeId) as { payload: string };
+        assert.equal(rawMalformedShape.payload, "[]");
+        const rawMalformedIds = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(malformedIdsId) as { payload: string };
+        assert.deepEqual(JSON.parse(rawMalformedIds.payload).ids, [7001, -5]);
+
+        // Second run is strictly idempotent and emits no events.
+        updatedEvents.length = 0;
+        queueClearedEvents = 0;
+        const second = queue.coalesceQueuedRetagFiles();
+        assert.deepEqual(second, { collapsed: 0, survivors: 2 });
+        assert.deepEqual(updatedEvents, []);
+        assert.equal(queueClearedEvents, 0);
+
+        // Executor startup calls coalesceQueuedRetagFiles() and logs only when collapsed > 0.
+        const { CommandExecutor } = await import("./command-executor.js");
+        const loop = t.mock.method(CommandExecutor as any, "loop", async () => {});
+        const logs: string[] = [];
+        const logMock = t.mock.method(console, "log", (...args: unknown[]) => {
+            logs.push(args.map(String).join(" "));
+        });
+        try {
+            await CommandExecutor.start();
+            assert.equal(loop.mock.callCount(), 1);
+            assert.equal(logs.some((line) => line.includes("Coalesced")), false, "startup must not log when collapsed === 0");
+            CommandExecutor.stop();
+
+            // Add 2 more fragmented queued ids-only rows and verify startup collapses & logs.
+            queue.push(queueModule.CommandNames.RetagFiles, { ids: [3001, 3002] }, "legacy:startup-a");
+            queue.push(queueModule.CommandNames.RetagFiles, { ids: [3002, 3003] }, "legacy:startup-b");
+            logs.length = 0;
+            await CommandExecutor.start();
+            assert.equal(logs.some((line) => /Coalesced 2 queued RetagFiles/.test(line)), true);
+        } finally {
+            CommandExecutor.stop();
+            logMock.mock.restore();
+        }
+    } finally {
+        appEvents.off(AppEvent.COMMAND_UPDATED, onUpdated);
+        appEvents.off(AppEvent.QUEUE_CLEARED, onCleared);
+    }
+});
+
+test("enqueueOrCoalesceEnrichImportedFiles merges same-provider queued rows including albumVideoCover, deduplicates covers, enforces cap, and isolates different-provider, malformed, and started rows", () => {
+    const queue = queueModule.CommandQueueManager;
+    const enrichPayload = (id: number) => queue.get(id)?.payload as import("./command-bodies.js").EnrichImportedFilesCommand | undefined;
+    const sampleVideoCover = {
+        artistId: "artist-1",
+        libraryId: 1,
+        albumId: "album-1",
+        albumDir: "/music/Artist/Album",
+        libraryRoot: "/music",
+        storedVideoCover: null,
+        provider: "tidal",
+        providerAlbumId: "alb-vc",
+        releaseGroupMbid: "rg-1",
+        releaseMbid: "rel-1",
+    };
+    const sampleVideoCover2 = {
+        ...sampleVideoCover,
+        albumId: "album-2",
+        albumDir: "/music/Artist/Album 2",
+        providerAlbumId: "alb-vc-2",
+        releaseGroupMbid: "rg-2",
+        releaseMbid: "rel-2",
+    };
+    const appleVideoCover1 = {
+        ...sampleVideoCover,
+        provider: "apple-music",
+        providerAlbumId: "am-vc-1",
+        albumDir: "/music/Artist/Apple 1",
+    };
+    const appleVideoCover2 = {
+        ...sampleVideoCover,
+        provider: "apple-music",
+        providerAlbumId: "am-vc-2",
+        albumDir: "/music/Artist/Apple 2",
+    };
+
+    assert.equal(queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Empty",
+        fileIds: [],
+        provider: "tidal",
+        albumProviderIds: [],
+        trackProviderIds: [],
+    }), -1);
+
+    // Same-provider queued rows coalesce and deduplicate fileIds / albumProviderIds / trackProviderIds.
+    const first = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Album 1 by Artist",
+        fileIds: [10, 20, 10],
+        provider: "tidal",
+        albumProviderIds: ["alb-1", "alb-1"],
+        trackProviderIds: [],
+    }, "import-enrichment:1");
+    assert.ok(first > 0);
+
+    const second = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Album 2 by Artist",
+        fileIds: [20, 30, 40],
+        provider: "tidal",
+        albumProviderIds: ["alb-1", "alb-2"],
+        trackProviderIds: ["trk-1"],
+    }, "import-enrichment:2");
+    assert.equal(second, first);
+
+    const third = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Track 2 by Artist",
+        fileIds: [40, 50],
+        provider: "tidal",
+        albumProviderIds: [],
+        trackProviderIds: ["trk-1", "trk-2"],
+    }, "import-enrichment:3");
+    assert.equal(third, first);
+
+    const tidalRows = dbModule.db.prepare("SELECT id, payload FROM commands WHERE name = 'EnrichImportedFiles' AND status = 'queued'")
+        .all() as Array<{ id: number; payload: string }>;
+    assert.equal(tidalRows.length, 1);
+    const mergedPayload = JSON.parse(tidalRows[0].payload);
+    assert.equal(mergedPayload.provider, "tidal");
+    assert.deepEqual(mergedPayload.fileIds, [10, 20, 30, 40, 50]);
+    assert.deepEqual(mergedPayload.albumProviderIds, ["alb-1", "alb-2"]);
+    assert.deepEqual(mergedPayload.trackProviderIds, ["trk-1", "trk-2"]);
+
+    // Different provider creates a separate queued row; tidal row stays untouched.
+    const deezerRow = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Deezer Album",
+        fileIds: [60, 61],
+        provider: "deezer",
+        albumProviderIds: ["dz-1"],
+        trackProviderIds: [],
+    }, "import-enrichment:4");
+    assert.notEqual(deezerRow, first);
+    assert.deepEqual(enrichPayload(first)?.fileIds, [10, 20, 30, 40, 50]);
+    assert.deepEqual(enrichPayload(deezerRow)?.fileIds, [60, 61]);
+
+    // Rows with albumVideoCover / albumVideoCovers coalesce into the same-provider queued row
+    // and deduplicate identical (provider, providerAlbumId, albumDir) requests.
+    const videoCoverRow = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Animated Cover Album",
+        fileIds: [70, 71],
+        provider: "tidal",
+        albumProviderIds: ["alb-vc"],
+        trackProviderIds: [],
+        albumVideoCover: sampleVideoCover,
+    }, "import-enrichment:5");
+    assert.equal(videoCoverRow, first, "same-provider tidal row with albumVideoCover must coalesce");
+
+    const videoCoverRowDup = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Animated Cover Album Duplicate + Second",
+        fileIds: [71, 72],
+        provider: "tidal",
+        albumProviderIds: ["alb-vc", "alb-vc-2"],
+        trackProviderIds: [],
+        albumVideoCover: { ...sampleVideoCover },
+        albumVideoCovers: [sampleVideoCover, sampleVideoCover2],
+    }, "import-enrichment:5b");
+    assert.equal(videoCoverRowDup, first);
+    const mergedTidalAfterVc = enrichPayload(first);
+    assert.deepEqual(mergedTidalAfterVc?.fileIds, [10, 20, 30, 40, 50, 70, 71, 72]);
+    assert.equal(mergedTidalAfterVc?.albumVideoCover, undefined, "coalesced payload should use canonical albumVideoCovers[]");
+    assert.deepEqual(mergedTidalAfterVc?.albumVideoCovers, [sampleVideoCover, sampleVideoCover2]);
+
+    // Apple Music rows with albumVideoCover coalesce with each other but never with tidal/deezer.
+    const appleFirst = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Apple Animated 1",
+        fileIds: [81],
+        provider: "apple-music",
+        albumProviderIds: ["am-vc-1"],
+        trackProviderIds: [],
+        albumVideoCover: appleVideoCover1,
+    }, "import-enrichment:am-1");
+    const appleSecond = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Apple Animated 2",
+        fileIds: [82],
+        provider: "apple-music",
+        albumProviderIds: ["am-vc-2"],
+        trackProviderIds: [],
+        albumVideoCover: appleVideoCover2,
+    }, "import-enrichment:am-2");
+    assert.notEqual(appleFirst, first);
+    assert.notEqual(appleFirst, deezerRow);
+    assert.equal(appleSecond, appleFirst);
+    assert.deepEqual(enrichPayload(appleFirst)?.fileIds, [81, 82]);
+    assert.deepEqual(enrichPayload(appleFirst)?.albumVideoCovers, [appleVideoCover1, appleVideoCover2]);
+
+    // A later plain tidal row merges into `first` and preserves albumVideoCovers.
+    const afterVc = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Plain Tidal After VC",
+        fileIds: [80],
+        provider: "tidal",
+        albumProviderIds: ["alb-3"],
+        trackProviderIds: [],
+    }, "import-enrichment:6");
+    assert.equal(afterVc, first);
+    assert.deepEqual(enrichPayload(first)?.fileIds, [10, 20, 30, 40, 50, 70, 71, 72, 80]);
+    assert.deepEqual(enrichPayload(first)?.albumVideoCovers, [sampleVideoCover, sampleVideoCover2]);
+
+    // A malformed albumVideoCover payload must remain isolated and never merge into `first`.
+    const malformedVcRow = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Malformed VC",
+        fileIds: [88],
+        provider: "tidal",
+        albumProviderIds: ["alb-bad"],
+        trackProviderIds: [],
+        albumVideoCover: { bad: true } as unknown as typeof sampleVideoCover,
+    }, "import-enrichment:bad-vc");
+    assert.notEqual(malformedVcRow, first);
+    assert.deepEqual(enrichPayload(first)?.fileIds, [10, 20, 30, 40, 50, 70, 71, 72, 80]);
+
+    // A started EnrichImportedFiles row must never be mutated.
+    dbModule.db.prepare("DELETE FROM commands").run();
+    const running = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Running Enrich",
+        fileIds: [101, 102],
+        provider: "tidal",
+        albumProviderIds: ["alb-run"],
+        trackProviderIds: [],
+    }, "import-enrichment:run");
+    claim(running, "enrich-worker", new Date(), 60_000);
+    assert.equal(queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Running Enrich Duplicate",
+        fileIds: [101, 102],
+        provider: "tidal",
+        albumProviderIds: ["alb-run"],
+        trackProviderIds: [],
+    }, "import-enrichment:run"), running);
+    const queuedAfterRunning = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Queued Next",
+        fileIds: [103, 104],
+        provider: "tidal",
+        albumProviderIds: ["alb-next"],
+        trackProviderIds: [],
+    }, "import-enrichment:next");
+    assert.notEqual(queuedAfterRunning, running);
+    assert.deepEqual(enrichPayload(running)?.fileIds, [101, 102]);
+    assert.deepEqual(enrichPayload(queuedAfterRunning)?.fileIds, [103, 104]);
+
+    // Cap overflow (ENRICH_COALESCE_MAX_FILES = 250) starts a second queued row cleanly.
+    dbModule.db.prepare("DELETE FROM commands").run();
+    assert.equal(queueModule.ENRICH_COALESCE_MAX_FILES, 250);
+    const capIds = Array.from({ length: 245 }, (_, index) => index + 1);
+    const batchA = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Batch A",
+        fileIds: capIds,
+        provider: "tidal",
+        albumProviderIds: ["alb-a"],
+        trackProviderIds: [],
+    }, "import-enrichment:batch-a");
+    const overflowIds = Array.from({ length: 10 }, (_, index) => 300 + index);
+    const batchB = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Batch B",
+        fileIds: overflowIds,
+        provider: "tidal",
+        albumProviderIds: ["alb-b"],
+        trackProviderIds: [],
+    }, "import-enrichment:batch-b");
+    assert.notEqual(batchB, batchA);
+    assert.equal(enrichPayload(batchA)?.fileIds?.length, 245);
+    assert.deepEqual(enrichPayload(batchB)?.fileIds, overflowIds);
+
+    // Subsequent small batch coalesces into batchB (the row with room).
+    const batchC = queue.enqueueOrCoalesceEnrichImportedFiles({
+        title: "Batch C",
+        fileIds: [901, 902],
+        provider: "tidal",
+        albumProviderIds: ["alb-c"],
+        trackProviderIds: ["trk-c"],
+    }, "import-enrichment:batch-c");
+    assert.equal(batchC, batchB);
+    assert.equal(enrichPayload(batchB)?.fileIds?.length, 12);
+    assert.deepEqual(enrichPayload(batchB)?.albumProviderIds, ["alb-b", "alb-c"]);
+    assert.deepEqual(enrichPayload(batchB)?.trackProviderIds, ["trk-c"]);
+});
+
+test("coalesceQueuedEnrichImportedFiles collapses fragmented per-provider rows including albumVideoCover, preserves started/malformed rows, enforces cap, and is idempotent", async (t) => {
+    const queue = queueModule.CommandQueueManager;
+    const { appEvents, AppEvent } = await import("./app-events.js");
+
+    const sampleVideoCover = {
+        artistId: "artist-vc",
+        libraryId: 1,
+        albumId: "album-vc",
+        albumDir: "/music/Artist/VC",
+        libraryRoot: "/music",
+        storedVideoCover: null,
+        provider: "tidal",
+        providerAlbumId: "alb-vc",
+        releaseGroupMbid: "rg-vc",
+        releaseMbid: "rel-vc",
+    };
+    const sampleVideoCover2 = {
+        ...sampleVideoCover,
+        albumId: "album-vc-2",
+        albumDir: "/music/Artist/VC 2",
+        providerAlbumId: "alb-vc-2",
+        releaseGroupMbid: "rg-vc-2",
+        releaseMbid: "rel-vc-2",
+    };
+
+    // 4 fragmented tidal rows totaling 260 unique files (> 250 cap):
+    // row1 (1..100), row2 (95..200 -> +100 = 200), row3 (201..255 -> 55 won't fit row1, starts bucket 2), row4 (256..260 -> fits row1! 200+5=205)
+    const tidal1 = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+        title: "Tidal 1",
+        fileIds: Array.from({ length: 100 }, (_, i) => i + 1),
+        provider: "tidal",
+        albumProviderIds: ["t-alb-1"],
+        trackProviderIds: ["t-trk-1"],
+    }, "enrich:t1");
+    const tidal2 = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+        title: "Tidal 2",
+        fileIds: Array.from({ length: 106 }, (_, i) => 95 + i),
+        provider: "tidal",
+        albumProviderIds: ["t-alb-1", "t-alb-2"],
+        trackProviderIds: ["t-trk-2"],
+    }, "enrich:t2");
+    const tidal3 = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+        title: "Tidal 3",
+        fileIds: Array.from({ length: 55 }, (_, i) => 201 + i),
+        provider: "tidal",
+        albumProviderIds: ["t-alb-3"],
+        trackProviderIds: [],
+    }, "enrich:t3");
+    const tidal4 = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+        title: "Tidal 4",
+        fileIds: [256, 257, 258, 259, 260],
+        provider: "tidal",
+        albumProviderIds: ["t-alb-4"],
+        trackProviderIds: ["t-trk-4"],
+    }, "enrich:t4");
+
+    // 2 fragmented deezer rows -> collapse into 1 deezer survivor.
+    const deezer1 = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+        title: "Deezer 1",
+        fileIds: [501, 502],
+        provider: "deezer",
+        albumProviderIds: ["dz-1"],
+        trackProviderIds: [],
+    }, "enrich:d1");
+    const deezer2 = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+        title: "Deezer 2",
+        fileIds: [502, 503],
+        provider: "deezer",
+        albumProviderIds: ["dz-2"],
+        trackProviderIds: ["dz-trk-1"],
+    }, "enrich:d2");
+
+    // Legacy singular albumVideoCover rows for the same provider coalesce and deduplicate.
+    const videoCoverRow = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+        title: "Tidal Video Cover 1",
+        fileIds: [601, 602],
+        provider: "tidal",
+        albumProviderIds: ["t-vc"],
+        trackProviderIds: [],
+        albumVideoCover: sampleVideoCover,
+    }, "enrich:vc");
+    const videoCoverRow2 = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+        title: "Tidal Video Cover 2 (dup + new)",
+        fileIds: [602, 603],
+        provider: "tidal",
+        albumProviderIds: ["t-vc", "t-vc-2"],
+        trackProviderIds: [],
+        albumVideoCover: { ...sampleVideoCover },
+        albumVideoCovers: [sampleVideoCover2],
+    }, "enrich:vc2");
+    const startedRow = queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+        title: "Started Tidal",
+        fileIds: [701, 702],
+        provider: "tidal",
+        albumProviderIds: ["t-started"],
+        trackProviderIds: [],
+    }, "enrich:started");
+    claim(startedRow, "enrich-started-worker", new Date(), 60_000);
+
+    // Malformed rows that must never be touched:
+    const malformedShapeId = Number(dbModule.db.prepare(`
+        INSERT INTO commands (name, payload, priority, status, created_at, updated_at)
+        VALUES ('EnrichImportedFiles', '[]', 0, 'queued', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `).run().lastInsertRowid);
+    const malformedIdsId = Number(dbModule.db.prepare(`
+        INSERT INTO commands (name, payload, priority, status, created_at, updated_at)
+        VALUES ('EnrichImportedFiles', ?, 0, 'queued', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `).run(JSON.stringify({
+        title: "Bad IDs",
+        fileIds: [801, -5],
+        provider: "tidal",
+        albumProviderIds: [],
+        trackProviderIds: [],
+    })).lastInsertRowid);
+    const malformedVcId = Number(dbModule.db.prepare(`
+        INSERT INTO commands (name, payload, priority, status, created_at, updated_at)
+        VALUES ('EnrichImportedFiles', ?, 0, 'queued', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `).run(JSON.stringify({
+        title: "Bad VC",
+        fileIds: [802],
+        provider: "tidal",
+        albumProviderIds: [],
+        trackProviderIds: [],
+        albumVideoCover: { provider: "tidal" },
+    })).lastInsertRowid);
+
+    const updatedEvents: number[] = [];
+    let queueClearedEvents = 0;
+    const onUpdated = (event: { id: number }) => updatedEvents.push(event.id);
+    const onCleared = () => { queueClearedEvents += 1; };
+    appEvents.on(AppEvent.COMMAND_UPDATED, onUpdated);
+    appEvents.on(AppEvent.QUEUE_CLEARED, onCleared);
+
+    try {
+        const first = queue.coalesceQueuedEnrichImportedFiles();
+        // tidal: 6 rows (1..4 + vc + vc2) -> 2 (tidal1 absorbs tidal2, tidal4, vc, vc2 => 205+3=208 <= 250; tidal3 has 55)
+        // deezer: 2 -> 1 => collapsed: 5, survivors: 3
+        assert.deepEqual(first, { collapsed: 5, survivors: 3 });
+        assert.equal(queueClearedEvents, 1);
+        assert.deepEqual(updatedEvents.sort((a, b) => a - b), [tidal1, deezer1].sort((a, b) => a - b));
+
+        const enrichPayload = (id: number) => queue.get(id)?.payload as import("./command-bodies.js").EnrichImportedFilesCommand | undefined;
+        const sTidal1 = enrichPayload(tidal1);
+        const sTidal3 = enrichPayload(tidal3);
+        const sDeezer1 = enrichPayload(deezer1);
+        assert.ok(sTidal1 && sTidal3 && sDeezer1);
+        assert.equal(sTidal1.fileIds?.length, 208);
+        assert.deepEqual(sTidal1.albumProviderIds, ["t-alb-1", "t-alb-2", "t-alb-4", "t-vc", "t-vc-2"]);
+        assert.deepEqual(sTidal1.trackProviderIds, ["t-trk-1", "t-trk-2", "t-trk-4"]);
+        assert.equal(sTidal1.albumVideoCover, undefined);
+        assert.deepEqual(sTidal1.albumVideoCovers, [sampleVideoCover, sampleVideoCover2]);
+        assert.equal(sTidal3.fileIds?.length, 55);
+        assert.deepEqual(sTidal3.albumProviderIds, ["t-alb-3"]);
+        assert.deepEqual(sDeezer1.fileIds, [501, 502, 503]);
+        assert.deepEqual(sDeezer1.albumProviderIds, ["dz-1", "dz-2"]);
+        assert.deepEqual(sDeezer1.trackProviderIds, ["dz-trk-1"]);
+
+        for (const deletedId of [tidal2, tidal4, videoCoverRow, videoCoverRow2, deezer2]) {
+            assert.equal(queue.get(deletedId), null, `absorbed row #${deletedId} must be deleted`);
+        }
+
+        // Started and malformed rows remain untouched.
+        assert.equal(queue.get(startedRow)?.status, "started");
+        assert.deepEqual(enrichPayload(startedRow)?.fileIds, [701, 702]);
+        const rawMalformedShape = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(malformedShapeId) as { payload: string };
+        assert.equal(rawMalformedShape.payload, "[]");
+        const rawMalformedIds = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(malformedIdsId) as { payload: string };
+        assert.deepEqual(JSON.parse(rawMalformedIds.payload).fileIds, [801, -5]);
+        const rawMalformedVc = dbModule.db.prepare("SELECT payload FROM commands WHERE id = ?").get(malformedVcId) as { payload: string };
+        assert.deepEqual(JSON.parse(rawMalformedVc.payload).albumVideoCover, { provider: "tidal" });
+
+        // Second run is strictly idempotent and emits no events.
+        updatedEvents.length = 0;
+        queueClearedEvents = 0;
+        const second = queue.coalesceQueuedEnrichImportedFiles();
+        assert.deepEqual(second, { collapsed: 0, survivors: 3 });
+        assert.deepEqual(updatedEvents, []);
+        assert.equal(queueClearedEvents, 0);
+
+        // Complete startedRow so startup restart-recovery does not re-queue it
+        // into the already-collapsed tidal batch before the no-op check.
+        assert.equal(queue.complete(startedRow, "enrich-started-worker"), true);
+
+        // Executor startup calls coalesceQueuedEnrichImportedFiles() and logs only when collapsed > 0.
+        const { CommandExecutor } = await import("./command-executor.js");
+        const loop = t.mock.method(CommandExecutor as any, "loop", async () => {});
+        const logs: string[] = [];
+        const logMock = t.mock.method(console, "log", (...args: unknown[]) => {
+            logs.push(args.map(String).join(" "));
+        });
+        try {
+            await CommandExecutor.start();
+            assert.equal(loop.mock.callCount(), 1);
+            assert.equal(logs.some((line) => line.includes("Coalesced")), false, "startup must not log when collapsed === 0");
+            CommandExecutor.stop();
+
+            // Add 2 fragmented queued EnrichImportedFiles rows for apple_music and verify startup collapses & logs.
+            queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+                title: "AM 1",
+                fileIds: [901, 902],
+                provider: "apple_music",
+                albumProviderIds: ["am-1"],
+                trackProviderIds: [],
+            }, "enrich:startup-a");
+            queue.push(queueModule.CommandNames.EnrichImportedFiles, {
+                title: "AM 2",
+                fileIds: [902, 903],
+                provider: "apple_music",
+                albumProviderIds: ["am-2"],
+                trackProviderIds: [],
+            }, "enrich:startup-b");
+            logs.length = 0;
+            await CommandExecutor.start();
+            assert.equal(logs.some((line) => /Coalesced 1 queued EnrichImportedFiles/.test(line)), true);
+        } finally {
+            CommandExecutor.stop();
+            logMock.mock.restore();
+        }
+    } finally {
+        appEvents.off(AppEvent.COMMAND_UPDATED, onUpdated);
+        appEvents.off(AppEvent.QUEUE_CLEARED, onCleared);
+    }
+});

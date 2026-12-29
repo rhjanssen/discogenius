@@ -4,7 +4,16 @@ import { withSqliteWriteGate } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
 import { materializeMediaCoverToFile } from "../metadata/media-cover-materialization.js";
 import { resolveArtistArtwork, type MediaCoverSidecarSyncResult } from "../metadata/media-cover-service.js";
-import { ARTIST_BACKGROUND_NAME, LibraryFilesService, readLibraryFileStat } from "./library-files.js";
+import { ARTIST_BACKGROUND_NAME, LibraryFilesService } from "./library-files.js";
+
+async function fileExists(filePath: string): Promise<boolean> {
+    try {
+        await fs.promises.access(filePath);
+        return true;
+    } catch {
+        return false;
+    }
+}
 
 /** The portrait and the wide background, at full resolution, in the artist's folder. */
 export async function saveArtistPictures(options: {
@@ -24,7 +33,7 @@ export async function saveArtistPictures(options: {
         const filePath = path.join(artistDir, name);
         try {
             let outcome: MediaCoverSidecarSyncResult = "unchanged";
-            if (!options.missingOnly || !fs.existsSync(filePath)) {
+            if (!options.missingOnly || !(await fileExists(filePath))) {
                 await resolveArtistArtwork({ artistMbid, preferredCoverTypes: coverTypes });
                 outcome = await materializeMediaCoverToFile({
                     libraryRoot,
@@ -36,7 +45,7 @@ export async function saveArtistPictures(options: {
             }
             if (outcome === "written") result.written++;
             else result.unchanged++;
-            if (!fs.existsSync(filePath)) continue;
+            if (!(await fileExists(filePath))) continue;
             const file = {
                 artistId,
                 filePath,
@@ -47,8 +56,8 @@ export async function saveArtistPictures(options: {
                 canonicalArtistMbid: artistMbid,
             };
             if (LibraryFilesService.findUnchangedTrackedAssetId(file) != null) continue;
-            const fileStat = await readLibraryFileStat(filePath);
-            await withSqliteWriteGate(() => LibraryFilesService.upsertLibraryFile({ ...file, fileStat }), "artist-pictures:file");
+            const prepared = await LibraryFilesService.prepareTrackedAssetWrite(file);
+            await withSqliteWriteGate(() => LibraryFilesService.upsertLibraryFile({ ...file, ...prepared }), "artist-pictures:file");
         } catch (error) {
             result.failed++;
             console.warn(`[ArtistPictures] Could not save ${filePath}:`, error);

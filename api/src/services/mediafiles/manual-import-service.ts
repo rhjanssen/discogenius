@@ -2,10 +2,6 @@ import { settleImportedRecordings } from "./unmonitored-file-settlement.js";
 import { withSqliteWriteGate } from "../../database.js";
 import fs from "fs";
 import path from "path";
-import {
-    updateAlbumDownloadStatus,
-    updateArtistDownloadStatusFromMedia,
-} from "../download/download-state.js";
 import { loadArtistMetadataIdentity } from "../music/managed-artists.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import { normalizeResolvedPath } from "./path-utils.js";
@@ -279,36 +275,8 @@ export class ManualImportService {
                             continue;
                         }
                     } else {
-                        try {
-                            trackData = await provider.getTrack(item.providerId);
-                        } catch (e: any) {
-                            console.warn(`[Bulk Import] getTrack(${item.providerId}) failed: ${e.message}. Trying getAlbumTracks...`);
-                            try {
-                                const tracks = await provider.getAlbumTracks(item.providerId);
-
-                                let bestTrack = tracks.length > 0 ? tracks[0] : null;
-                                const lowerFilename = file.filename.toLowerCase();
-                                for (const t of tracks) {
-                                    if (lowerFilename.includes(t.title.toLowerCase()) ||
-                                        lowerFilename.includes(` ${t.trackNumber} `) ||
-                                        lowerFilename.startsWith(`${t.trackNumber} -`) ||
-                                        lowerFilename.startsWith(`0${t.trackNumber}`)) {
-                                        bestTrack = t;
-                                        break;
-                                    }
-                                }
-
-                                if (bestTrack) {
-                                    trackData = await provider.getTrack(bestTrack.providerId);
-                                    console.log(`[Bulk Import] Resolved album ${item.providerId} to track ${bestTrack.providerId} for file ${file.filename}`);
-                                } else {
-                                    throw new Error("No tracks found in album");
-                                }
-                            } catch (e2: any) {
-                                console.error(`[Bulk Import] Could not resolve album ${item.providerId} for file ${file.filename}`, e2);
-                                continue;
-                            }
-                        }
+                        console.warn(`[Bulk Import] Could not resolve canonical track ${item.providerId} for file ${file.filename}`);
+                        continue;
                     }
                 }
                 if (!trackData) continue;
@@ -368,7 +336,7 @@ export class ManualImportService {
                 const albumRow = albumId ? db.prepare(`
                     SELECT release_group.mbid AS mb_release_group_id,
                            canonical_release.mbid AS mbid,
-                           COALESCE(canonical_release.date, pi.release_date) AS release_date,
+                           canonical_release.date AS release_date,
                            pi.version,
                            pi.explicit,
                            canonical_release.media_count AS num_volumes
@@ -574,7 +542,7 @@ export class ManualImportService {
         const audioDirMappings = new Map<string, ImportedDirectoryMapping>();
         const videoInsertedIds: number[] = [];
         const videoDirMappings = new Map<string, ImportedDirectoryMapping>();
-        const statusUpdates: Array<{ albumId: string | null; providerId: string; providerBacked: boolean }> = [];
+        let imported = 0;
         // Requested item id -> the TrackFiles row it actually created.
         const importedFileIds: Record<string, number> = {};
 
@@ -930,11 +898,7 @@ export class ManualImportService {
                 mapping.files.set(c.file.file_path, libraryFileId);
                 targetMappings.set(oldDir, mapping);
 
-                statusUpdates.push({
-                    albumId: c.albumId,
-                    providerId: c.providerId,
-                    providerBacked: !c.canonicalRecordingId,
-                });
+                imported += 1;
             }
         })(), "manual-import:rows");
 
@@ -943,21 +907,7 @@ export class ManualImportService {
         // succeed so a failed write remains explicitly retryable.
         await options?.onImportedFiles?.(importedFileIds);
 
-        // ── Phase 3: Post-commit cache refresh + finalization ────────────
-        for (const su of statusUpdates) {
-            try {
-                await withSqliteWriteGate(() => {
-                    if (su.albumId) {
-                        updateAlbumDownloadStatus(su.albumId);
-                    } else if (su.providerBacked) {
-                        // Scope to the active provider — an unscoped provider_id can
-                        // collide with another provider's resource.
-                        updateArtistDownloadStatusFromMedia(su.providerId, provider.id);
-                    }
-                }, "manual-import:status");
-            } catch { /* best-effort */ }
-        }
-
+        // ── Phase 3: Post-commit finalization ───────────────────────────
         if (audioInsertedIds.length > 0) {
             await finalizeImportedDirectories({
                 importedFileIds: audioInsertedIds,
@@ -998,8 +948,6 @@ export class ManualImportService {
                 }
             }
         }
-
-        const imported = statusUpdates.length;
 
         // The operation result must agree with what the summary claims and with what
         // was actually submitted. Any disagreement means a caller would attach
