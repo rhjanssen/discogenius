@@ -1,11 +1,11 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { Button, Link, ProgressBar, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { Dismiss20Regular, MusicNote224Regular } from "@fluentui/react-icons";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { CoverThumb } from "@/components/ui/CoverThumb";
-import { NextButton, PlayPauseButton, PlayerTime, PreviousButton } from "@/components/ui/PlayerControls";
+import { NextButton, PlayPauseButton, PlayerTime, PreviousButton, VolumeControl } from "@/components/ui/PlayerControls";
 import { SeekBar } from "@/components/ui/SeekBar";
 import { playerHeightCssVariable } from "@/components/ui/sharedLayoutStyles";
 import { useAudioPlayback } from "@/hooks/useAudioPlayback";
@@ -26,6 +26,38 @@ import { Lyrics, UpNext } from "./playerIcons";
 
 /** Further into a song, "previous" starts it over, as in other players. */
 const RESTART_AFTER_SECONDS = 3;
+const SEEK_STEP_SECONDS = 5;
+
+const IGNORED_SHORTCUT_TARGET = [
+  "input",
+  "textarea",
+  "select",
+  "[contenteditable]:not([contenteditable='false'])",
+  "button",
+  "a",
+  "summary",
+  "[role='button']",
+  "[role='link']",
+  "[role='slider']",
+  "[role='menuitem']",
+  "[role='menuitemcheckbox']",
+  "[role='menuitemradio']",
+  "[role='option']",
+  "[role='tab']",
+  "[role='checkbox']",
+  "[role='switch']",
+  "[role='radio']",
+  "[role='combobox']",
+  "[role='listbox']",
+  "[role='spinbutton']",
+  "[role='textbox']",
+].join(",");
+
+function isIgnoredShortcutElement(node: EventTarget | null): boolean {
+  if (!(node instanceof Element)) return false;
+  if ((node as HTMLElement).isContentEditable) return true;
+  return Boolean(node.closest(IGNORED_SHORTCUT_TARGET));
+}
 
 const useStyles = makeStyles({
   root: {
@@ -164,6 +196,76 @@ export function PlayerBar({ track, src, hlsSrc, file, upNext, onPlay, onPrevious
     };
   }, [goBack, onNext]);
 
+  const shortcutsRef = useRef({
+    toggle: playback.toggle,
+    toggleMute: playback.toggleMute,
+    seek,
+    currentTime,
+    goBack,
+    onNext,
+  });
+  useEffect(() => {
+    shortcutsRef.current = {
+      toggle: playback.toggle,
+      toggleMute: playback.toggleMute,
+      seek,
+      currentTime,
+      goBack,
+      onNext,
+    };
+  });
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isIgnoredShortcutElement(event.target) || isIgnoredShortcutElement(document.activeElement)) return;
+
+      const actions = shortcutsRef.current;
+
+      if ((event.key === " " || event.code === "Space") && !event.shiftKey) {
+        if (event.repeat) return;
+        event.preventDefault();
+        actions.toggle();
+        return;
+      }
+
+      if (event.key === "m" || event.key === "M") {
+        if (event.repeat) return;
+        event.preventDefault();
+        actions.toggleMute();
+        return;
+      }
+
+      if (event.key === "ArrowLeft" && !event.shiftKey) {
+        event.preventDefault();
+        actions.seek(actions.currentTime - SEEK_STEP_SECONDS);
+        return;
+      }
+
+      if (event.key === "ArrowRight" && !event.shiftKey) {
+        event.preventDefault();
+        actions.seek(actions.currentTime + SEEK_STEP_SECONDS);
+        return;
+      }
+
+      if (event.shiftKey && !event.repeat && (event.key === "N" || event.key === "n")) {
+        if (!actions.onNext) return;
+        event.preventDefault();
+        actions.onNext();
+        return;
+      }
+
+      if (event.shiftKey && !event.repeat && (event.key === "P" || event.key === "p")) {
+        event.preventDefault();
+        actions.goBack();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   const cover = (
     <CoverThumb
       src={coverUrl}
@@ -218,6 +320,7 @@ export function PlayerBar({ track, src, hlsSrc, file, upNext, onPlay, onPrevious
             <PlayerTime seconds={duration} />
           </div>
           <div className={styles.actions}>
+            <VolumeControl playback={playback} compact />
             <AppTooltip content="Lyrics" relationship="label">
               <Button appearance="subtle" icon={<Lyrics />} onClick={() => show("lyrics")} aria-label="Lyrics" />
             </AppTooltip>
