@@ -15,7 +15,7 @@ export function buildTrackFileCompletionExistsPredicate(
 ): string {
   return `
     EXISTS (
-      SELECT 1 FROM TrackFiles ${aliasPrefix} INDEXED BY idx_track_files_library_track
+      SELECT 1 FROM TrackFiles ${aliasPrefix} INDEXED BY idx_track_files_audio_completion
       WHERE ${aliasPrefix}.library_id = ${libraryIdExpression}
         AND ${aliasPrefix}.track_id = ${trackIdExpression}
         AND ${aliasPrefix}.file_class = 'audio'

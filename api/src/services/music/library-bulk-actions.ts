@@ -4,7 +4,6 @@ import { applyArtistMonitoringState, queueArtistMonitoringIntake } from "./artis
 import {
     invalidateArtistDownloadStatus,
     invalidateReleaseGroupDownloadStatus,
-    updateArtistDownloadStatus,
 } from "../download/download-state.js";
 import {CommandNames} from "../commands/command-names.js";
 import {CommandQueueManager} from "../commands/command-queue-manager.js";
@@ -105,12 +104,6 @@ function makeSummary(entity: LibraryBulkEntity, action: LibraryBulkAction, ids: 
 
 function fetchRows(query: string, params: string[]): EntityRow[] {
     return db.prepare(query).all(...params) as EntityRow[];
-}
-
-function refreshArtists(artistIds: string[]) {
-    for (const artistId of uniqueIds(artistIds)) {
-        updateArtistDownloadStatus(artistId);
-    }
 }
 
 function canonicalRowsByRequestedId(rows: EntityRow[], requestedIds: string[]): Map<string, EntityRow> {
@@ -452,7 +445,6 @@ export class LibraryBulkActionService {
         for (const releaseGroupMbid of albumRows.map((row) => String(row.id))) {
             invalidateReleaseGroupDownloadStatus(releaseGroupMbid);
         }
-        refreshArtists(foundIds);
 
         if (monitored) {
             for (const row of rows) {

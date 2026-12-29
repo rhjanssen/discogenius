@@ -41,7 +41,6 @@ import {
     invalidateArtistDownloadStatus,
     invalidateMediaDownloadState,
     invalidateReleaseGroupDownloadStatus,
-    updateAlbumDownloadStatus,
 } from './download-state.js';
 import {
     describeSqliteWriter,
@@ -2562,9 +2561,6 @@ export class DownloadProcessor {
                                 `Treating as complete.`
                             );
                         }
-
-                        // Mark undownloadable tracks so the queue doesn't re-queue endlessly
-                        await withSqliteWriteGate(() => updateAlbumDownloadStatus(String(payload.releaseGroupMbid || providerId)), 'download:album-status');
 
                         const completed = await this.completeAttempt(job.id, workerId);
                         if (!completed) return;

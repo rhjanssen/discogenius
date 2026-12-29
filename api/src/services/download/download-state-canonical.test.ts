@@ -447,6 +447,6 @@ test("completion lookups use the library-and-track covering index", () => {
   `).all() as Array<{ detail: string }>;
   const details = plan.map((row) => row.detail).join("\n");
 
-  assert.match(details, /USING INDEX idx_track_files_library_track/);
+  assert.match(details, /USING COVERING INDEX idx_track_files_audio_completion/);
   assert.doesNotMatch(details, /SCAN plan_file/);
 });

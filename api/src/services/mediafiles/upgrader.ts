@@ -3,7 +3,6 @@ import { db } from "../../database.js";
 import { Config } from "../config/config.js";
 import {CommandNames} from "../commands/command-names.js";
 import { type DownloadTrackOffer } from "../commands/command-bodies.js";
-import { updateAlbumDownloadStatus } from "../download/download-state.js";
 import { downloadProcessor } from "../download/download-processor.js";
 import { DownloadWaitQueue, isSpatialQualityOrOffer } from "../download/download-wait-queue.js";
 import { buildStreamingMediaUrl } from "../download/download-routing.js";
@@ -1390,8 +1389,6 @@ export class UpgraderService {
                         continue;
                     }
                 }
-
-                updateAlbumDownloadStatus(target.albumId);
 
                 DownloadWaitQueue.enqueue({
                     refKey: target.albumId,

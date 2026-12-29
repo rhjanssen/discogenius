@@ -463,142 +463,72 @@ export function getArtistDownloadStats(artistId: string | number): ArtistDownloa
   return getArtistDownloadStatsMap([artistId]).get(String(artistId)) ?? toArtistStats(String(artistId), 0, 0);
 }
 
-export function updateAlbumDownloadStatus(albumId: string): void {
-  if (!albumId) return;
-  invalidateAlbumDownloadStatus(albumId);
-  updateArtistDownloadStatusFromAlbum(albumId);
-}
-
-export function updateArtistDownloadStatus(artistId: string): void {
-  if (!artistId) return;
-  invalidateArtistDownloadStatus(artistId);
-}
-
-export function updateArtistDownloadStatusFromAlbum(albumId: string): void {
-  if (!albumId) return;
-
-  invalidateAlbumDownloadStatus(albumId);
-
-  const canonicalArtistIds = db.prepare(`
-    SELECT DISTINCT CAST(a.id AS TEXT) AS artist_id
-    FROM Albums rg
-    LEFT JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid
-    WHERE rg.mbid = ?
-  `).all(albumId) as Array<{ artist_id: string | null }>;
-
-  for (const row of canonicalArtistIds) {
-    if (row.artist_id) {
-      invalidateArtistDownloadStatus(String(row.artist_id));
-    }
-  }
-}
-
-export function updateArtistDownloadStatusFromMedia(mediaId: string, provider?: string | null): void {
-  if (!mediaId) return;
-
-  invalidateMediaDownloadState(mediaId);
-
-  const canonicalRows = db.prepare(`
-    SELECT DISTINCT
-      CAST(a.id AS TEXT) AS artist_id,
-      rg.mbid AS release_group_mbid
-    FROM ProviderItems pi
-    JOIN ProviderEditionMembers member ON member.member_item_id = pi.id
-    JOIN ProviderTrackMatches track_match
-      ON track_match.provider_edition_member_id = member.id
-     AND track_match.match_state = 'accepted'
-     AND track_match.track_id IS NOT NULL
-    JOIN Tracks track ON track.id = track_match.track_id
-    JOIN AlbumEditions release ON release.id = track.album_edition_id
-    JOIN Albums rg ON rg.id = release.release_group_id
-    LEFT JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid
-    WHERE pi.provider_id = CAST(? AS TEXT)
-      AND pi.entity_type = 'track'
-      AND (? IS NULL OR pi.provider = ?)
-    UNION
-    SELECT DISTINCT
-      CAST(a.id AS TEXT) AS artist_id,
-      NULL AS release_group_mbid
-    FROM ProviderItems pi
-    JOIN ProviderVideoMatches video_match
-      ON video_match.provider_video_item_id = pi.id
-     AND video_match.match_state = 'accepted'
-    JOIN Recordings recording ON recording.id = video_match.recording_id
-    LEFT JOIN ArtistMetadata a ON a.mbid = recording.artist_mbid
-    WHERE pi.provider_id = CAST(? AS TEXT)
-      AND pi.entity_type = 'video'
-      AND (? IS NULL OR pi.provider = ?)
-    UNION
-    SELECT DISTINCT
-      CAST(a.id AS TEXT) AS artist_id,
-      release_group.mbid AS release_group_mbid
-    FROM Tracks track
-    JOIN AlbumEditions release ON release.mbid = track.release_mbid
-    JOIN Albums release_group ON release_group.mbid = release.release_group_mbid
-    LEFT JOIN ArtistMetadata a ON a.mbid = release_group.artist_mbid
-    WHERE track.mbid = ?
-       OR track.recording_mbid = ?
-    UNION
-    SELECT DISTINCT
-      CAST(a.id AS TEXT) AS artist_id,
-      NULL AS release_group_mbid
-    FROM Recordings recording
-    LEFT JOIN ArtistMetadata a ON a.mbid = recording.artist_mbid
-    WHERE recording.mbid = ?
-       OR recording.id = ?
-  `).all(
-    mediaId,
-    provider || null,
-    provider || null,
-    mediaId,
-    provider || null,
-    provider || null,
-    mediaId,
-    mediaId,
-    mediaId,
-    mediaId,
-  ) as Array<{
-    artist_id?: string | null;
-    release_group_mbid?: string | null;
-  }>;
-
-  for (const row of canonicalRows) {
-    if (row.release_group_mbid) {
-      invalidateReleaseGroupDownloadStatus(String(row.release_group_mbid));
-    }
-    if (row.artist_id) {
-      invalidateArtistDownloadStatus(String(row.artist_id));
-    }
-  }
-}
-
 export function getAlbumLocalQualitiesMap(
   releaseGroupMbids: Array<string | number>,
+  releaseGroupIdByMbid?: ReadonlyMap<string, number>,
 ): Map<string, { majorityQuality: string | null; localQualities: string[] }> {
   const ids = uniqueIds(releaseGroupMbids);
   const result = new Map<string, { majorityQuality: string | null; localQualities: string[] }>();
   if (ids.length === 0) return result;
 
-  const placeholders = ids.map(() => "?").join(", ");
-  const rows = db.prepare(`
-    SELECT
-      tf.canonical_release_group_mbid AS release_group_mbid,
-      tf.quality,
-      COUNT(*) AS file_count
-    FROM TrackFiles tf
-    WHERE tf.canonical_release_group_mbid IN (${placeholders})
-      AND tf.file_type = 'track'
-      AND tf.quality IS NOT NULL
-      AND TRIM(tf.quality) != ''
-    GROUP BY tf.canonical_release_group_mbid, tf.quality
-    ORDER BY tf.canonical_release_group_mbid, file_count DESC
-  `).all(...ids) as Array<{ release_group_mbid: string; quality: string; file_count: number }>;
-
   const grouped = new Map<string, Array<{ quality: string; count: number }>>();
-  for (const row of rows) {
-    const list = grouped.get(row.release_group_mbid) || [];
-    list.push({ quality: row.quality, count: row.file_count });
-    grouped.set(row.release_group_mbid, list);
+  const resolvedIdToMbid = new Map<number, string>();
+  const unresolvedMbids: string[] = [];
+  for (const mbid of ids) {
+    const integerId = releaseGroupIdByMbid?.get(mbid);
+    if (integerId != null && Number.isInteger(integerId) && integerId > 0) {
+      resolvedIdToMbid.set(integerId, mbid);
+    } else {
+      unresolvedMbids.push(mbid);
+    }
+  }
+
+  if (resolvedIdToMbid.size > 0) {
+    const integerIds = Array.from(resolvedIdToMbid.keys());
+    const rows = db.prepare(`
+      SELECT
+        tf.release_group_id,
+        tf.quality,
+        COUNT(*) AS file_count
+      FROM json_each(?) target
+      CROSS JOIN TrackFiles tf ON tf.release_group_id = target.value
+      WHERE tf.file_class = 'audio'
+        AND tf.quality IS NOT NULL
+        AND TRIM(tf.quality) != ''
+      GROUP BY tf.release_group_id, tf.quality
+      ORDER BY tf.release_group_id, file_count DESC
+    `).all(jsonList(integerIds)) as Array<{ release_group_id: number; quality: string; file_count: number }>;
+
+    for (const row of rows) {
+      const mbid = resolvedIdToMbid.get(Number(row.release_group_id));
+      if (!mbid) continue;
+      const list = grouped.get(mbid) || [];
+      list.push({ quality: row.quality, count: row.file_count });
+      grouped.set(mbid, list);
+    }
+  }
+
+  if (unresolvedMbids.length > 0) {
+    const rows = db.prepare(`
+      SELECT
+        album.mbid AS release_group_mbid,
+        tf.quality,
+        COUNT(*) AS file_count
+      FROM json_each(?) target
+      CROSS JOIN Albums album ON album.mbid = target.value
+      CROSS JOIN TrackFiles tf ON tf.release_group_id = album.id
+      WHERE tf.file_class = 'audio'
+        AND tf.quality IS NOT NULL
+        AND TRIM(tf.quality) != ''
+      GROUP BY album.id, tf.quality
+      ORDER BY album.id, file_count DESC
+    `).all(jsonList(unresolvedMbids)) as Array<{ release_group_mbid: string; quality: string; file_count: number }>;
+
+    for (const row of rows) {
+      const list = grouped.get(row.release_group_mbid) || [];
+      list.push({ quality: row.quality, count: row.file_count });
+      grouped.set(row.release_group_mbid, list);
+    }
   }
 
   for (const mbid of ids) {

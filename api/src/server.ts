@@ -58,6 +58,7 @@ import { readIntEnv } from "./utils/env.js";
 import { ArtistTopTrackService } from "./services/music/artist-top-track-service.js";
 import { CommandTrigger } from "./services/commands/command-trigger.js";
 import { FileMutationJournal } from "./services/mediafiles/file-mutation-journal.js";
+import { flushMediaServerNotifications } from "./services/media-servers/library-changes.js";
 
 function initializeAuthEnvironment() {
   // DB-driven config, no local config.toml generation needed
@@ -458,6 +459,12 @@ async function shutdown(signal: string) {
     await CommandWorkerPool.stop({ drain: true });
   } catch (error) {
     console.warn("[APP] Failed to stop command worker pool during shutdown:", error);
+  }
+
+  try {
+    await flushMediaServerNotifications();
+  } catch (error) {
+    console.warn("[APP] Failed to flush media server notifications during shutdown:", error);
   }
 
   // After the writers are gone, so the final checkpoint on close has no one to

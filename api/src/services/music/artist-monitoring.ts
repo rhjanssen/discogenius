@@ -4,7 +4,7 @@ import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { invalidateReleaseGroupDownloadStatus, updateArtistDownloadStatus } from "../download/download-state.js";
+import { invalidateReleaseGroupDownloadStatus } from "../download/download-state.js";
 import {
     addArtistToLibraries,
     isArtistLibraryMonitored,
@@ -96,8 +96,6 @@ function isVariousArtists(artistId: string): boolean {
 function refreshArtistProgress(artistMbid: string) {
     const releaseGroupMbids = db.prepare(ARTIST_ALBUM_MBIDS_SQL).pluck().all(artistMbid, 1, artistMbid) as string[];
     for (const mbid of releaseGroupMbids) invalidateReleaseGroupDownloadStatus(mbid);
-
-    updateArtistDownloadStatus(artistMbid);
 }
 
 export function applyArtistMonitoringState(artistId: string, monitored: boolean, libraryIds?: number[]) {
