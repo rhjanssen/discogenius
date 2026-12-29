@@ -332,4 +332,18 @@ describe("MediaServersSettingsSection", () => {
     expect(await screen.findByText("Making Movies")).toBeInTheDocument();
     expect(screen.getByText(/split.*manually in Plex|manual.*Plex/i)).toBeInTheDocument();
   });
+
+  it("renders accessible playlist sync help popovers for Plex and Jellyfin", async () => {
+    fireEvent.click(await screen.findByRole("switch", { name: /Update Plex/ }));
+    const plexHelp = await screen.findByRole("button", { name: "About Plex playlist sync" });
+    fireEvent.click(plexHelp);
+    expect(await screen.findByText(/Discogenius-managed playlists in Plex/i)).toBeInTheDocument();
+    expect(screen.getByText(/user-created playlists/i)).toBeInTheDocument();
+    fireEvent.click(plexHelp);
+
+    fireEvent.click(screen.getByRole("switch", { name: /Update Jellyfin/ }));
+    const jellyfinHelp = await screen.findByRole("button", { name: "About Jellyfin playlist sync" });
+    fireEvent.click(jellyfinHelp);
+    expect(await screen.findByText(/Discogenius-managed playlists in Jellyfin/i)).toBeInTheDocument();
+  });
 });
