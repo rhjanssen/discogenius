@@ -29,7 +29,7 @@ const HEAVY_READS: ReadonlySet<ReadName> = new Set([
   "editionReleaseGroups",
 ]);
 /** These look at every file of a library or an artist, which takes minutes on a hard disk. */
-const LONG_READS: ReadonlySet<ReadName> = new Set(["unmonitoredFiles", "renameActions", "derivativeSourceFiles"]);
+const LONG_READS: ReadonlySet<ReadName> = new Set(["unmonitoredFiles", "renameActions"]);
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void };
 type ReadWorker = { thread: Worker; pending: Map<number, Pending> };

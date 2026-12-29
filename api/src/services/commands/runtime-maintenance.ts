@@ -4,16 +4,12 @@ import os from "os";
 import path from "path";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { invalidateAllDownloadState } from "../download/download-state.js";
-import { Config } from "../config/config.js";
 import { listAllowedStagingRoots, LIBRARY_STAGING_DIR_NAME } from "../download/download-routing.js";
 import { pruneReservedUnmappedFiles } from "../mediafiles/library-scan-root-review.js";
 import { emptyExpiredRecycleBins } from "../mediafiles/recycle-bin.js";
 import { releaseUnconfirmedDownloadUnavailability, pruneStaleOfferBugs } from "../download/offer-availability.js";
 import { DownloadWaitQueue } from "../download/download-wait-queue.js";
 import { LibraryFilesService, removeEmptyParents } from "../mediafiles/library-files.js";
-import { resolveLibraryRootPath } from "../mediafiles/library-paths.js";
-import { resolvedPathIsInsideRoot } from "../mediafiles/path-utils.js";
-import { deriveVideoQuality } from "../mediafiles/audioUtils.js";
 import { ArtistStatisticsService } from "../music/artist-statistics-service.js";
 import { buildLibraryArtistMonitoredExistsSql } from "../music/managed-artists.js";
 import { MusicBrainzArtistCreditService } from "../metadata/musicbrainz-artist-credit-service.js";
@@ -30,10 +26,6 @@ export interface RuntimeMaintenanceSummary {
   orphanDownloadFoldersRemoved: number;
   /** Aged discogenius-* scratch dirs removed from the OS temp folder */
   staleTempDirsRemoved: number;
-  /** Video files whose quality tag was corrected from stored dimensions */
-  videoQualitiesCorrected: number;
-  /** TrackFiles rows whose library_root label ('music'/'spatial'/'videos') was repaired to its filesystem path */
-  libraryRootsRepaired?: number;
   /** Video MediaCover folders relocated after recording merges */
   videoCoverFoldersRelocated: number;
   /** Files deleted because they belong to unmonitored albums/editions */
@@ -277,132 +269,6 @@ export function pruneStaleTempDirectories(maxAgeMs = 6 * 60 * 60 * 1000): number
   return removed;
 }
 
-type MaintenanceLoopOptions = {
-  isCancelled?: () => boolean;
-  isTimedOut?: () => boolean;
-  yieldToEventLoop?: () => Promise<void>;
-};
-
-async function runBoundedMaintenanceWrites<T>(
-  items: readonly T[],
-  apply: (item: T) => number,
-  label: string,
-  options?: MaintenanceLoopOptions,
-  chunkSize = 50,
-): Promise<{ changed: number; timedOut: boolean }> {
-  const yieldFn = options?.yieldToEventLoop ?? (() => new Promise<void>((resolve) => setImmediate(resolve)));
-  let changed = 0;
-  for (let i = 0; i < items.length; i += chunkSize) {
-    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
-    if (options?.isTimedOut?.()) return { changed, timedOut: true };
-    const chunk = items.slice(i, i + chunkSize);
-    changed += await withSqliteWriteGate(() => db.transaction(() => {
-      let chunkChanges = 0;
-      for (const item of chunk) chunkChanges += apply(item);
-      return chunkChanges;
-    })(), label);
-    await yieldFn();
-  }
-  return { changed, timedOut: false };
-}
-
-/** Re-tag on-disk videos whose quality drifted from stored width/height. */
-export async function correctVideoQualitiesFromDimensions(options?: MaintenanceLoopOptions): Promise<number> {
-  const rows = db.prepare(`
-    SELECT id, quality, width, height
-    FROM TrackFiles
-    WHERE file_type = 'video'
-      AND width IS NOT NULL
-      AND height IS NOT NULL
-      AND width > 0
-      AND height > 0
-  `).all() as Array<{ id: number; quality: string | null; width: number; height: number }>;
-
-  const update = db.prepare("UPDATE TrackFiles SET quality = @derived WHERE id = @id AND quality IS @quality");
-  const corrections = rows.flatMap((row) => {
-    const derived = deriveVideoQuality({ width: row.width, height: row.height });
-    const current = String(row.quality || "").trim().toUpperCase();
-    return derived && derived !== current ? [{ id: row.id, quality: row.quality, derived }] : [];
-  });
-  return (await runBoundedMaintenanceWrites(corrections, (correction) => update.run(correction).changes, "housekeeping:video-quality", options)).changed;
-}
-
-function resolveContainingRootForRepair(
-  row: { file_path: string; library_root: string; linked_root_path: string | null },
-  fallbackRoots: readonly string[],
-): string | null {
-  if (!row.file_path || !path.isAbsolute(row.file_path)) return null;
-
-  const linkedRoot = String(row.linked_root_path || "").trim();
-  if (linkedRoot && path.isAbsolute(linkedRoot) && resolvedPathIsInsideRoot(row.file_path, linkedRoot)) {
-    return linkedRoot;
-  }
-
-  const labelRoot = resolveLibraryRootPath(row.library_root, row.file_path);
-  if (labelRoot && path.isAbsolute(labelRoot) && resolvedPathIsInsideRoot(row.file_path, labelRoot)) {
-    return labelRoot;
-  }
-
-  for (const candidate of fallbackRoots) {
-    if (resolvedPathIsInsideRoot(row.file_path, candidate)) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
-function relativePathInsideRoot(filePath: string, rootPath: string): string | null {
-  const rawRelative = path.relative(rootPath, filePath);
-  if (
-    rawRelative
-    && rawRelative !== ".."
-    && !rawRelative.startsWith(`..${path.sep}`)
-    && !path.isAbsolute(rawRelative)
-  ) {
-    return rawRelative;
-  }
-  const resolvedRootSegments = path.resolve(rootPath).replace(/[\\/]+$/, "").split(path.sep);
-  const resolvedFileSegments = path.resolve(filePath).split(path.sep);
-  if (resolvedFileSegments.length <= resolvedRootSegments.length) return null;
-  return resolvedFileSegments.slice(resolvedRootSegments.length).join(path.sep) || null;
-}
-
-/**
- * Repair TrackFiles rows whose library_root stored a root key label
- * ('music', 'spatial', 'videos') instead of the configured filesystem path.
- */
-export async function repairTrackFileLibraryRootLabels(options?: MaintenanceLoopOptions): Promise<number> {
-  const rows = db.prepare(`
-    SELECT tf.id, tf.library_id, tf.file_path, tf.library_root, l.root_path AS linked_root_path
-    FROM TrackFiles tf
-    LEFT JOIN Libraries l ON l.id = tf.library_id
-    WHERE tf.library_root IN ('music', 'spatial', 'videos')
-  `).all() as Array<{ id: number; library_id: number | null; file_path: string; library_root: string; linked_root_path: string | null }>;
-  if (rows.length === 0) return 0;
-
-  const fallbackRoots = Array.from(new Set(
-    [
-      ...(db.prepare("SELECT root_path FROM Libraries WHERE root_path IS NOT NULL").all() as Array<{ root_path: string }>)
-        .map((r) => String(r.root_path || "").trim()),
-      Config.getMusicPath(),
-      Config.getSpatialPath(),
-      Config.getVideoPath(),
-    ].filter((candidate): candidate is string => Boolean(candidate) && path.isAbsolute(candidate)),
-  )).sort((a, b) => b.length - a.length);
-
-  const update = db.prepare(`
-    UPDATE TrackFiles
-    SET library_root = @root, relative_path = @relativePath
-    WHERE id = @id AND file_path = @file_path AND library_root = @library_root AND library_id IS @library_id
-  `);
-  const repairs = rows.flatMap((row) => {
-    const root = resolveContainingRootForRepair(row, fallbackRoots);
-    const relativePath = root && relativePathInsideRoot(row.file_path, root);
-    return relativePath ? [{ ...row, root, relativePath }] : [];
-  });
-  return (await runBoundedMaintenanceWrites(repairs, (repair) => update.run(repair).changes, "housekeeping:library-roots", options)).changed;
-}
-
 export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions): Promise<RuntimeMaintenanceSummary> {
   const summary: RuntimeMaintenanceSummary = {
     duplicateLibraryFilesRemoved: 0,
@@ -411,8 +277,6 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
     historyJobsPruned: 0,
     orphanDownloadFoldersRemoved: 0,
     staleTempDirsRemoved: 0,
-    videoQualitiesCorrected: 0,
-    libraryRootsRepaired: 0,
     videoCoverFoldersRelocated: 0,
     unmonitoredFilesRemoved: 0,
     catalogPlansPruned: 0,
@@ -515,18 +379,6 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   await yieldFn();
   reportProgress(52, "Emptying expired recycle bins");
   await emptyExpiredRecycleBins(Date.now(), loopOptions);
-
-  // Step 5: Correct video qualities
-  if (isTimedOut()) { summary.timedOut = true; return summary; }
-  checkCancelled();
-  await yieldFn();
-  reportProgress(55, "Correcting video qualities");
-  summary.videoQualitiesCorrected = await correctVideoQualitiesFromDimensions(loopOptions);
-  if (isTimedOut()) { summary.timedOut = true; return summary; }
-  checkCancelled();
-  await yieldFn();
-  reportProgress(57, "Repairing library root labels");
-  summary.libraryRootsRepaired = await repairTrackFileLibraryRootLabels(loopOptions);
 
   // Step 6: Prune unmonitored files
   if (isTimedOut()) { summary.timedOut = true; return summary; }
@@ -654,7 +506,6 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
     summary.duplicateLibraryFilesRemoved > 0 ||
     summary.orphanDownloadFoldersRemoved > 0 ||
     summary.staleTempDirsRemoved > 0 ||
-    summary.videoQualitiesCorrected > 0 ||
     summary.videoCoverFoldersRelocated > 0 ||
     summary.unmonitoredFilesRemoved > 0 ||
     summary.catalogPlansPruned > 0 ||
@@ -673,8 +524,7 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
       `relocated ${summary.videoCoverFoldersRelocated} video cover folder(s), ` +
       `pruned catalog (${summary.catalogPlansPruned} plan(s), ${summary.catalogAlbumsPruned} album(s), ` +
       `${summary.catalogEditionsPruned} edition(s), ${summary.catalogRecordingsPruned} recording(s), ` +
-      `${summary.catalogArtistsPruned} artist(s)), ` +
-      `corrected ${summary.videoQualitiesCorrected} video quality tag(s).`,
+      `${summary.catalogArtistsPruned} artist(s)).`,
     );
   } else {
     console.log("[Maintenance] Nothing to clean up.");

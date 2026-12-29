@@ -4,7 +4,6 @@ import { AudioTagService, isAudioTagMaintenanceEnabled } from "../services/media
 import { getConfigSection } from "../services/config/config.js";
 import { readLibraryMaintenanceCommand } from "../services/commands/library-maintenance-work.js";
 import { parseFileSelectionIds } from "../services/mediafiles/file-selection.js";
-import { runRead } from "../services/database/read-workers.js";
 import { CommandNames } from "../services/commands/command-names.js";
 import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
 import { CommandPriority, CommandTrigger } from "../services/commands/command-trigger.js";
@@ -206,15 +205,6 @@ router.post("/strip", async (req, res) => {
   } catch (error: any) {
     const message = error instanceof Error ? error.message : "Strip tags failed";
     res.status(isRequestValidationError(error) ? 400 : 500).json({ detail: message });
-  }
-});
-
-router.get("/derivative-sources", async (_req, res) => {
-  try {
-    const items = await runRead("derivativeSourceFiles");
-    res.json({ items, total: items.length });
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
   }
 });
 

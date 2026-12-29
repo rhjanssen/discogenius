@@ -7,6 +7,7 @@ import {
   BACKUP_RETENTION_DAYS_DEFAULT,
 } from "../../contracts/config.js";
 import type { BackupContract } from "../../contracts/backups.js";
+import { withSqliteWriteGate } from "../../database.js";
 import { resolveWorkerEntry } from "../../utils/worker-entry.js";
 import { recordDatabaseIntegrity, type DeepDatabaseHealthResult } from "../commands/health.js";
 import { DB_PATH } from "../config/bootstrap.js";
@@ -14,7 +15,27 @@ import { getConfigSection } from "../config/config.js";
 import { clearStorageUsageCache } from "../system/storage-usage.js";
 import { BACKUPS_DIR, PARTIAL_BACKUP_NAME, listBackupsAsync, newBackupPath } from "./backup-files.js";
 import { getRestoreRequest } from "./database-restore.js";
-import type { DatabaseIntegrityAudit } from "./database-backup-worker.js";
+import type {
+  BackupPhase,
+  BackupProgressUpdate,
+  BackupWorkerCommand,
+  BackupWorkerMessage,
+  DatabaseIntegrityAudit,
+} from "./database-backup-worker.js";
+
+export type { BackupPhase, BackupProgressUpdate };
+
+export interface BackupDatabaseOptions {
+  onProgress?: (update: BackupProgressUpdate) => void;
+  isCancelled?: () => boolean;
+}
+
+export class BackupCancelledError extends Error {
+  constructor(message = "Database backup cancelled") {
+    super(message);
+    this.name = "BackupCancelledError";
+  }
+}
 
 export const RETAINED_BACKUPS = BACKUP_RETENTION_COUNT_DEFAULT;
 export const RETAINED_BACKUP_DAYS = BACKUP_RETENTION_DAYS_DEFAULT;
@@ -77,16 +98,47 @@ async function removeStalePartials(): Promise<number> {
   return stale.length;
 }
 
-function copyAndCheck(targetPath: string): Promise<DatabaseIntegrityAudit> {
+function copyAndCheck(
+  targetPath: string,
+  options: BackupDatabaseOptions = {},
+): Promise<DatabaseIntegrityAudit> {
   const { entry, workerData } = resolveWorkerEntry(
     import.meta.url, "database-backup-worker", { sourcePath: DB_PATH, targetPath },
   );
   return new Promise((resolve, reject) => {
     const worker = new Worker(entry, { workerData });
     let result: DatabaseIntegrityAudit | undefined;
+    let cancelled = false;
+    let callbackFailure: Error | undefined;
     let settled = false;
-    worker.once("message", (audit: DatabaseIntegrityAudit) => {
-      result = audit;
+    worker.on("message", (message: BackupWorkerMessage) => {
+      if (message.kind === "progress") {
+        try {
+          if (options.isCancelled?.()) {
+            cancelled = true;
+            worker.postMessage({ kind: "cancel" } satisfies BackupWorkerCommand);
+            return;
+          }
+          options.onProgress?.({ progress: message.progress, phase: message.phase });
+          if (options.isCancelled?.()) {
+            cancelled = true;
+            worker.postMessage({ kind: "cancel" } satisfies BackupWorkerCommand);
+            return;
+          }
+          worker.postMessage({ kind: "continue" } satisfies BackupWorkerCommand);
+        } catch (error) {
+          callbackFailure = error instanceof Error ? error : new Error(String(error));
+          worker.postMessage({ kind: "cancel" } satisfies BackupWorkerCommand);
+        }
+        return;
+      }
+      if (message.kind === "done") {
+        result = message.audit;
+        return;
+      }
+      if (message.kind === "cancelled") {
+        cancelled = true;
+      }
     });
     worker.once("error", (error) => {
       settled = true;
@@ -96,7 +148,9 @@ function copyAndCheck(targetPath: string): Promise<DatabaseIntegrityAudit> {
     worker.once("exit", (code) => {
       if (settled) return;
       settled = true;
-      if (result !== undefined && code === 0) resolve(result);
+      if (callbackFailure) reject(callbackFailure);
+      else if (cancelled) reject(new BackupCancelledError());
+      else if (result !== undefined && code === 0) resolve(result);
       else reject(new Error(`Database backup stopped with exit code ${code}`));
     });
   });
@@ -107,11 +161,17 @@ function copyAndCheck(targetPath: string): Promise<DatabaseIntegrityAudit> {
  * copy has the same pages as the live file. Older backups are only removed once
  * this one is known to be good.
  */
-export async function backupDatabase(): Promise<{
+export async function backupDatabase(
+  options: BackupDatabaseOptions = {},
+): Promise<{
   backupPath: string;
   prunedCount: number;
   integrity: DeepDatabaseHealthResult;
 }> {
+  if (options.isCancelled?.()) {
+    throw new BackupCancelledError();
+  }
+
   await fsp.mkdir(BACKUPS_DIR, { recursive: true });
   await removeStalePartials();
 
@@ -120,7 +180,10 @@ export async function backupDatabase(): Promise<{
   const partialPath = `${backupPath}.partial`;
   let audit: DatabaseIntegrityAudit;
   try {
-    audit = await copyAndCheck(partialPath);
+    audit = await copyAndCheck(partialPath, options);
+    if (options.isCancelled?.()) {
+      throw new BackupCancelledError();
+    }
     await fsp.rename(partialPath, backupPath);
   } catch (error) {
     await Promise.all(PARTIAL_SUFFIXES.map((suffix) => fsp.rm(`${partialPath}${suffix}`, { force: true })));
@@ -131,7 +194,10 @@ export async function backupDatabase(): Promise<{
   // Clean up any leftover .partial sidecars once the backup is finalized.
   await removeStalePartials();
 
-  const integrity = recordDatabaseIntegrity(audit, performance.now() - startedAt);
+  const integrity = await withSqliteWriteGate(
+    () => recordDatabaseIntegrity(audit, performance.now() - startedAt),
+    "backup:record-integrity",
+  );
 
   const retention = getBackupRetention();
   const expired = integrity.status === "healthy"

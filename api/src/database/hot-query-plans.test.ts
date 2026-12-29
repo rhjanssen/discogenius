@@ -793,3 +793,113 @@ test("Config reads settings rows via the config primary-key range instead of a c
     assert.match(plan, /SEARCH config USING INDEX sqlite_autoindex_config_1/i, `expected PK range seek:\n${plan}\n${sql}`);
   }
 });
+
+test("health commands outcome and failed checks use covering indexes with zero SeekRowid and safe malformed-JSON inserts", async () => {
+  db.exec("DELETE FROM commands");
+  try {
+    db.prepare(`
+      INSERT INTO commands (name, ref_id, payload, status, priority, created_at, completed_at, updated_at)
+      VALUES
+        ('DownloadAlbum', 'cov-1', '{"releaseGroupMbid":"rg-cov-1","albumId":"1","libraryId":1,"downloadState":{"state":"importFailed"}}', 'failed', 0, datetime('now', '-2 hours'), datetime('now', '-2 hours'), datetime('now', '-2 hours')),
+        ('DownloadAlbum', 'cov-2', '{"releaseGroupMbid":"rg-cov-1","albumId":"1","libraryId":1,"downloadState":{"state":"completed"}}', 'completed', 0, datetime('now', '-1 hour'), datetime('now', '-1 hour'), datetime('now', '-1 hour')),
+        ('DownloadAlbum', 'cov-3', '{"releaseGroupMbid":"rg-cov-2","albumId":"2","libraryId":1,"downloadState":{"state":"importFailed"}}', 'failed', 0, datetime('now', '-30 minutes'), datetime('now', '-30 minutes'), datetime('now', '-30 minutes')),
+        -- Malformed JSON must insert without raising a json_extract error on partial indexes.
+        ('DownloadAlbum', 'cov-bad-fail', '{not-valid-json', 'failed', 0, datetime('now', '-10 minutes'), datetime('now', '-10 minutes'), datetime('now', '-10 minutes')),
+        ('DownloadAlbum', 'cov-bad-done', '<<<bad>>>', 'completed', 0, datetime('now', '-5 minutes'), datetime('now', '-5 minutes'), datetime('now', '-5 minutes'))
+    `).run();
+
+    const preparedOutcomeSql: string[] = [];
+    const preparedFailedSql: string[] = [];
+    const origPrepare = Database.prototype.prepare;
+    Database.prototype.prepare = function (this: Database.Database, source: string) {
+      if (/INDEXED BY idx_commands_album_outcome\b/.test(source)) preparedOutcomeSql.push(source);
+      if (/INDEXED BY idx_commands_failed\b/.test(source)) preparedFailedSql.push(source);
+      return origPrepare.call(this, source);
+    } as typeof origPrepare;
+    try {
+      const snapshot = collectHealthDiagnosticsSnapshot();
+      assert.equal(snapshot.subsystems.commandQueue.details?.failedLast24h, 1);
+      assert.equal(snapshot.subsystems.imports.details?.failedLast7Days, 1);
+    } finally {
+      Database.prototype.prepare = origPrepare;
+    }
+
+    assert.equal(
+      preparedOutcomeSql.length,
+      2,
+      `expected one 7-day pair (2 queries) against idx_commands_album_outcome per health poll, got ${preparedOutcomeSql.length}`,
+    );
+    for (const sql of preparedOutcomeSql) {
+      const plan = explain(sql).join("\n");
+      assert.match(plan, /SEARCH commands USING COVERING INDEX idx_commands_album_outcome\b/, `expected covering index plan:\n${plan}\n${sql}`);
+      assert.deepEqual(tableHeapReads("commands", sql), [], `expected zero SeekRowid/heap reads on commands:\n${plan}\n${sql}`);
+      const ops = db.prepare(`EXPLAIN ${sql}`).all(
+        ...Array((sql.match(/\?/g) ?? []).length).fill(null),
+      ) as Array<{ opcode: string }>;
+      assert.equal(
+        ops.filter((op) => op.opcode === "SeekRowid").length,
+        0,
+        `expected zero SeekRowid bytecode opcodes:\n${plan}\n${sql}`,
+      );
+    }
+
+    assert.equal(preparedFailedSql.length, 2, `expected 2 queries against idx_commands_failed, got ${preparedFailedSql.length}`);
+    for (const sql of preparedFailedSql) {
+      const plan = explain(sql).join("\n");
+      assert.match(plan, /SEARCH f USING COVERING INDEX idx_commands_failed\b/, `expected covering index plan for f:\n${plan}\n${sql}`);
+    }
+    const directFailedSql = `
+      SELECT COUNT(*) AS count, MAX(f.completed_at) AS latest
+      FROM commands f INDEXED BY idx_commands_failed
+      WHERE f.status = 'failed'
+        AND json_valid(f.payload)
+        AND f.name IN ('ImportDownload', 'DownloadAlbum')
+        AND f.completed_at >= datetime('now', '-7 days')
+        AND (
+          f.name IN ('ImportDownload', 'ImportUnmappedFiles')
+          OR json_extract(f.payload, '$.downloadState.state') = 'importFailed'
+        )
+        AND (f.ref_id IS NULL OR f.updated_at IS NOT NULL)
+    `;
+    assert.match(explain(directFailedSql).join("\n"), /SEARCH f USING COVERING INDEX idx_commands_failed\b/);
+    assert.deepEqual(tableHeapReads("commands", directFailedSql), []);
+  } finally {
+    db.exec("DELETE FROM commands");
+  }
+});
+
+test("initDatabase upgrades stale idx_commands_album_outcome and idx_commands_failed definitions and drops idx_track_files_root_labels", () => {
+  db.exec(`
+    DROP INDEX IF EXISTS idx_commands_failed;
+    DROP INDEX IF EXISTS idx_commands_album_outcome;
+    CREATE INDEX idx_commands_failed
+      ON commands(name, completed_at, updated_at, ref_id, json_extract(payload, '$.downloadState.state'))
+      WHERE status = 'failed' AND json_valid(payload);
+    CREATE INDEX idx_commands_album_outcome
+      ON commands(status, completed_at, updated_at,
+        json_extract(payload, '$.releaseGroupMbid'), json_extract(payload, '$.albumId'), json_extract(payload, '$.libraryId'))
+      WHERE name = 'DownloadAlbum' AND json_valid(payload);
+    CREATE INDEX IF NOT EXISTS idx_track_files_root_labels
+      ON TrackFiles(id) WHERE library_root IN ('music', 'spatial', 'videos');
+  `);
+
+  dbModule.initDatabase();
+
+  const indexRow = (name: string) => db.prepare(
+    "SELECT sql, rootpage FROM sqlite_master WHERE type = 'index' AND name = ?",
+  ).get(name) as { sql: string; rootpage: number } | undefined;
+
+  const outcome = indexRow("idx_commands_album_outcome");
+  const failed = indexRow("idx_commands_failed");
+  assert.ok(outcome?.sql, "idx_commands_album_outcome must exist");
+  assert.ok(failed?.sql, "idx_commands_failed must exist");
+  assert.match(outcome.sql, /ON commands\(\s*name,\s*status,\s*completed_at,\s*updated_at,\s*json_valid\(payload\)/i);
+  assert.match(failed.sql, /ON commands\(\s*status,\s*name,\s*completed_at,\s*updated_at,\s*json_valid\(payload\)/i);
+  assert.equal(indexRow("idx_track_files_root_labels"), undefined, "retired idx_track_files_root_labels must be dropped on boot");
+
+  const outcomeRoot = outcome.rootpage;
+  const failedRoot = failed.rootpage;
+  dbModule.initDatabase();
+  assert.equal(indexRow("idx_commands_album_outcome")?.rootpage, outcomeRoot, "matching index must not be rebuilt on subsequent boots");
+  assert.equal(indexRow("idx_commands_failed")?.rootpage, failedRoot, "matching index must not be rebuilt on subsequent boots");
+});
