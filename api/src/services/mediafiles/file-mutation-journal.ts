@@ -17,6 +17,7 @@ import { tableIdColumn, type RenameTableName } from "./rename-track-file-paths.j
 import { LibraryCleanupJournal } from "./library-cleanup-journal.js";
 import { ArtworkMutationJournal } from "../metadata/artwork-mutation-journal.js";
 import { hasPendingInPlaceTagUndo, recoverInPlaceTagUndos } from "./in-place-tag-undo.js";
+import { recycleLibraryFile } from "./recycle-bin.js";
 import { isSameFilesystemLink, moveFileNoOverwrite, pathsDifferOnlyByCase, renameToCanonicalCase } from "./path-utils.js";
 
 type Intent = {
@@ -40,9 +41,12 @@ async function sha256(file: string): Promise<string> {
     return hash.digest("hex");
 }
 
+const isLibraryCleanupRunning = () => Boolean(
+    db.prepare("SELECT 1 FROM commands WHERE status = 'started' AND name = 'CleanupLibrary' LIMIT 1").get());
+
 /** Filesystem and SQLite cannot share a transaction. Persist intent first,
  * commit its acknowledgement with the exact file row, and recover uncommitted
- * moves by restoring the previous path. Unknown or changed files fail closed. */
+ * moves by restoring the previous path. */
 export class FileMutationJournal {
     private static get(id: string): Intent {
         const intent = db.prepare("SELECT * FROM FileMutationJournal WHERE id = ?").get(id) as Intent | undefined;
@@ -53,26 +57,28 @@ export class FileMutationJournal {
         return db.prepare(`SELECT * FROM ${intent.table_name} WHERE ${tableIdColumn(intent.table_name)} = ?`)
             .get(intent.row_id) as Record<string, unknown> | undefined;
     }
+    /** An intent whose recovery failed (an unreadable disk, say) is retried and
+     * reported in health, but one file never holds up the rest of the library. */
     static hasPending(options: { ignoreLiveOwners?: boolean } = {}): boolean {
         const ignoreLiveOwners = options.ignoreLiveOwners === true;
         const hasFmjPending = ignoreLiveOwners
-            ? (db.prepare("SELECT id FROM FileMutationJournal").all() as Array<{ id: string }>)
+            ? (db.prepare("SELECT id FROM FileMutationJournal WHERE recovery_error IS NULL").all() as Array<{ id: string }>)
                 .some(({ id }) => !isFileMutationOwnedByLiveThread(id))
-            : Boolean(db.prepare("SELECT 1 FROM FileMutationJournal LIMIT 1").get());
+            : Boolean(db.prepare("SELECT 1 FROM FileMutationJournal WHERE recovery_error IS NULL LIMIT 1").get());
         return hasFmjPending
             || LibraryCleanupJournal.hasPending()
             || ArtworkMutationJournal.hasBlocking({ ignoreLiveOwners })
             || hasPendingInPlaceTagUndo();
     }
     static async prepare(table: RenameTableName, rowId: number, storedPath: string, source: string,
-        destination: string | null, options: { liveOwner?: boolean } = {}): Promise<string> {
+        destination: string | null): Promise<string> {
         const id = randomUUID();
         const operation = destination === null ? "delete" : "move";
         const target = destination ?? path.join(path.dirname(source), `.discogenius-delete-${id}${path.extname(source)}`);
         const temporary = path.join(path.dirname(target), `.discogenius-move-${id}.partial`);
         const sourceStat = statIdentity(source);
         if (fs.existsSync(target)) throw new Error(`Mutation destination already exists: ${target}`);
-        if (options.liveOwner) claimFileMutationOwner(id);
+        claimFileMutationOwner(id);
         try {
             await withSqliteWriteGate(() => {
                 const row = db.prepare(`SELECT * FROM ${table} WHERE ${tableIdColumn(table)} = ?`).get(rowId) as Record<string, unknown> | undefined;
@@ -82,7 +88,7 @@ export class FileMutationJournal {
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, table, rowId, operation, source, target, temporary, sourceStat, snapshot(row));
             }, "file-mutation:intent");
         } catch (error) {
-            if (options.liveOwner) releaseFileMutationOwner(id);
+            releaseFileMutationOwner(id);
             throw error;
         }
         return id;
@@ -152,10 +158,6 @@ export class FileMutationJournal {
             throw new Error("File mutation commit lost its intent");
         }
     }
-    private static async matches(intent: Intent, file: string): Promise<boolean> {
-        if (!fs.existsSync(file)) return false;
-        return intent.source_sha256 ? await sha256(file) === intent.source_sha256 : statIdentity(file) === intent.source_stat;
-    }
     private static async recoverIntent(id: string): Promise<void> {
         const intent = this.get(id);
         const meta: DiskAdmissionMeta = {
@@ -172,54 +174,49 @@ export class FileMutationJournal {
             await withSqliteWriteGate(() => db.prepare("DELETE FROM FileMutationJournal WHERE id = ?").run(id), "file-mutation:settled");
         });
     }
+    /** The database decides which path is right; the bytes are never judged and
+     * never overwritten. A file whose row changed or vanished meanwhile is left
+     * for the library scan to identify. */
     private static async restoreIntentFiles(intent: Intent): Promise<void> {
-        const row = this.row(intent);
-        if (intent.phase === "prepared") {
-            if (!row || snapshot(row) !== intent.row_snapshot) throw new Error(`Uncommitted mutation ${intent.id} has changed database identity`);
-            const sourceExists = fs.existsSync(intent.source_path);
-            const targetExists = fs.existsSync(intent.destination_path);
-            if (sourceExists && !await this.matches(intent, intent.source_path)) throw new Error(`Mutation source changed: ${intent.source_path}`);
-            if (targetExists && !await this.matches(intent, intent.destination_path)) throw new Error(`Mutation target changed: ${intent.destination_path}`);
-            if (!sourceExists && !targetExists) throw new Error(`Both mutation paths are missing for ${intent.id}`);
-            if (targetExists) {
-                if (sourceExists) {
-                    if (isSameFilesystemLink(intent.source_path, intent.destination_path)) {
-                        if (pathsDifferOnlyByCase(intent.source_path, intent.destination_path)) {
-                            renameToCanonicalCase(intent.destination_path, intent.source_path);
-                        }
-                    } else {
-                        fs.unlinkSync(intent.destination_path);
-                    }
-                } else {
-                    fs.mkdirSync(path.dirname(intent.source_path), { recursive: true });
-                    try {
-                        moveFileNoOverwrite(intent.destination_path, intent.source_path);
-                    }
-                    catch (error) {
-                        if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-                        const rollbackTemporary = path.join(path.dirname(intent.source_path), `.discogenius-rollback-${intent.id}.partial`);
-                        if (fs.existsSync(rollbackTemporary)) fs.unlinkSync(rollbackTemporary);
-                        fs.copyFileSync(intent.destination_path, rollbackTemporary, fs.constants.COPYFILE_EXCL);
-                        if (!await this.matches(intent, rollbackTemporary)) throw new Error("Rollback copy verification failed");
-                        moveFileNoOverwrite(rollbackTemporary, intent.source_path);
-                        fs.unlinkSync(intent.destination_path);
-                    }
-                }
+        const { source_path: source, destination_path: destination } = intent;
+        const committed = intent.phase === "committed"
+            || Boolean(db.prepare(`SELECT 1 FROM ${intent.table_name} WHERE file_path = ?`).get(destination));
+        const destinationExists = fs.existsSync(destination);
+        if (committed) {
+            if (intent.operation === "delete" && destinationExists && !recycleLibraryFile(destination, source)) {
+                fs.unlinkSync(destination);
             }
-        } else if (intent.operation === "delete") {
-            if (row) throw new Error("Committed duplicate deletion still has a database row");
-            if (fs.existsSync(intent.destination_path)) {
-                if (!await this.matches(intent, intent.destination_path)) throw new Error("Staged duplicate changed before cleanup");
-                fs.unlinkSync(intent.destination_path);
-            }
-        } else if (!row || row.file_path !== intent.destination_path || !await this.matches(intent, intent.destination_path)) {
-            throw new Error("Committed move has no matching destination file row");
+        } else if (destinationExists && !fs.existsSync(source)) {
+            await this.moveBack(intent);
+        } else if (destinationExists && isSameFilesystemLink(source, destination)) {
+            if (pathsDifferOnlyByCase(source, destination)) renameToCanonicalCase(destination, source);
+            else fs.unlinkSync(destination);
+        } else if (destinationExists && statIdentity(source) === statIdentity(destination)) {
+            fs.unlinkSync(destination);
+        } else if (destinationExists && intent.source_sha256 && await sha256(destination) === intent.source_sha256
+            && await sha256(source) === intent.source_sha256) {
+            fs.unlinkSync(destination);
         }
-        // This UUID path belongs exclusively to the persisted intent. Never
-        // remove an unrecognized source/destination to resolve ambiguity.
-        if (fs.existsSync(intent.temporary_path)) fs.unlinkSync(intent.temporary_path);
-        const rollbackTemporary = path.join(path.dirname(intent.source_path), `.discogenius-rollback-${intent.id}.partial`);
-        if (fs.existsSync(rollbackTemporary)) fs.unlinkSync(rollbackTemporary);
+        fs.rmSync(intent.temporary_path, { force: true });
+        fs.rmSync(this.rollbackPath(intent), { force: true });
+    }
+    private static rollbackPath(intent: Intent): string {
+        return path.join(path.dirname(intent.source_path), `.discogenius-rollback-${intent.id}.partial`);
+    }
+    private static async moveBack(intent: Intent): Promise<void> {
+        const { source_path: source, destination_path: destination } = intent;
+        fs.mkdirSync(path.dirname(source), { recursive: true });
+        try {
+            moveFileNoOverwrite(destination, source);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+            const copy = this.rollbackPath(intent);
+            fs.rmSync(copy, { force: true });
+            fs.copyFileSync(destination, copy, fs.constants.COPYFILE_EXCL);
+            if (await sha256(copy) !== await sha256(destination)) throw new Error("Rollback copy verification failed");
+            moveFileNoOverwrite(copy, source);
+            fs.unlinkSync(destination);
+        }
     }
     static async recoverOne(id: string): Promise<void> {
         try { await this.recoverIntent(id); }
@@ -230,21 +227,20 @@ export class FileMutationJournal {
                     .run(message, id), "file-mutation:recovery-error");
             } catch {
                 // Preserve the recovery failure if recording it also fails.
-                // The unsettled intent still blocks further disk mutations.
             }
             throw error;
         }
     }
-    /** `abandonedArtworkOnly` / `abandonedOnly` leaves intents a live owner still holds. */
-    static async recoverPending(options: { abandonedArtworkOnly?: boolean; abandonedOnly?: boolean } = {}): Promise<string[]> {
-        const abandonedOnly = Boolean(options.abandonedOnly ?? options.abandonedArtworkOnly);
+    /** `abandonedOnly` leaves intents a live owner still holds. */
+    static async recoverPending(options: { abandonedOnly?: boolean } = {}): Promise<string[]> {
+        const abandonedOnly = options.abandonedOnly === true;
         const ids = db.prepare("SELECT id FROM FileMutationJournal ORDER BY created_at, id").all() as Array<{ id: string }>;
         // In-place tag undos live in a config spool, not this table: recording
         // them would take the write gate while the retag still holds the HDD
         // permit. This is still the only startup recovery entry.
         const errors: string[] = await recoverInPlaceTagUndos({ abandonedOnly });
         errors.push(...await ArtworkMutationJournal.recoverPending({ abandonedOnly }));
-        errors.push(...await LibraryCleanupJournal.recoverPending());
+        if (!abandonedOnly || !isLibraryCleanupRunning()) errors.push(...await LibraryCleanupJournal.recoverPending());
         for (const { id } of ids) {
             if (isFileMutationOwnedByLiveThread(id, { otherThreadOnly: !abandonedOnly })) continue;
             try { await this.recoverOne(id); }

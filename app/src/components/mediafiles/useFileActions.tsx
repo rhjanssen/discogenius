@@ -29,10 +29,10 @@ const Tag24 = bundleIcon(Tag24Filled, Tag24Regular);
 const TagDismiss24 = bundleIcon(TagDismiss24Filled, TagDismiss24Regular);
 
 type FileActionTarget =
-  | { kind: "artist"; id: string | undefined; name: string | undefined }
+  | { kind: "artist"; id: string | undefined; name: string | undefined; inLibrary: boolean }
   | { kind: "album"; id: string | undefined; name: string | undefined; editionId?: number };
 
-type OpenDialog = "rename" | "retag" | "strip" | "delete";
+type OpenDialog = "rename" | "retag" | "strip" | "delete" | "remove";
 
 /** Rename, write tags, strip tags and delete for the files of one artist or album: the More items and their dialogs. */
 export function useFileActions(target: FileActionTarget, onDeleted: () => unknown): {
@@ -45,6 +45,7 @@ export function useFileActions(target: FileActionTarget, onDeleted: () => unknow
   const [renameItems, setRenameItems] = useState<RenamePreviewItem[]>([]);
   const [retagItems, setRetagItems] = useState<RetagPreviewItem[]>([]);
   const [unmonitor, setUnmonitor] = useState(false);
+  const [removeFiles, setRemoveFiles] = useState(false);
 
   const { kind, id, name } = target;
   const owner = target.kind === "artist" ? { artistId: id } : { albumId: id };
@@ -117,6 +118,15 @@ export function useFileActions(target: FileActionTarget, onDeleted: () => unknow
     dispatchActivityRefresh();
   });
 
+  const removeArtist = () => run("remove", "Failed to remove the artist", async () => {
+    await api.removeArtist(id!, { deleteFiles: removeFiles });
+    toast({ title: "Removed from the library", description: name });
+    setOpenDialog(null);
+    await onDeleted();
+    dispatchLibraryUpdated();
+    dispatchActivityRefresh();
+  });
+
   const setOpen = (dialog: OpenDialog) => (open: boolean) => setOpenDialog(open ? dialog : null);
 
   return {
@@ -125,6 +135,9 @@ export function useFileActions(target: FileActionTarget, onDeleted: () => unknow
       { key: "retag-files", label: busy === "retag" ? "Loading tags..." : "Write tags...", icon: <Tag24 />, disabled: busy !== null, onClick: previewRetag },
       { key: "strip-tags", label: "Strip tags...", icon: <TagDismiss24 />, disabled: busy !== null, onClick: () => setOpenDialog("strip") },
       { key: "delete-files", label: "Delete files...", icon: <Delete24 />, disabled: busy !== null, onClick: () => setOpenDialog("delete") },
+      ...(target.kind === "artist" && target.inLibrary
+        ? [{ key: "remove-artist", label: "Remove from library...", icon: <Delete24 />, disabled: busy !== null, onClick: () => { setRemoveFiles(false); setOpenDialog("remove"); } }]
+        : []),
     ],
     dialogs: (
       <>
@@ -171,6 +184,24 @@ export function useFileActions(target: FileActionTarget, onDeleted: () => unknow
               checked={unmonitor}
               onChange={(_, data) => setUnmonitor(Boolean(data.checked))}
               label={`Also unmonitor this ${kind}`}
+            />
+          </div>
+        </ConfirmDialog>
+        <ConfirmDialog
+          open={openDialog === "remove"}
+          title="Remove from library"
+          confirm={{ children: busy === "remove" ? "Removing…" : "Remove" }}
+          busy={busy === "remove"}
+          onCancel={() => setOpenDialog(null)}
+          onConfirm={() => void removeArtist()}
+        >
+          <strong>{name || "This artist"}</strong> leaves the library, with every album and video
+          that is only here because of them. Files that stay on disk show up as unmapped files.
+          <div>
+            <Checkbox
+              checked={removeFiles}
+              onChange={(_, data) => setRemoveFiles(Boolean(data.checked))}
+              label="Also delete their files"
             />
           </div>
         </ConfirmDialog>

@@ -199,6 +199,44 @@ test("a paused artist keeps every album when a new one is chosen", async () => {
   assert.deepEqual(memberships(), ["none"], "the user paused this artist, so they stay");
 });
 
+test("nothing is fetched for an artist the user stopped following, except the chosen albums", async () => {
+  const { DownloadMissingService } = await import("./download-missing-service.js");
+  const waiting = async () => {
+    await DownloadMissingService.queueMonitoredItems();
+    return db.prepare("SELECT DISTINCT edition_id FROM DownloadQueue ORDER BY edition_id").pluck().all();
+  };
+  applyArtistMonitoringState(ARTIST, true);
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(await waiting(), [101, 102, 103]);
+
+  applyArtistMonitoringState(ARTIST, false);
+  assert.deepEqual(await waiting(), []);
+  assert.deepEqual(monitoredEditions(), [101, 102, 103]);
+
+  await chooseAlbum("group-2");
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(await waiting(), [102]);
+});
+
+test("only new releases: what is here stays, what came out before stays away, what comes out now is added", async () => {
+  applyArtistMonitoringState(ARTIST, true);
+  setArtistLibraryPolicy(artistMetadataId, "new");
+  db.prepare("UPDATE LibraryArtists SET added_at = '2020-06-01 12:00:00'").run();
+  db.prepare("UPDATE Albums SET first_release_date = '2015' WHERE id IN (1, 2)").run();
+  db.prepare("UPDATE Albums SET first_release_date = '2021-03-04' WHERE id = 3").run();
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitoredEditions(), [103]);
+
+  setArtistLibraryPolicy(artistMetadataId, "all");
+  db.prepare("INSERT INTO LibraryUserExclusions (library_id, release_group_id) SELECT id, 2 FROM Libraries").run();
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitoredEditions(), [101, 103]);
+  db.prepare("DELETE FROM LibraryUserExclusions").run();
+  setArtistLibraryPolicy(artistMetadataId, "new");
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitoredEditions(), [101, 103]);
+});
+
 test("an album that is not in the catalogue yet is fetched and monitored", async () => {
   const unknown = "0b000000-0000-4000-8000-000000000009";
   const originalGetActive = catalogProviderRegistry.getActive;

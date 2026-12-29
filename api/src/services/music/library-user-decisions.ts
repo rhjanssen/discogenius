@@ -108,15 +108,15 @@ export function excludedRecordingIds(
 export function syncCurationOutcomes(
   db: Database.Database,
   libraryId: number,
-  selectedReleaseGroupIds: readonly number[],
+  outdatedReleaseGroupIds: readonly number[],
   replaced: ReadonlyArray<{ releaseGroupId: number; replacementTitle: string | null }>,
 ): void {
-  if (selectedReleaseGroupIds.length > 0) {
+  if (outdatedReleaseGroupIds.length > 0) {
     db.prepare(`
       DELETE FROM LibraryCurationOutcomes
       WHERE library_id = ?
         AND release_group_id IN ${SQL_JSON_LIST}
-    `).run(libraryId, jsonList(selectedReleaseGroupIds));
+    `).run(libraryId, jsonList(outdatedReleaseGroupIds));
   }
   const upsert = db.prepare(`
     INSERT INTO LibraryCurationOutcomes (

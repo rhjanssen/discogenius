@@ -519,7 +519,7 @@ test("a video converted into the library is reported too", {
   assert.equal(spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=64x64:r=10", "-t", "1", source]).status, 0);
   const clip = path.join(roots.video, "AFROJACK", "Album", "clip.mp4");
   const { withAlbumFolders } = await import("../commands/disk-admission.js");
-  await withAlbumFolders([path.dirname(clip)], { role: "import", commandId: 0 }, () =>
+  await withAlbumFolders([path.dirname(source), path.dirname(clip)], { role: "import", commandId: 0 }, () =>
     (OrganizerService as unknown as { placeVideo(from: string, to: string): Promise<void> }).placeVideo(source, clip));
   assert.equal(fs.existsSync(clip), true);
   await changes.tellMediaServers();
@@ -800,20 +800,22 @@ test("Plex playlist sync chunks creates, skips unindexed tracks, stays idempoten
   recIds.forEach((recId, idx) => insertPt.run(pl.id, idx + 1, `pt-${idx}`, recId));
   insertPt.run(pl.id, 106, "pt-missing", missingRec.id);
 
-  // User playlist (no marker) + stale managed playlist (old marker).
+  // A user's playlist, one of a user with the name ours will get, and one another Discogenius made.
   mockPlexPlaylists.push(
     { ratingKey: "user-1", title: "My Own List", summary: "Hand-made", smart: false, items: ["u1"] },
-    { ratingKey: "stale-1", title: "Old (tidal)", summary: playlistSyncMarker({ provider: "tidal", category: "playlist", listId: "old" }), smart: false, items: ["s1"] },
+    { ratingKey: "user-2", title: "Favorites (TIDAL)", summary: "", smart: false, items: ["u2"] },
+    { ratingKey: "other-1", title: "Old (tidal)", summary: playlistSyncMarker({ provider: "tidal", category: "playlist", listId: "old" }), smart: false, items: ["s1"] },
   );
 
   const created = await syncPlaylistsToMediaServer("plex");
-  assert.deepEqual(created, { server: "plex", created: 1, updated: 0, unchanged: 0, deleted: 1, skippedTracks: 1, errors: [] });
+  assert.deepEqual(created, { server: "plex", created: 1, updated: 0, unchanged: 0, deleted: 0, skippedTracks: 1, errors: [] });
   const synced = mockPlexPlaylists.find((p) => p.summary === playlistSyncMarker({ provider: "tidal", category: "playlist", listId: "pl-1" }))!;
   assert.equal(synced.title, "Favorites (TIDAL)");
   assert.equal(synced.items.length, 105);
   assert.equal(synced.items[0], "Artist/Album/1.flac", "stereo file is preferred over spatial");
   assert.ok(mockPlexPlaylists.some((p) => p.ratingKey === "user-1"), "user playlist is never deleted");
-  assert.equal(mockPlexPlaylists.some((p) => p.ratingKey === "stale-1"), false);
+  assert.deepEqual(mockPlexPlaylists.find((p) => p.ratingKey === "user-2")?.items, ["u2"], "a playlist of the same name is not taken over");
+  assert.ok(mockPlexPlaylists.some((p) => p.ratingKey === "other-1"), "the playlist of another installation stays");
   assert.ok(scannedByPlex().some(([section, scanned]) => section === "1" && scanned === "/music/Artist/Unindexed"));
 
   // Second run is a zero-write no-op for playlists (only targeted scan for the still-unindexed track folder).
@@ -834,7 +836,7 @@ test("Plex playlist sync chunks creates, skips unindexed tracks, stays idempoten
   db.prepare("DELETE FROM Playlists WHERE id = ?").run(pl.id);
   const deleted = await syncPlaylistsToMediaServer("plex");
   assert.equal(deleted.deleted, 1);
-  assert.deepEqual(mockPlexPlaylists.map((p) => p.ratingKey), ["user-1"]);
+  assert.deepEqual(mockPlexPlaylists.map((p) => p.ratingKey), ["user-1", "user-2", "other-1"]);
 });
 
 test("Jellyfin playlist sync creates with chunks and overview marker, stays idempotent, updates, and deletes stale playlists", async () => {
@@ -862,18 +864,18 @@ test("Jellyfin playlist sync creates with chunks and overview marker, stays idem
 
   mockJellyfinPlaylists.push(
     { Id: "jf-user-1", Name: "Personal", Overview: "", items: [{ Id: "a1", PlaylistItemId: "e1" }] },
-    { Id: "jf-stale-1", Name: "Old (deezer)", Overview: playlistSyncMarker({ provider: "deezer", category: "mix", listId: "old" }), items: [] },
+    { Id: "jf-other-1", Name: "Old (deezer)", Overview: playlistSyncMarker({ provider: "deezer", category: "mix", listId: "old" }), items: [] },
   );
 
   const [report] = await syncMediaServerPlaylists("jellyfin");
-  assert.deepEqual(report, { server: "jellyfin", created: 1, updated: 0, unchanged: 0, deleted: 1, skippedTracks: 1, errors: [] });
+  assert.deepEqual(report, { server: "jellyfin", created: 1, updated: 0, unchanged: 0, deleted: 0, skippedTracks: 1, errors: [] });
   const createdCall = jellyfinRequests.find((r) => r.method === "POST" && r.url === "/Playlists");
   assert.equal(JSON.parse(createdCall!.body).UserId, "jf-admin");
   const synced = mockJellyfinPlaylists.find((p) => p.Overview === playlistSyncMarker({ provider: "deezer", category: "mix", listId: "m-1" }))!;
   assert.equal(synced.items.length, 102);
   assert.ok(toldToJellyfin().includes("D:/Media/albums/Artist/MissingJF"));
   assert.ok(mockJellyfinPlaylists.some((p) => p.Id === "jf-user-1"));
-  assert.equal(mockJellyfinPlaylists.some((p) => p.Id === "jf-stale-1"), false);
+  assert.ok(mockJellyfinPlaylists.some((p) => p.Id === "jf-other-1"), "the playlist of another installation stays");
 
   // Second run makes zero playlist write calls (only notifies Jellyfin about the still-unindexed folder).
   jellyfinRequests = [];

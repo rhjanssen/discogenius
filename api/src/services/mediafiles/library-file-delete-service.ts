@@ -19,7 +19,8 @@ import {
 } from "../commands/disk-admission.js";
 import { AlbumCommandService } from "../music/album-command-service.js";
 import { ArtistStatisticsService } from "../music/artist-statistics-service.js";
-import { syncLibraryArtistMonitoring } from "../music/managed-artists.js";
+import { resolveEnabledArtistLibraryIds, setArtistLibraryPolicy } from "../music/managed-artists.js";
+import { withdrawArtistChoices } from "../music/library-album-monitoring.js";
 import {
   describeScope,
   pathIsInsideScopeRoot,
@@ -153,7 +154,6 @@ async function stageManagedFileDeletion(input: {
       input.storedPath,
       input.resolvedPath,
       null,
-      { liveOwner: true },
     );
     try {
       const stagedPath = await FileMutationJournal.move(intentId);
@@ -767,14 +767,14 @@ export async function deleteReleaseGroupLibraryFiles(
   if (options.unmonitor) {
     // Unmonitor exactly the Library whose files were just deleted. Deleting
     // Stereo's files says nothing about whether Spatial still wants the Album.
-    await withSqliteWriteGate(() => AlbumCommandService.updateAlbum(
+    await AlbumCommandService.updateAlbum(
       releaseGroupMbid,
       false,
       undefined,
       scope.kind === "library"
         ? { kind: "library", libraryId: scope.libraryId }
         : { kind: "all-audio-libraries" },
-    ), "library-delete:unmonitor");
+    );
     unmonitored = true;
   }
 
@@ -792,8 +792,8 @@ export async function deleteArtistLibraryFiles(
   const scope = resolveDeletionScope(options);
   const artist = db.prepare(`
     SELECT id FROM ArtistMetadata WHERE id = ?
-  `).get(artistId) as { id?: number | string } | undefined;
-  if (!artist?.id) {
+  `).get(artistId) as { id: number } | undefined;
+  if (!artist) {
     throw notFound("Artist not found");
   }
 
@@ -807,7 +807,12 @@ export async function deleteArtistLibraryFiles(
 
   let unmonitored = false;
   if (options.unmonitor) {
-    await withSqliteWriteGate(() => syncLibraryArtistMonitoring(artistId, false), "library-delete:unmonitor");
+    const artistMetadataId = artist.id;
+    const libraryIds = scope.kind === "library" ? [scope.libraryId] : resolveEnabledArtistLibraryIds();
+    await withSqliteWriteGate(() => db.transaction(() => {
+      withdrawArtistChoices(db, artistMetadataId, libraryIds);
+      setArtistLibraryPolicy(artistMetadataId, "none", libraryIds);
+    })(), "library-delete:unmonitor");
     unmonitored = true;
   }
 

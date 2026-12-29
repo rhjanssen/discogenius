@@ -922,8 +922,12 @@ export async function getPlaylist(key: PlaylistKey): Promise<PlaylistDetailContr
  * catalogue is downloaded: from the best known source, else as the service of
  * the playlist has it. Of another one only the artist can be added.
  */
-async function requestNewMusic(playlist: PlaylistRow): Promise<void> {
-  if (playlist.download_mode === "off" || playlist.provider === OWN_PLAYLISTS.id) return;
+export async function requestNewMusic(
+  playlistId: number,
+  options: { isCancelled?: () => boolean; onProgress?: (progress: number, description: string) => void } = {},
+): Promise<void> {
+  const playlist = db.prepare("SELECT * FROM Playlists WHERE id = ?").get(playlistId) as PlaylistRow | undefined;
+  if (!playlist || playlist.download_mode === "off" || playlist.provider === OWN_PLAYLISTS.id) return;
   const rows = db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? AND requested IS NOT 'track' ORDER BY position")
     .all(playlist.id) as TrackRow[];
   const described = describeTracks(playlist.provider, rows);
@@ -932,6 +936,8 @@ async function requestNewMusic(playlist: PlaylistRow): Promise<void> {
   const strangers: PlaylistTrackContract[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     await pause();
+    if (options.isCancelled?.()) return;
+    options.onProgress?.(Math.floor((index / rows.length) * 100), `Looking up "${playlist.title}", track ${index + 1} of ${rows.length}`);
     const row = rows[index];
     const track = described[index];
     if (track.state === "available") {
@@ -995,9 +1001,20 @@ export async function followPlaylist(key: PlaylistKey, downloadMode?: PlaylistDo
     `);
     for (const track of tracks) insert.run({ ...track, requested: requested.get(track.provider_track_id) ?? null });
   })(), "playlists:follow");
-  const playlist = findFollowed(key)!;
-  await writePlaylistFile(playlist);
-  await requestNewMusic(playlist);
+  await writePlaylistFile(findFollowed(key)!);
+}
+
+/** Ask for the music of a playlist somebody just followed, in the background. */
+export async function queuePlaylistDownload(key: PlaylistKey): Promise<void> {
+  const playlist = findFollowed(key);
+  if (!playlist || playlist.download_mode === "off" || playlist.provider === OWN_PLAYLISTS.id) return;
+  await withSqliteWriteGate(() => CommandQueueManager.push(
+    CommandNames.DownloadPlaylist,
+    { playlistId: playlist.id, title: playlist.title },
+    String(playlist.id),
+    CommandPriority.Normal,
+    CommandTrigger.Manual,
+  ), "playlists:download");
 }
 
 export async function unfollowPlaylist(key: PlaylistKey): Promise<void> {
@@ -1053,6 +1070,7 @@ export async function syncFollowedPlaylists(
     if (options?.yieldToEventLoop) await options.yieldToEventLoop();
     try {
       await followPlaylist(playlist);
+      await requestNewMusic(findFollowed(playlist)!.id, options);
     } catch (error) {
       if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
       const message = error instanceof Error ? error.message : String(error);

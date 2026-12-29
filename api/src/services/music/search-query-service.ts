@@ -8,10 +8,10 @@ import {
   videoCoverLocalUrl,
 } from "../metadata/media-cover-service.js";
 import {
-  buildLibraryArtistMonitoredExistsSql,
+  buildArtistInLibrarySql,
   isArtistFollowed,
-  isArtistLibraryMonitored,
-  libraryArtistMonitoredSelectSql,
+  isArtistInLibrary,
+  artistInLibrarySelectSql,
 } from "./managed-artists.js";
 import type { SearchResultContract } from "../../contracts/catalog.js";
 
@@ -127,7 +127,7 @@ export function runLocalSearch(params: LocalSearchParams): LocalSearchResult {
                 current_artist.disambiguation,
                 current_artist.picture, current_artist.cover_image_url,
                 current_artist.images,
-                ${libraryArtistMonitoredSelectSql("current_artist")} AS monitor
+                ${artistInLibrarySelectSql("current_artist")} AS monitor
          FROM ArtistMetadata current_artist
          WHERE current_artist.id IN (${artistMarks})
            AND (
@@ -140,7 +140,7 @@ export function runLocalSearch(params: LocalSearchParams): LocalSearchResult {
              )
            )
          ORDER BY
-           CASE WHEN ${buildLibraryArtistMonitoredExistsSql("current_artist")} THEN 0 ELSE 1 END,
+           CASE WHEN ${buildArtistInLibrarySql("current_artist")} THEN 0 ELSE 1 END,
            CASE WHEN current_artist.mbid IS NOT NULL THEN 0 ELSE 1 END,
            current_artist.popularity DESC
          LIMIT ?`,
@@ -161,7 +161,7 @@ export function runLocalSearch(params: LocalSearchParams): LocalSearchResult {
             { imageId: row.cover_image_url },
           ],
         }) || row.cover_image_url || row.picture,
-        monitored: isArtistFollowed(row.id),
+        monitored: isArtistFollowed(String(row.id)),
         in_library: !!row.monitor,
       }, "artist"));
     }
@@ -567,8 +567,8 @@ export function resolveRemoteSearchLocalStatus(params: {
     params.artistMbids,
   ).map((row) => ({
     ...row,
-    monitored: isArtistFollowed(row.id),
-    in_library: isArtistLibraryMonitored(String(row.id)),
+    monitored: isArtistFollowed(String(row.id)),
+    in_library: isArtistInLibrary(String(row.id)),
   }));
 
   const localAlbums = loadRowsByMbid<{ mbid: string; monitored: number }>(

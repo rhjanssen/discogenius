@@ -13,7 +13,7 @@ dbModule.initDatabase();
 const { db } = dbModule;
 const { registerUnmappedMedia } = await import("./library-scan-root-review.js");
 const { resolveCatalogArtistFromFolderName } = await import("./library-scan.js");
-const { isArtistLibraryMonitored } = await import("../music/managed-artists.js");
+const { isArtistInLibrary } = await import("../music/managed-artists.js");
 
 function resetRows() {
   db.prepare("DELETE FROM UnmappedFiles").run();
@@ -35,7 +35,7 @@ test("resolveCatalogArtistFromFolderName matches a catalog artist by naming MBID
   assert.ok(match);
   assert.equal(match?.mbid, "301b45a4-b8b9-410e-8344-4b4eaf96691a");
   assert.equal(match?.name, "Marshmello");
-  assert.equal(isArtistLibraryMonitored(String(match?.id)), false);
+  assert.equal(isArtistInLibrary(String(match?.id)), false);
 });
 
 test("resolveCatalogArtistFromFolderName returns null for an unknown folder", () => {

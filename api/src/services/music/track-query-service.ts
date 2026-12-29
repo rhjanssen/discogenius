@@ -6,7 +6,7 @@ import { albumCoverLocalUrl, imageContainerFromImagesColumn } from "../metadata/
 import { MusicBrainzArtistCreditService } from "../metadata/musicbrainz-artist-credit-service.js";
 import { toFtsPrefixQuery } from "../../utils/fts.js";
 import { qualityTierSqlCondition } from "../../utils/quality-tier-sql.js";
-import { buildLibraryArtistMonitoredExistsSql } from "./managed-artists.js";
+import { buildArtistInLibrarySql } from "./managed-artists.js";
 
 const canonicalTrackDownloadedPredicate = `
   EXISTS (
@@ -847,7 +847,7 @@ const monitoredArtistMbidsSql = `
   SELECT artist.mbid
   FROM ArtistMetadata artist
   WHERE artist.mbid IS NOT NULL
-    AND ${buildLibraryArtistMonitoredExistsSql("artist")}`;
+    AND ${buildArtistInLibrarySql("artist")}`;
 
 const unmonitoredTrackScopePredicate = `(
   release_group.artist_mbid IN (${monitoredArtistMbidsSql})

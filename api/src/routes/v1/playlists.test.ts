@@ -245,18 +245,30 @@ test("a track is recognised as soon as its artist is in the library", async () =
 });
 
 test("a playlist can ask for new music by itself, each track and artist once", async () => {
+  const { handleDownloadPlaylist } = await import("../../services/commands/handlers/maintenance-handlers.js");
+  const { CommandQueueManager } = await import("../../services/commands/command-queue-manager.js");
+  const runQueued = async () => {
+    for (const id of db.prepare("SELECT id FROM commands WHERE name = 'DownloadPlaylist' AND status = 'queued'").pluck().all() as number[]) {
+      await handleDownloadPlaylist(CommandQueueManager.get(id) as any, { updateCommandDescription: () => undefined } as any);
+      db.prepare("DELETE FROM commands WHERE id = ?").run(id);
+    }
+  };
   const asked = () => [
     ...db.prepare("SELECT provider || ' ' || provider_id FROM DownloadQueue ORDER BY id").pluck().all(),
-    ...(db.prepare("SELECT payload FROM commands ORDER BY id").pluck().all() as string[]).map((payload) => JSON.parse(payload).importArtistIds),
+    ...(db.prepare("SELECT payload FROM commands WHERE name = 'ImportProviderArtists' ORDER BY id").pluck().all() as string[]).map((payload) => JSON.parse(payload).importArtistIds),
   ];
   tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits"), listed("Unknown song", "Somebody")];
   await ask(MIX, "PUT");
+  await runQueued();
   assert.deepEqual(asked(), [], "following alone downloads nothing");
 
   const { body } = await ask(MIX, "PUT", { downloadMode: "tracks" });
   assert.equal(body.downloadMode, "tracks");
+  assert.deepEqual(asked(), [], "looking up the tracks does not hold up the page");
+  await runQueued();
   assert.deepEqual(asked(), ["test-service p-Expresso Love"], "not the track you have, nor one of an unknown artist");
   await ask(MIX, "PUT", { downloadMode: "artists" });
+  await runQueued();
   assert.deepEqual(asked(), ["test-service p-Expresso Love", ["a-Somebody"]]);
 
   db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
@@ -411,6 +423,7 @@ test("a song owned via another recording in the same coverage unit is shown as d
     const followed = await ask(MIX, "PUT", { downloadMode: "tracks" });
     assert.equal(followed.status, 200);
     assert.deepEqual(states(followed.body), [["Skateaway", "downloaded"]], "coverage-unit sibling must show as downloaded after follow");
+    await syncFollowedPlaylists();
     assert.equal(
       db.prepare("SELECT COUNT(*) FROM DownloadQueue").pluck().get(),
       0,

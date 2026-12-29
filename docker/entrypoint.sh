@@ -222,14 +222,6 @@ prepare_writable_dirs() {
   want_uid="$(lookup_uid "$TARGET_USER")"
   want_gid="$(lookup_gid "$TARGET_GROUP")"
 
-  # Clean up stale runtime dirs from pre-2.0 installations (Orpheus/tidal-dl-ng era)
-  local stale
-  for stale in /config/runtime /config/orpheusdl /config/tidal_dl_ng-dev; do
-    if [[ -d "$stale" ]]; then
-      rm -rf "$stale"
-    fi
-  done
-
   # Recursive chown/chmod over /downloads and /library is O(files) and becomes
   # pathologically slow on large libraries, blocking startup every boot. Create
   # the managed roots first without shallow-chowning them so normalize_tree

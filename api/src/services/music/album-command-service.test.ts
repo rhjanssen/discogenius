@@ -115,8 +115,8 @@ test("monitoring one library leaves the others exactly as they were", async () =
   assert.deepEqual(monitoredLibraryIds(), [libraryId("Spatial")]);
 });
 
-test("locking an unmonitored album creates no library album row", () => {
-  const result = serviceModule.AlbumCommandService.updateAlbum(
+test("locking an unmonitored album creates no library album row", async () => {
+  const result = await serviceModule.AlbumCommandService.updateAlbum(
     "release-group-mbid-1", undefined, true, { kind: "all-audio-libraries" },
   );
   assert.equal(result.success, false);
@@ -130,7 +130,7 @@ test("locking one library does not touch another library's row", async () => {
   await serviceModule.AlbumCommandService.setAlbumMonitored(
     "release-group-mbid-1", true, { kind: "all-audio-libraries" },
   );
-  serviceModule.AlbumCommandService.updateAlbum(
+  await serviceModule.AlbumCommandService.updateAlbum(
     "release-group-mbid-1", undefined, false, { kind: "library", libraryId: libraryId("Stereo") },
   );
 
@@ -145,16 +145,6 @@ test("locking one library does not touch another library's row", async () => {
     { name: "Spatial", locked: 1 },
     { name: "Stereo", locked: 0 },
   ]);
-});
-
-test("unlock-all clears every album lock and keeps the monitored editions", async () => {
-  await serviceModule.AlbumCommandService.setAlbumMonitored("release-group-mbid-1", true, { kind: "all-audio-libraries" });
-  serviceModule.AlbumCommandService.updateAlbum("release-group-mbid-1", undefined, true, { kind: "all-audio-libraries" });
-  const monitoredBefore = monitoredLibraryIds();
-  const result = serviceModule.AlbumCommandService.unlockAllAlbums();
-  assert.ok(result.before > 0);
-  assert.equal(result.after, 0);
-  assert.deepEqual(monitoredLibraryIds(), monitoredBefore);
 });
 
 test("unmonitoring an album withdraws the editions monitored under it", async () => {

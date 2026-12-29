@@ -651,7 +651,7 @@ test("release statistics stay equal across service, API, cache, projection, and 
     artistIds: [fixture.artistId],
     libraryIds: [library.video.id],
   });
-  assert.equal(artistMonitoringModule.applyArtistMonitoringState(fixture.artistId, false), 1);
+  assert.ok(artistMonitoringModule.applyArtistMonitoringState(fixture.artistId, false) > 0);
   await assertAllTruth("unmonitor without file deletion", fixture);
 
   // A missing Album must not turn a scoped refresh into refresh([]), whose

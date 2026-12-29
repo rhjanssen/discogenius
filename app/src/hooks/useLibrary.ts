@@ -7,7 +7,7 @@ import { useArtists, type Artist } from "@/hooks/useArtists";
 import { useAlbums, type Album } from "@/hooks/useAlbums";
 import type { LibraryStatsContract as LibraryStats } from "@contracts/catalog";
 import { LIBRARY_UPDATED_EVENT } from "@/utils/appEvents";
-import { defaultStatusFilters, type StatusFilters } from "@/utils/statusFilters";
+import { chosenOf, defaultArtistStatusFilters, defaultStatusFilters, type StatusFilters } from "@/utils/statusFilters";
 
 export type { Album, Artist, LibraryStats };
 
@@ -18,6 +18,7 @@ type LibraryFilter = "all" | "stereo" | "spatial" | "video";
 type PersistedLibrarySettings = {
   settingsVersion?: number;
   statusFilters?: Partial<StatusFilters>;
+  artistStatusFilters?: StatusFilters;
   libraryFilter?: LibraryFilter;
   sortBy?: SortKey;
   sortDirection?: SortDir;
@@ -59,18 +60,6 @@ export function useLibraryStats() {
 const LIBRARY_SETTINGS_STORAGE_KEY = "discogenius_library_settings";
 const LIBRARY_SETTINGS_VERSION = 2;
 
-const coerceBooleanFilter = (
-  filters: Partial<StatusFilters> | undefined,
-  enabledKey: keyof StatusFilters,
-  disabledKey: keyof StatusFilters,
-): boolean | undefined => {
-  const enabled = Boolean(filters?.[enabledKey]);
-  const disabled = Boolean(filters?.[disabledKey]);
-  if (enabled && !disabled) return true;
-  if (!enabled && disabled) return false;
-  return undefined;
-};
-
 const normalizePersistedLibrarySettings = (value: unknown): PersistedLibrarySettings | null => {
   if (!value || typeof value !== "object") {
     return null;
@@ -102,13 +91,14 @@ const getInitialLibrarySettings = () => {
     ...defaultStatusFilters,
     ...(persisted?.statusFilters ?? {}),
   };
+  const artistFilters = persisted?.artistStatusFilters ?? defaultArtistStatusFilters;
   const libraryFilter = persisted?.libraryFilter ?? "all";
 
   return {
-    artistMonitoredFilter: coerceBooleanFilter(statusFilters, "onlyMonitored", "onlyUnmonitored"),
-    albumMonitoredFilter: coerceBooleanFilter(statusFilters, "onlyMonitored", "onlyUnmonitored"),
-    albumDownloadedFilter: coerceBooleanFilter(statusFilters, "onlyDownloaded", "onlyNotDownloaded"),
-    albumLockedFilter: coerceBooleanFilter(statusFilters, "onlyLocked", "onlyUnlocked"),
+    artistMonitoredFilter: chosenOf(artistFilters.onlyMonitored, artistFilters.onlyUnmonitored),
+    albumMonitoredFilter: chosenOf(statusFilters.onlyMonitored, statusFilters.onlyUnmonitored),
+    albumDownloadedFilter: chosenOf(statusFilters.onlyDownloaded, statusFilters.onlyNotDownloaded),
+    albumLockedFilter: chosenOf(statusFilters.onlyLocked, statusFilters.onlyUnlocked),
     albumLibraryFilter: libraryFilter,
     sort: persisted?.sortBy && persisted?.sortDirection
       ? { sort: persisted.sortBy, dir: persisted.sortDirection }

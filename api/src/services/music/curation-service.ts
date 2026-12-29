@@ -64,7 +64,7 @@ export class CurationService {
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
     }
-    if (!stored) return;
+    if (!stored) throw new Error(`Library ${libraryId} kept changing during ${maxAttempts} curation attempts`);
     // Plans stay proportional to the monitored editions.
     await runGatedChunkedWrite(
       curation.unselectedPlanIds(stored), (planId) => curation.discardUnselectedPlan(planId), 50, "curation:discard-plans",

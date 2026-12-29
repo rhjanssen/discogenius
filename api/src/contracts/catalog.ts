@@ -34,7 +34,9 @@ export interface ArtistContract {
   picture?: string | null;
   cover_image_url?: string | null;
   is_monitored: boolean;
-  /** Grab policy on LibraryArtists. Null when not in any library. Pause is `none`. */
+  /** MusicBrainz: "ended" for a band that split up or an artist who died. */
+  status?: string | null;
+  /** What the library adds by itself. Null when not in any library; `none` keeps what is there. */
   policy?: "all" | "new" | "none" | null;
   /** Exact per-library artist state. Singular policy is null when memberships differ. */
   memberships?: ArtistLibraryMembershipContract[];
@@ -46,8 +48,8 @@ export interface ArtistContract {
   monitored_track_count?: number;
   track_file_count?: number;
   video_count?: number;
-  /** MusicBrainz artist type(s) as a JSON array string, e.g. ["Person"]. */
-  artist_types?: string | null;
+  /** MusicBrainz: Person, Group, Orchestra. */
+  type?: string | null;
   popularity?: number;
   bio?: string | null;
   biography?: string | null;
@@ -294,6 +296,7 @@ function parseArtistContract(value: unknown, index: number): ArtistContract {
     picture: expectNullableString(record.picture, `${label}.picture`),
     cover_image_url: expectNullableString(record.cover_image_url, `${label}.cover_image_url`),
     is_monitored: expectBoolean(record.is_monitored, `${label}.is_monitored`),
+    status: expectNullableString(record.status, `${label}.status`),
     policy,
     memberships,
     last_scanned: expectNullableString(record.last_scanned, `${label}.last_scanned`) ?? null,
@@ -304,7 +307,7 @@ function parseArtistContract(value: unknown, index: number): ArtistContract {
     monitored_track_count: expectOptionalNumber(record.monitored_track_count, `${label}.monitored_track_count`),
     track_file_count: expectOptionalNumber(record.track_file_count, `${label}.track_file_count`),
     video_count: expectOptionalNumber(record.video_count, `${label}.video_count`),
-    artist_types: expectNullableString(record.artist_types, `${label}.artist_types`),
+    type: expectNullableString(record.type, `${label}.type`),
     popularity: expectOptionalNumber(record.popularity, `${label}.popularity`),
     bio: expectNullableString(record.bio, `${label}.bio`),
     biography: expectNullableString(record.biography, `${label}.biography`),

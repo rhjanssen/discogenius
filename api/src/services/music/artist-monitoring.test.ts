@@ -165,7 +165,7 @@ test("provider-match curation does not manufacture monitoring for an unmonitored
   assert.equal(monitoredAlbums.count, 0);
 });
 
-test("unmonitoring an artist clears unlocked library curation and videos", () => {
+test("an artist the user stops following stays as it is, and leaves only when removed", async () => {
   const { db } = dbModule;
   const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
   const releaseGroupMbid = "bc411157-431c-4f04-81e1-18e1c21d50ec";
@@ -215,52 +215,32 @@ test("unmonitoring an artist clears unlocked library curation and videos", () =>
   `).get("video-recording-1", artistMbid, "Bastille Video") as { id: number }).id;
   selectVideoInVideoLibraries(db, videoRecordingId);
 
-  const changes = monitoringModule.applyArtistMonitoringState(artistMbid, false);
+  const wait = (refKey: string) => db.prepare(`
+    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, library_id, edition_id, queue_order)
+    VALUES (?, 'album', 'DownloadAlbum', ?, ?, 1)
+  `).run(refKey, stereoLibraryId, editionId);
+  wait("waiting");
+  const inLibrary = () => ({
+    albums: db.prepare("SELECT COUNT(*) FROM LibraryAlbums WHERE release_group_id = ?").pluck().get(releaseGroupId),
+    editions: db.prepare("SELECT COUNT(*) FROM LibraryEditions WHERE edition_id = ?").pluck().get(editionId),
+    videos: db.prepare("SELECT COUNT(*) FROM LibraryVideos WHERE video_recording_id = ?").pluck().get(videoRecordingId),
+    waiting: db.prepare("SELECT COUNT(*) FROM DownloadQueue").pluck().get(),
+  });
 
-  const membership = db.prepare(`
-    SELECT COUNT(*) AS n FROM LibraryArtists WHERE artist_metadata_id = ?
-  `).get(canonicalArtistId) as { n: number };
-  const albumRow = db.prepare(`
-    SELECT id FROM LibraryAlbums WHERE release_group_id = ?
-  `).get(releaseGroupId) as { id: number } | undefined;
-  const videoSelections = db.prepare(`
-    SELECT COUNT(*) AS n FROM LibraryVideos WHERE video_recording_id = ?
-  `).get(videoRecordingId) as { n: number };
+  assert.ok(monitoringModule.applyArtistMonitoringState(artistMbid, false) > 0);
+  assert.deepEqual(inLibrary(), { albums: 1, editions: 1, videos: 1, waiting: 0 });
+  const unfollowed = monitoringModule.loadArtistWithEffectiveMonitor(artistMbid);
+  assert.equal(unfollowed?.effective_monitor, 0);
+  assert.equal(unfollowed?.policy, "none");
 
-  assert.equal(changes, 1);
-  assert.equal(membership.n, 0);
-  assert.equal(albumRow, undefined);
-  assert.equal(videoSelections.n, 0);
+  monitoringModule.applyArtistMonitoringState(artistMbid, true);
+  assert.equal(monitoringModule.loadArtistWithEffectiveMonitor(artistMbid)?.policy, "all");
+
+  const { deleteArtistFromLibrary } = await import("./artist-delete-service.js");
+  await deleteArtistFromLibrary(artistMbid);
+  assert.deepEqual(inLibrary(), { albums: 0, editions: 0, videos: 0, waiting: 0 });
+  assert.deepEqual(monitoringModule.loadArtistWithEffectiveMonitor(artistMbid)?.memberships, []);
   assertRetiredProviderCatalogTablesAbsent();
-});
-
-test("pause keeps LibraryArtists membership; unmonitor deletes it", () => {
-  const { db } = dbModule;
-  const artistMbid = "a1b2c3d4-e5f6-4789-a012-3456789abcde";
-
-  db.prepare(`INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)`).run(artistMbid, "Bakermat");
-  const { artistMetadataId } = seedLibraryArtistMonitoring(db, artistMbid);
-
-  const pause = monitoringModule.applyArtistPolicyState(artistMbid, "none");
-  const pausedMembership = db.prepare(`
-    SELECT policy, path, credited_scope
-    FROM LibraryArtists
-    WHERE artist_metadata_id = ?
-  `).all(artistMetadataId) as Array<{ policy: string; path: string | null; credited_scope: string }>;
-
-  assert.ok(pause > 0);
-  assert.ok(pausedMembership.length > 0);
-  assert.ok(pausedMembership.every((row) => row.policy === "none"));
-  assert.equal(monitoringModule.loadArtistWithEffectiveMonitor(artistMbid)?.effective_monitor, 1);
-  assert.equal(monitoringModule.loadArtistWithEffectiveMonitor(artistMbid)?.policy, "none");
-
-  monitoringModule.applyArtistMonitoringState(artistMbid, false);
-  const afterUnmonitor = db.prepare(`
-    SELECT COUNT(*) AS n FROM LibraryArtists WHERE artist_metadata_id = ?
-  `).get(artistMetadataId) as { n: number };
-  assert.equal(afterUnmonitor.n, 0);
-  assert.equal(monitoringModule.loadArtistWithEffectiveMonitor(artistMbid)?.effective_monitor, 0);
-  assert.equal(monitoringModule.loadArtistWithEffectiveMonitor(artistMbid)?.policy, null);
 });
 
 test("artist monitoring and policy changes preserve independent library memberships", () => {
@@ -294,14 +274,13 @@ test("artist monitoring and policy changes preserve independent library membersh
     "a singular policy must not invent one answer for mixed memberships",
   );
 
-  assert.equal(monitoringModule.applyArtistMonitoringState(artistMbid, false, [first.id]), 1);
-  const remaining = monitoringModule.loadArtistWithEffectiveMonitor(artistMbid);
-  assert.equal(remaining?.effective_monitor, 1);
-  assert.equal(remaining?.policy, "all");
-  assert.deepEqual(remaining?.memberships.map((membership) => membership.library_id), [second.id]);
+  assert.equal(
+    monitoringModule.loadArtistWithEffectiveMonitor(artistMbid)?.effective_monitor, 1, "followed in one library is followed",
+  );
 });
 
-test("unmonitoring one artist preserves shared automatic album curation", () => {
+test("removing one artist preserves an album another artist also brings", async () => {
+  const { deleteArtistFromLibrary } = await import("./artist-delete-service.js");
   const { db } = dbModule;
   const firstArtist = "d4e5f6a7-b8c9-4012-d345-6789abcdef01";
   const secondArtist = "e5f6a7b8-c9d0-4123-e456-789abcdef012";
@@ -345,18 +324,18 @@ test("unmonitoring one artist preserves shared automatic album curation", () => 
     `).run(libraryEditionId, membership.id);
   }
 
-  monitoringModule.applyArtistMonitoringState(firstArtist, false, [libraryId]);
+  await deleteArtistFromLibrary(firstArtist);
   assert.ok(db.prepare("SELECT 1 FROM LibraryAlbums WHERE library_id = ? AND release_group_id = ?")
     .get(libraryId, releaseGroupId));
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM LibraryEditionScopes WHERE library_edition_id = ?")
     .get(libraryEditionId) as { n: number }).n, 1);
 
-  monitoringModule.applyArtistMonitoringState(secondArtist, false, [libraryId]);
+  await deleteArtistFromLibrary(secondArtist);
   assert.equal(db.prepare("SELECT 1 FROM LibraryAlbums WHERE library_id = ? AND release_group_id = ?")
     .get(libraryId, releaseGroupId), undefined);
 });
 
-test("updateArtistLibraryState separates policy pause from unmonitor", async () => {
+test("updateArtistLibraryState follows, stops following and changes the policy", async () => {
   const { db } = dbModule;
   const artistMbid = "b2c3d4e5-f6a7-4890-b123-456789abcdef";
 
@@ -373,16 +352,14 @@ test("updateArtistLibraryState separates policy pause from unmonitor", async () 
     assert.equal(conflict.status, 400);
   }
 
-  const missingPolicy = await monitoringModule.updateArtistLibraryState({
+  const stopped = await monitoringModule.updateArtistLibraryState({
     artistId: artistMbid,
     monitored: false,
   });
-  assert.equal(missingPolicy.ok, true);
-  if (missingPolicy.ok) {
-    assert.equal(missingPolicy.monitored, false);
-    assert.equal(missingPolicy.policy, null);
-  }
+  assert.ok(stopped.ok);
+  assert.deepEqual([stopped.monitored, stopped.policy], [false, "none"]);
 
+  db.prepare("DELETE FROM LibraryArtists").run();
   const noMembership = await monitoringModule.updateArtistLibraryState({
     artistId: artistMbid,
     policy: "all",
@@ -395,12 +372,12 @@ test("updateArtistLibraryState separates policy pause from unmonitor", async () 
   const remonitor = await monitoringModule.updateArtistLibraryState({
     artistId: artistMbid,
     monitored: true,
-    policy: "none",
+    policy: "new",
   });
   assert.equal(remonitor.ok, true);
   if (remonitor.ok) {
     assert.equal(remonitor.monitored, true);
-    assert.equal(remonitor.policy, "none");
+    assert.equal(remonitor.policy, "new");
   }
 
   const resume = await monitoringModule.updateArtistLibraryState({
@@ -443,10 +420,5 @@ test("unmonitoring an artist while a worker holds the writer waits instead of fa
   await worker;
 
   assert.equal(result?.monitored, false);
-  const memberships = db.prepare(`
-    SELECT COUNT(*) AS count FROM LibraryArtists library_artist
-    JOIN ArtistMetadata artist ON artist.id = library_artist.artist_metadata_id
-    WHERE artist.mbid = ?
-  `).get(artistMbid) as { count: number };
-  assert.equal(memberships.count, 0);
+  assert.equal(result?.artist?.policy, "none");
 });

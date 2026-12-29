@@ -6,6 +6,7 @@ import {
   getFollowedPlaylists,
   getPlaylist,
   getPlaylistShelves,
+  queuePlaylistDownload,
   unfollowPlaylist,
 } from "../../services/music/playlist-service.js";
 
@@ -44,6 +45,7 @@ const ONE = "/:provider/:category/:listId";
 router.get(ONE, answer("The playlist could not be loaded.", (req) => getPlaylist(playlistKey(req))));
 router.put(ONE, answer("The playlist could not be read.", async (req) => {
   await followPlaylist(playlistKey(req), downloadMode(req));
+  await queuePlaylistDownload(playlistKey(req));
   await queueMediaServerPlaylistSync();
   return getPlaylist(playlistKey(req));
 }));

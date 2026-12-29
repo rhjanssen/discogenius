@@ -18,7 +18,6 @@ const {
   clearOfferBugsForImportedMedia,
   probeOfferStreamability,
   pruneStaleOfferBugs,
-  releaseUnconfirmedDownloadUnavailability,
 } = await import("./offer-availability.js");
 
 function insertTrack(providerId: string, availability = "available", reason: string | null = null): void {
@@ -79,10 +78,6 @@ test("a ripper Unavailable line stays retryable until a preview check fails", as
     1,
     "the status page counts it as a download bug",
   );
-
-  const released = await releaseUnconfirmedDownloadUnavailability(db, yieldToEventLoop);
-  assert.equal(released.items, 0, "a preview-confirmed mark is not cleared");
-  assert.equal(availabilityOf("confirmed").availability, "unavailable");
 });
 
 test("network failures never count toward an unavailable mark", async () => {
@@ -99,34 +94,6 @@ test("network failures never count toward an unavailable mark", async () => {
     assert.equal(result.markedUnavailable, false);
   }
   assert.equal(availabilityOf("net").availability, "available");
-});
-
-test("housekeeping drops ripper unavailable marks and keeps catalog policy marks", async () => {
-  insertTrack("ripper", "unavailable", "Failed to dl aac-lc: Unavailable");
-  db.prepare(`
-    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability, availability_reason)
-    VALUES ('soundcloud', 'release', 'drm-1', 'DRM', 'unavailable', 'drm-only')
-  `).run();
-  db.prepare(`
-    INSERT INTO config (key, value, description) VALUES ('download.offer_failure.apple-music.track.ripper', '{"count":2}', 'streak')
-  `).run();
-
-  const released = await releaseUnconfirmedDownloadUnavailability(db, yieldToEventLoop);
-  assert.equal(released.items, 1);
-  assert.equal(released.streaks, 1);
-  assert.equal(availabilityOf("ripper").availability, "available");
-  assert.equal(availabilityOf("ripper").availability_reason, null);
-  const drm = db.prepare(`
-    SELECT availability, availability_reason FROM ProviderItems
-    WHERE provider = 'soundcloud' AND provider_id = 'drm-1'
-  `).get() as { availability: string; availability_reason: string };
-  assert.equal(drm.availability, "unavailable");
-  assert.equal(drm.availability_reason, "drm-only");
-});
-
-test.after(() => {
-  databaseModule.closeDatabase();
-  fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
 test("a track with a preview clip that the service does not play is not a download bug", async () => {

@@ -59,8 +59,8 @@ Lidarr has one library, so every added artist is an Artist row with `Monitored` 
 | --- | --- | --- |
 | Name, bio, images, sort | `ArtistMetadata` | Catalog. Most rows have no library membership |
 | In this library, path, origin, refresh ops | `LibraryArtists` | Only after add. Point at `ArtistMetadata.id` |
-| Unmonitor / leave this library | `DELETE LibraryArtists` | Absence, not `monitored = 0` |
-| What automation grabs while they stay | `LibraryArtists.policy` | `all`, `new`, `none` (pause). Do not insert `policy = none` to mean "not in the library" |
+| Leave this library | `DELETE LibraryArtists` | "Remove from library". Absence, not a flag |
+| What automation grabs while they stay | `LibraryArtists.policy` | `all`, `new`, `none` (unmonitored: everything stays). Do not insert `policy = none` to mean "not in the library" |
 | This album is wanted here | `LibraryAlbums` | Row existence. No album-level monitor-new |
 | This edition is coverage here | `LibraryEditions` | Representative plus supplementals for novel recordings |
 | Video selected in a library | `LibraryVideos` | Row in or out |

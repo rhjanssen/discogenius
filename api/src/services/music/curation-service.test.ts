@@ -106,7 +106,7 @@ test("curateLibraryArtists never invokes decideCuration inside curation:audio-li
   };
 
   try {
-    await CurationService.curateLibraryArtists(row.libraryId, [row.libraryArtistId]);
+    await assert.rejects(CurationService.curateLibraryArtists(row.libraryId, [row.libraryArtistId]), /kept changing/);
   } finally {
     LibraryCurationService.prototype.decideCuration = origDecide;
     LibraryCurationService.prototype.isCurrent = origIsCurrent;

@@ -717,7 +717,7 @@ test("live-owned FMJ intent does not abort concurrent folder-scoped rename, whil
         VALUES (?, ?, ?, 'b.flac', 'b.flac', ?, 'flac', 'track', 'stereo')
     `).run(artist, recording, fileB, dir).lastInsertRowid);
 
-    const liveIntent = await journal.FileMutationJournal.prepare("TrackFiles", idB, fileB, fileB, fileBMoved, { liveOwner: true });
+    const liveIntent = await journal.FileMutationJournal.prepare("TrackFiles", idB, fileB, fileB, fileBMoved);
     try {
         t.mock.method(renames.RenameTrackFileService, "executeRenameFiles", async (fileIds: number[]) => ({
             renamed: fileIds.length, skipped: 0, conflicts: 0, missing: 0, cleanedDirectories: 0, errors: [],

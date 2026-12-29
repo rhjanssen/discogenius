@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import type { UnmonitoredFilesPreviewContract } from "../../contracts/config.js";
 import { db, withSqliteWriteGate } from "../../database.js";
@@ -6,7 +5,7 @@ import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import { getConfigSection } from "../config/config.js";
-import { buildLibraryArtistActivePolicyExistsSql, isArtistLibraryMonitored } from "../music/managed-artists.js";
+import { buildArtistFollowedSql, isArtistFollowed } from "../music/managed-artists.js";
 import { LibraryFilesService } from "./library-files.js";
 import { RenameTrackFileService } from "./rename-track-file-service.js";
 import { classifyUnmonitoredFiles, type UnmonitoredFileDecision } from "./unmonitored-file-policy.js";
@@ -58,7 +57,7 @@ export async function settleArtistFiles(artistId: string, options: {
   /** Skip artist-wide folder sweeps. Used after one import. */
   filesOnly?: boolean;
 } = {}): Promise<SettlementResult> {
-  if (!isEnabled() || !isArtistLibraryMonitored(artistId)) return { moved: 0, deleted: 0, missing: 0, errors: 0 };
+  if (!isEnabled() || !isArtistFollowed(artistId)) return { moved: 0, deleted: 0, missing: 0, errors: 0 };
   const oldFolders = new Map<string, { directory: string; libraryRoot: string }>();
   const decisions = decide(artistId, options.recordingIds);
   const moves = movesIn(decisions);
@@ -80,7 +79,7 @@ export async function settleArtistFiles(artistId: string, options: {
   for (const [reason, count] of kept) console.log(`[unmonitored-files] ${artistId}: ${count} kept, ${reason}`);
 
   const moved = moves.length > 0 ? await renameMovedFiles(artistId, moves, oldFolders) : 0;
-  const pruned = await LibraryFilesService.pruneUnmonitoredFilesAsync(artistId, options);
+  const pruned = await LibraryFilesService.pruneUnmonitoredFiles(artistId, options);
   return { moved, ...pruned };
 }
 
@@ -218,10 +217,10 @@ async function renameMovedFiles(
   const ids = moves.map((move) => move.id).reverse();
   const replaced = moves.flatMap((move) => move.replacesFileId ?? []);
   if (replaced.length > 0) {
-    await LibraryFilesService.pruneUnmonitoredFilesAsync(artistId, { fileIds: replaced, filesOnly: true });
+    await LibraryFilesService.pruneUnmonitoredFiles(artistId, { fileIds: replaced, filesOnly: true });
   }
   const { renamed } = await RenameTrackFileService.executeRenameFiles(ids);
-  await LibraryFilesService.pruneLeftoversInEditionDirectoriesAsync(oldFolders);
+  await LibraryFilesService.pruneLeftoversInEditionDirectories(oldFolders);
   await withSqliteWriteGate(
     () => CommandQueueManager.enqueueOrCoalesceRetagFiles(ids, `retag-files:moved:${ids.join(",")}`), "unmonitored-files:retag",
   );
@@ -241,7 +240,7 @@ export async function settleImportedRecordings(recordingIds: readonly number[]):
 }
 
 function followedArtistIds(): string[] {
-  return db.prepare(`SELECT a.mbid FROM ArtistMetadata a WHERE ${buildLibraryArtistActivePolicyExistsSql("a")}`)
+  return db.prepare(`SELECT a.mbid FROM ArtistMetadata a WHERE ${buildArtistFollowedSql("a")}`)
     .pluck().all() as string[];
 }
 
@@ -284,9 +283,6 @@ export async function previewUnmonitoredFiles(folderLimit = 500): Promise<Unmoni
     total.movedFiles += movesIn(decisions).length;
     for (const { id, filePath, action } of decisions) {
       if (action === "delete") count(filePath, Number(sizeOf.get(id) ?? 0));
-    }
-    for (const filePath of LibraryFilesService.leftoverMedia(artistId)) {
-      count(filePath, fs.statSync(filePath, { throwIfNoEntry: false })?.size ?? 0);
     }
   }
   const byPath = [...folders.values()].sort((left, right) => left.path.localeCompare(right.path));

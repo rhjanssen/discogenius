@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { withSqliteWriteGate } from "../../database.js";
 import { providerItemAvailableSql } from "../download/offer-availability.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
 import { ACQUISITION_PLANNER_VERSION, AcquisitionPlanningService, getAcquisitionProviderPriority } from "./acquisition-planning-service.js";
@@ -724,15 +725,15 @@ export class LibraryReleaseSelectionService {
    * the last one unmonitors the Album itself. Triggers unmonitored-file pruning
    * when `remove_unmonitored_files` is enabled.
    */
-  removeEdition(input: {
+  async removeEdition(input: {
     releaseGroupMbid: string;
     libraryId: number;
     editionId: number;
-  }): LibraryReleaseGroupAvailabilityView {
+  }): Promise<LibraryReleaseGroupAvailabilityView> {
     const target = this.requireTargetEdition(input);
 
     let albumRemoved = false;
-    this.db.transaction(() => {
+    const remove = this.db.transaction(() => {
       const removed = this.db.prepare(`
         DELETE FROM LibraryEditions WHERE library_id = ? AND edition_id = ?
       `).run(input.libraryId, input.editionId).changes;
@@ -768,16 +769,20 @@ export class LibraryReleaseSelectionService {
           WHERE id = ?
         `).run(remaining[0].id);
       }
-    })();
-    this.notifyMonitoringChanged({
-      releaseGroupMbid: input.releaseGroupMbid,
-      libraryId: input.libraryId,
-      reason: "edition-unmonitored",
     });
-    LibraryFilesService.pruneUnmonitoredForReleaseGroup(input.releaseGroupMbid, albumRemoved
-      ? { immediate: true }
-      : { immediate: true, editionIds: [input.editionId] });
-    if (albumRemoved) removeArtistWithoutChosenAlbum(this.db, [input.libraryId], target.releaseGroupId);
+    await withSqliteWriteGate(remove, "route:v1:album");
+    await LibraryFilesService.removeFilesUserUnmonitored(input.releaseGroupMbid, {
+      libraryIds: [input.libraryId],
+      ...(albumRemoved ? {} : { editionIds: [input.editionId] }),
+    });
+    await withSqliteWriteGate(() => {
+      if (albumRemoved) removeArtistWithoutChosenAlbum(this.db, [input.libraryId], target.releaseGroupId);
+      this.notifyMonitoringChanged({
+        releaseGroupMbid: input.releaseGroupMbid,
+        libraryId: input.libraryId,
+        reason: "edition-unmonitored",
+      });
+    }, "route:v1:album");
     return this.getAvailability(input.releaseGroupMbid);
   }
 

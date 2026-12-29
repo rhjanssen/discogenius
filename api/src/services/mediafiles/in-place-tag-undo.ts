@@ -57,6 +57,8 @@ type Intent = {
   /** Bytes hashed from `offset`. Header rewrites keep `length`. A tail rewrite
    * hashes through EOF, because the moov may grow. */
   postLength: number | null;
+  /** The file as it was armed. Another file at the same path is not patched. */
+  inode?: number;
 };
 
 export type ArmedUndo = {
@@ -135,20 +137,28 @@ type PointerMeta = {
   active: true;
 };
 
-function readPointer(pointerPath: string): { jsonPath: string; meta: PointerMeta | null } | null {
+type Pointer = {
+  jsonPath: string;
+  meta: PointerMeta | null;
+  /** Recovery was tried and could not finish. It is tried again, but holds up nothing else. */
+  failed: boolean;
+};
+
+function readPointer(pointerPath: string): Pointer | null {
   try {
     const raw = fs.readFileSync(pointerPath, "utf8");
     const [firstLine, secondLine] = raw.split(/\r?\n/);
     const jsonPath = (firstLine ?? "").trim();
     if (!jsonPath) return null;
-    if (!secondLine) return { jsonPath, meta: null };
+    if (!secondLine) return { jsonPath, meta: null, failed: false };
     try {
-      const parsed = JSON.parse(secondLine) as Partial<PointerMeta>;
+      const parsed = JSON.parse(secondLine) as Partial<PointerMeta> & { failed?: boolean };
+      if (parsed?.failed === true) return { jsonPath, meta: null, failed: true };
       if (parsed && parsed.active === true && Number.isInteger(parsed.pid) && Number.isInteger(parsed.threadId)) {
-        return { jsonPath, meta: { pid: parsed.pid!, threadId: parsed.threadId!, active: true } };
+        return { jsonPath, meta: { pid: parsed.pid!, threadId: parsed.threadId!, active: true }, failed: false };
       }
     } catch { /* treat unparseable metadata as orphaned */ }
-    return { jsonPath, meta: null };
+    return { jsonPath, meta: null, failed: false };
   } catch {
     return null;
   }
@@ -167,6 +177,9 @@ export function armInPlaceUndo(
   const id = randomUUID();
   const resolved = path.resolve(filePath);
   const dir = path.dirname(resolved);
+  if (failedInPlaceTagUndos().some((entry) => path.dirname(entry.jsonPath) === dir && readIntent(entry.jsonPath)?.filePath === resolved)) {
+    throw new Error(`An earlier tag write of ${resolved} was cut short and is not undone yet`);
+  }
   const preImageSha256 = sha256(undo);
   const preparing: Intent = {
     id,
@@ -179,6 +192,7 @@ export function armInPlaceUndo(
     postImageSha256: null,
     postSize: null,
     postLength: null,
+    inode: fs.statSync(resolved).ino,
   };
   // The pointer exists before any byte of the original changes. Recovery of
   // `preparing` only deletes leftovers; it does not touch the media file.
@@ -306,12 +320,20 @@ export function hasPendingInPlaceTagUndo(): boolean {
   if (!fs.existsSync(root)) return false;
   for (const id of fs.readdirSync(root)) {
     const entry = readPointer(indexPath(id));
-    if (entry?.meta && entry.meta.pid === process.pid) {
+    if (entry?.failed || (entry?.meta && entry.meta.pid === process.pid)) {
       continue;
     }
     return true;
   }
   return false;
+}
+
+export function failedInPlaceTagUndos(): Pointer[] {
+  const root = spoolRoot();
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root)
+    .map((id) => readPointer(indexPath(id)))
+    .filter((entry): entry is Pointer => entry?.failed === true);
 }
 
 function discardPreparing(id: string, jsonPath: string | null): void {
@@ -337,6 +359,10 @@ async function recoverOne(id: string, options: { abandonedOnly?: boolean } = {})
     return;
   }
   const jsonPath = entry.jsonPath;
+  // An intent that cannot be read right now, because the disk is not there,
+  // may be of a patched file. Only one that is gone or torn is of an untouched one.
+  fs.accessSync(path.dirname(jsonPath));
+  if (fs.existsSync(jsonPath)) fs.readFileSync(jsonPath);
   const intent = readIntent(jsonPath);
   if (!intent || intent.phase === "preparing") {
     // Armed is the first phase that is allowed to mutate. A torn intent means
@@ -351,8 +377,10 @@ async function recoverOne(id: string, options: { abandonedOnly?: boolean } = {})
   };
   await withAlbumFolder(path.dirname(intent.filePath), meta, async () => {
     await withHddIoPermit(meta, async () => {
-      if (!fs.existsSync(intent.filePath)) {
-        throw new Error(`In-place tag target is missing: ${intent.filePath}`);
+      const current = fs.statSync(intent.filePath, { throwIfNoEntry: false });
+      if (!current || (intent.inode !== undefined && current.ino !== intent.inode)) {
+        discardInPlaceUndo(intent.id, intent.filePath);
+        return;
       }
       const matchesPre = regionMatches(intent.filePath, intent.offset, intent.originalSize, intent.length, intent.preImageSha256);
       const matchesPost = intent.phase === "verified"
@@ -382,6 +410,8 @@ export async function recoverInPlaceTagUndos(options: { abandonedOnly?: boolean 
     try {
       await recoverOne(id, options);
     } catch (error) {
+      const entry = readPointer(indexPath(id));
+      if (entry) writeDurable(indexPath(id), `${entry.jsonPath}\n${JSON.stringify({ failed: true })}`);
       errors.push(`${id}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }

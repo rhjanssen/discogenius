@@ -23,11 +23,14 @@ export function CompletionProgressPill({
   value,
   total,
   title,
+  color,
   className,
 }: {
   value: number;
   total: number;
   title?: string;
+  /** Default: green when complete, the accent colour until then. */
+  color?: string;
   className?: string;
 }) {
   const styles = useStyles();
@@ -48,6 +51,7 @@ export function CompletionProgressPill({
         shape="rounded"
         thickness="medium"
         color={complete ? "success" : "brand"}
+        bar={color ? { style: { backgroundColor: color } } : undefined}
         value={fraction}
         aria-valuenow={normalizedValue}
         aria-valuemin={0}

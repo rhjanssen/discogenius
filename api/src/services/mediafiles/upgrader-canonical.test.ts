@@ -2656,7 +2656,14 @@ test("checkUpgrades replaces a file that holds other music, whatever its quality
     { name: "another length", sourceTitle: "Canonical Album", duration: 260, accepted: false, replaced: true },
     { name: "same music, other source", sourceTitle: "Canonical Album", duration: 202, accepted: false, replaced: false },
     { name: "another length, source still accepted", sourceTitle: "Canonical Album", duration: 260, accepted: true, replaced: false },
-    { name: "already from the chosen source", sourceTitle: null, duration: 260, accepted: true, replaced: false },
+    { name: "a remix under the original's name", sourceTitle: "Old Album", trackTitle: "Track One (Challenge Remix)", duration: 201, accepted: false, replaced: true },
+    { name: "another song", sourceTitle: "Old Album", trackTitle: "Wear My Ring", duration: 201, accepted: false, replaced: true },
+    { name: "a remaster of the same song", sourceTitle: "Old Album", trackTitle: "Track One (Remastered 2011)", duration: 201, accepted: false, replaced: false },
+    { name: "cut off or other audio from an accepted source", sourceTitle: "Canonical Album", duration: 150, sourceDuration: 200, accepted: true, replaced: true },
+    { name: "as long as its source, although MusicBrainz disagrees", sourceTitle: "Canonical Album", duration: 260, sourceDuration: 258, accepted: true, replaced: false },
+    { name: "as long as MusicBrainz, although its source disagrees", sourceTitle: "Canonical Album", duration: 202, sourceDuration: 260, accepted: true, replaced: false },
+    { name: "other audio from the chosen source", sourceTitle: null, duration: 260, accepted: true, replaced: true },
+    { name: "already from the chosen source", sourceTitle: null, duration: 205, accepted: true, replaced: false },
   ];
   for (const item of cases) {
     resetActiveSchemaRows(db, ["DownloadQueue", "commands", "TrackFiles"]);
@@ -2670,12 +2677,13 @@ test("checkUpgrades replaces a file that holds other music, whatever its quality
     let sourceItemId = plan.providerTrackItemId;
     if (item.sourceTitle) {
       const releaseId = providerItem("deezer", "release", "old-album", item.sourceTitle);
-      sourceItemId = providerItem("deezer", "track", "old-track", "Track One");
+      sourceItemId = providerItem("deezer", "track", "old-track", item.trackTitle ?? "Track One");
       addReleaseMember(releaseId, sourceItemId);
       if (item.accepted) {
         seedAcceptedTrackEdge({ releaseItemId: releaseId, memberItemId: sourceItemId, canonicalReleaseMbid: "release-1", canonicalTrackMbid: "track-1" });
       }
     }
+    if (item.sourceDuration) db.prepare("UPDATE ProviderItems SET duration_ms = ? WHERE id = ?").run(item.sourceDuration * 1000, sourceItemId);
     insertTrackFile({
       canonical_release_mbid: "release-1", canonical_track_mbid: "track-1", canonical_recording_mbid: "recording-1",
       track_id: plan.trackId, quality: "HIRES_LOSSLESS", codec: "FLAC", bit_depth: 24, sample_rate: 96000,

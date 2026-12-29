@@ -19,6 +19,8 @@ import { getNamingConfig, joinCappedFileName, renderFileStem, renderRelativePath
 import { resolveArtistFolderForIdentityUpdate, resolveArtistFolderForImport, resolveArtistFolderForPersistence, shouldReapplyArtistPathTemplate } from "../music/artist-paths.js";
 import { parseAudioFile, deriveQuality, deriveVideoQuality, convertToMp4, embedVideoThumbnail } from "./audioUtils.js";
 import { copyFileAtomicVerified } from "./media-file-rewrite.js";
+import { describeOtherLength } from "./audio-damage.js";
+import { rejectDeliveredOffer } from "../download/offer-availability.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat, removeEmptyParents, resolveVideoTypeSuffix, type LibraryFileStat } from "./library-files.js";
 import { type DeletionScope } from "./library-deletion-scope.js";
 import { AudioTagService, type StagedAudioTagResult } from "./audio-tag-service.js";
@@ -75,7 +77,7 @@ import {
   resolveCanonicalVideoArtistId,
   resolveOrganizeVideoTitle,
 } from "./video-organize.js";
-import { removeLibraryFile } from "./recycle-bin.js";
+import { recycleLibraryFile, removeLibraryFile } from "./recycle-bin.js";
 import { libraryFoldersChanged, libraryVideoArtistChanged } from "../media-servers/library-changes.js";
 import { parseJsonStringList } from "../../utils/json.js";
 
@@ -321,6 +323,16 @@ export function countReleaseTracks(provider: string, releaseIds: readonly string
     WHERE release.provider = ? AND release.entity_type = 'release'
       AND release.provider_id IN (${releaseIds.map(() => "?").join(", ")})
   `).pluck().get(provider, ...releaseIds) as number;
+}
+
+interface VideoOccupant {
+  id: number;
+  artist_id: number | string;
+  provider: string | null;
+  provider_id: string | null;
+  quality: string | null;
+  file_path: string;
+  library_root: string | null;
 }
 
 export class OrganizerService {
@@ -836,12 +848,13 @@ export class OrganizerService {
     });
     const dest = inlineExpected.expectedPath || separatedDest;
     const organizedVideoRoot = this.resolveLibraryRoot(dest) || params.videoRoot;
-    if (this.resolvePrimaryVideoDestinationConflict({
+    const occupant = this.videoDestinationOccupant({
       destPath: dest,
       incomingProvider: params.provider,
       incomingProviderId: params.providerTrackId,
       incomingQuality: sourceVideoQuality,
-    }) === "skip") {
+    });
+    if (occupant === "skip") {
       try { fs.rmSync(params.src, { force: true }); } catch { /* staging cleanup is best-effort */ }
       return false;
     }
@@ -852,6 +865,7 @@ export class OrganizerService {
     let libraryFileId: number | null = null;
     await this.holdImportFolders([params.src, dest], async () => {
     await this.placeVideo(params.src, dest);
+    if (occupant) await withSqliteWriteGate(() => this.retireReplacedVideo(occupant, dest), "import:replaced-video");
 
     const metrics = await withHddIoPermit(this.importDiskMeta(), () => parseAudioFile(dest));
     derivedVideoQuality = deriveVideoQuality(metrics) ?? row.quality ?? null;
@@ -1665,17 +1679,17 @@ export class OrganizerService {
 
   /**
    * Inline layout uses one primary path per audio stem + Plex type. When another
-   * provider already owns that path, keep the better offer and drop the worse
-   * import (including its TrackFiles row / on-disk file).
+   * provider already owns that path, the better offer stays: "skip" keeps the
+   * occupant, a row is the occupant to retire once the new video is in place.
    */
-  private static resolvePrimaryVideoDestinationConflict(params: {
+  private static videoDestinationOccupant(params: {
     destPath: string;
     incomingProvider: string;
     incomingProviderId: string;
     incomingQuality: string | null;
-  }): "proceed" | "skip" {
+  }): VideoOccupant | "skip" | null {
     const existing = db.prepare(`
-      SELECT id, artist_metadata_id AS artist_id, NULL AS album_id, provider, CAST(provider_id AS TEXT) AS provider_id,
+      SELECT id, artist_metadata_id AS artist_id, provider, CAST(provider_id AS TEXT) AS provider_id,
              quality, file_path, library_root
       FROM TrackFiles
       WHERE file_type = 'video'
@@ -1684,23 +1698,8 @@ export class OrganizerService {
           OR expected_path = ?
         )
       LIMIT 1
-    `).get(params.destPath, params.destPath) as {
-      id: number;
-      artist_id: number | string;
-      album_id: number | string | null;
-      provider: string | null;
-      provider_id: string | null;
-      quality: string | null;
-      file_path: string;
-      library_root: string | null;
-    } | undefined;
-
-    if (!existing) {
-      return "proceed";
-    }
-    if (String(existing.provider_id || "") === String(params.incomingProviderId)) {
-      return "proceed";
-    }
+    `).get(params.destPath, params.destPath) as VideoOccupant | undefined;
+    if (!existing || String(existing.provider_id || "") === String(params.incomingProviderId)) return null;
 
     const compare = compareVideoOffersByQualityThenProvider(
       {
@@ -1715,33 +1714,33 @@ export class OrganizerService {
       },
     );
     // compare < 0 ⇒ incoming ranks better; >= 0 ⇒ keep the occupant.
-    if (compare >= 0) {
-      console.log(
-        `[Organizer] Skipping video ${params.incomingProviderId}; preferred offer already at ${params.destPath}`,
-      );
-      return "skip";
-    }
+    if (compare < 0) return existing;
+    console.log(
+      `[Organizer] Skipping video ${params.incomingProviderId}; preferred offer already at ${params.destPath}`,
+    );
+    return "skip";
+  }
 
+  private static retireReplacedVideo(existing: VideoOccupant, destPath: string): void {
     const resolvedExisting = resolveStoredLibraryPath({
       filePath: existing.file_path,
       libraryRoot: existing.library_root,
     });
-    // The video goes last: when a removal fails, its row still has its file.
     for (const ext of [".jpg", ".png", ".nfo"]) {
       removeLibraryFile(resolvedExisting.replace(/\.mp4$/i, ext));
     }
-    removeLibraryFile(resolvedExisting);
+    if (!this.isSameFile(resolvedExisting, destPath)) removeLibraryFile(resolvedExisting);
     try {
       recordHistoryEvent({
         artistId: existing.artist_id,
-        albumId: existing.album_id,
+        albumId: null,
         mediaId: existing.provider_id,
         libraryFileId: existing.id,
         eventType: HISTORY_EVENT_TYPES.TrackFileDeleted,
         quality: existing.quality,
         data: {
           deletedPath: resolvedExisting,
-          replacementPath: params.destPath,
+          replacementPath: destPath,
           fileType: "video",
           reason: "primary_inline_video_upgrade",
         },
@@ -1763,10 +1762,7 @@ export class OrganizerService {
           )
         )
     `).run(`${stemPrefix}.jpg`, `${stemPrefix}.nfo`, String(existing.provider_id || ""));
-    console.log(
-      `[Organizer] Replacing video at ${params.destPath} with better offer ${params.incomingProviderId}`,
-    );
-    return "proceed";
+    console.log(`[Organizer] Replaced ${existing.provider_id} at ${destPath} with a better offer`);
   }
 
   /** Return the library root that contains the given absolute path, or null. */
@@ -1788,6 +1784,26 @@ export class OrganizerService {
   /** Hold every album folder a placement touches until `fn` finishes, including its database write. */
   private static holdImportFolders<T>(files: readonly string[], fn: () => Promise<T>): Promise<T> {
     return withAlbumFolders(files.map((file) => path.dirname(file)), OrganizerService.importDiskMeta(), fn);
+  }
+
+  /** Throws when the downloaded audio cannot be the song its service lists. */
+  private static async refuseOtherMusic(input: {
+    provider: string | null | undefined;
+    providerId: string | null | undefined;
+    canonicalTrackMbid: string | null | undefined;
+    duration: number | null | undefined;
+  }): Promise<void> {
+    const provider = input.provider || getDefaultStreamingSource();
+    const lengths = db.prepare(`
+      SELECT source.duration_ms / 1000.0 AS source, track.length_ms / 1000.0 AS track
+      FROM ProviderItems source LEFT JOIN Tracks track ON track.mbid = ?
+      WHERE source.provider = ? AND source.entity_type = 'track' AND source.provider_id = ?
+    `).get(input.canonicalTrackMbid ?? null, provider, input.providerId ?? null) as
+      { source: number | null; track: number | null } | undefined;
+    const otherMusic = describeOtherLength({ file: input.duration, source: lengths?.source, track: lengths?.track });
+    if (!otherMusic) return;
+    await rejectDeliveredOffer(db, { provider, entityType: "track", providerId: String(input.providerId) }, otherMusic);
+    throw new Error(otherMusic);
   }
 
   private static describeOrganizeTrackFailure(error: unknown, destFile: string): string {
@@ -1814,6 +1830,8 @@ export class OrganizerService {
   private static moveFileBytes(sourcePath: string, destPath: string): void {
     this.ensureDir(path.dirname(destPath));
     libraryFoldersChanged(path.dirname(sourcePath), path.dirname(destPath));
+    // Without a recycle bin the rename replaces the old file in one step.
+    if (fs.existsSync(destPath) && !this.isSameFile(sourcePath, destPath)) recycleLibraryFile(destPath);
     try {
       fs.renameSync(sourcePath, destPath);
       return;
@@ -1830,10 +1848,11 @@ export class OrganizerService {
   /** Puts a downloaded video in the library as an MP4. */
   private static async placeVideo(sourcePath: string, destPath: string): Promise<void> {
     if (path.extname(sourcePath).toLowerCase() === ".mp4") return this.moveFileCrossDevice(sourcePath, destPath);
-    if (!await withHddIoPermit(this.importDiskMeta(), () => convertToMp4(sourcePath, destPath))) {
+    const converted = path.join(path.dirname(sourcePath), `${path.parse(sourcePath).name}.mp4`);
+    if (!await withHddIoPermit(this.importDiskMeta(), () => convertToMp4(sourcePath, converted))) {
       throw new Error(`[Organizer] MP4 conversion failed for ${sourcePath}`);
     }
-    libraryFoldersChanged(path.dirname(destPath));
+    await this.moveFileCrossDevice(converted, destPath);
     try { fs.rmSync(sourcePath, { force: true }); } catch (error) { console.warn(`[Organizer] Could not delete ${sourcePath}:`, error); }
   }
 
@@ -2814,6 +2833,8 @@ export class OrganizerService {
           statusMessage: `Importing ${trackTitle}`,
         });
 
+        await this.refuseOtherMusic({ ...canonicalIdentity, duration: metrics.duration });
+
         const stagedReplayGain = stagedFinalization.replayGainByPath.get(srcFile) ?? null;
         const stagedTagResult = stagedFinalization.tagResults.get(srcFile) ?? null;
         const fileHash = await computeFileSha256(srcFile);
@@ -3467,6 +3488,7 @@ export class OrganizerService {
         : naming.album_track_path_single;
       const trackNamingTemplate = path.join(artistFolder, trackTemplate);
       const metrics = await parseAudioFile(src);
+      await this.refuseOtherMusic({ ...canonicalIdentity, duration: metrics.duration });
       const derivedQuality = deriveQuality(ext, metrics);
         if (!metrics.codec || derivedQuality === "UNKNOWN" || isSpatialAudioQuality(derivedQuality) !== isSpatial) {
           throw new Error("Probed audio does not match the requested library slot");
@@ -4056,12 +4078,13 @@ export class OrganizerService {
       });
       const dest = inlineExpected.expectedPath || separatedDest;
       const organizedVideoRoot = this.resolveLibraryRoot(dest) || videoRoot;
-      if (this.resolvePrimaryVideoDestinationConflict({
+      const occupant = this.videoDestinationOccupant({
         destPath: dest,
         incomingProvider: videoProvider,
         incomingProviderId: providerId,
         incomingQuality: sourceVideoQuality,
-      }) === "skip") {
+      });
+      if (occupant === "skip") {
         try { fs.rmSync(src, { force: true }); } catch (e) {
           console.warn("Failed to delete skipped video source", e);
         }
@@ -4088,6 +4111,7 @@ export class OrganizerService {
         ...previousVideos.map((row) => row.resolvedPath),
       ], async () => {
       await this.placeVideo(src, dest);
+      if (occupant) await withSqliteWriteGate(() => this.retireReplacedVideo(occupant, dest), "import:replaced-video");
 
       // Analyze file quality/resolution from the actual downloaded file.
       const metrics = await withHddIoPermit(this.importDiskMeta(), () => parseAudioFile(dest));

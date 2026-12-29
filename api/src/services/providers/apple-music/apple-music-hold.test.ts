@@ -320,7 +320,7 @@ test("truncated segment errors ('decode mdat', 'does not match expected length',
   const realMessage2Short = "decode mdat pos 17063423 ...";
   const unexpectedEofMessage = "Failed to run v2: decode mdat: unexpected EOF";
 
-  for (const msg of [realMessage1, realMessage2, realMessage2Short, unexpectedEofMessage]) {
+  for (const msg of [realMessage1, realMessage2, realMessage2Short, unexpectedEofMessage, "Failed to run v2: decryptFragment: read tcp 127.0.0.1:41234->127.0.0.1:10020: read: connection reset by peer"]) {
     assert.equal(isAppleTruncatedSegmentError(msg), true, `should recognize as truncated segment: ${msg}`);
     assert.equal(isAppleDecryptFailure(msg), false, `should not be decrypt failure: ${msg}`);
     assert.equal(isAppleSessionFailure(msg), false, `should not be session failure: ${msg}`);

@@ -7,8 +7,6 @@ import {
 import { getEnabledDownloadLibrarySlots } from "../download/download-library-slots.js";
 import { hydrateTrackRows } from "./track-query-service.js";
 import {
-    buildLibraryArtistMonitoredExistsSql,
-    buildManagedArtistPredicate,
     loadArtistLibraryMembershipMap,
 } from "./managed-artists.js";
 import { loadArtistWithEffectiveMonitor } from "./artist-monitoring.js";
@@ -36,7 +34,6 @@ import {
 import { ARTIST_TOP_TRACK_LIMIT } from "./artist-top-track-service.js";
 import { streamingProviderManager } from "../providers/index.js";
 
-const managedArtistPredicate = buildManagedArtistPredicate("a");
 
 function sqlStringLiteral(value: string): string {
     return `'${String(value).replace(/'/g, "''")}'`;
@@ -206,6 +203,7 @@ export function mapReleaseGroupCard(row: Record<string, any>, options: {
           ? null
           : Number(row.spatial_plan_target_track_count),
         is_monitored: Boolean(row.wanted),
+        redundant_of: row.wanted ? null : row.redundant_of ?? null,
         downloaded: options.downloadStats?.downloadedPercent ?? 0,
         is_downloaded: options.downloadStats?.isDownloaded ?? false,
         track_file_count: Number(options.downloadStats?.downloadedTracks || 0),
@@ -278,7 +276,15 @@ function loadArtistReleaseGroupRows(artistMbid: string): any[] {
           WHEN stereo.release_group_id IS NULL AND spatial.release_group_id IS NULL THEN 0
           WHEN stereo.monitored = 1 OR spatial.monitored = 1 THEN 1
           ELSE 0
-        END AS wanted
+        END AS wanted,
+        (
+          SELECT outcome.replacement_title
+          FROM LibraryCurationOutcomes outcome
+          WHERE outcome.release_group_id = release_group.id
+            AND outcome.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)
+            AND outcome.outcome = 'replaced'
+          LIMIT 1
+        ) AS redundant_of
       FROM wanted_groups
       JOIN Albums release_group
         ON release_group.id = wanted_groups.id
@@ -483,12 +489,6 @@ export function releaseGroupModuleRows(releaseGroupCards: any[]): any[] {
     return rows;
 }
 
-// Credit shells with no library membership stay out of the library list.
-const unhydratedArtistShellPredicate = `NOT (
-    a.name = CAST(a.mbid AS TEXT)
-    AND NOT ${buildLibraryArtistMonitoredExistsSql("a")}
-)`;
-
 export class ArtistQueryService {
     static listArtists(input: ArtistListQuery): ArtistsListResponseContract {
         const limit = input.limit;
@@ -501,7 +501,6 @@ export class ArtistQueryService {
         const includeCounts = input.includeCounts !== false;
 
         const params: Array<string | number> = [];
-        let query: string;
 
         const orderBy = (() => {
             switch (sortParam) {
@@ -518,49 +517,21 @@ export class ArtistQueryService {
             }
         })();
 
-        if (monitoredFilter === false) {
-            // Pause (policy none) still has a LibraryArtists row; unmonitor is absence.
-            const where: string[] = [
-                unhydratedArtistShellPredicate,
-                `NOT ${managedArtistPredicate}`,
-            ];
-            if (search) {
-                where.push("a.name LIKE ?");
-                const searchParam = `%${search}%`;
-                params.push(searchParam);
-            }
-            const whereClause = ` WHERE ${where.join(" AND ")}`;
-            query = `
-      SELECT
-        a.mbid AS id,
-        a.id AS artist_metadata_id,
-        a.mbid,
-        a.name,
-        a.sort_name,
-        a.picture,
-        a.cover_image_url,
-        a.popularity,
-        a.type,
-        NULL AS path,
-        NULL AS last_scanned,
-        NULL AS user_date_added,
-        NULL AS policy,
-        0 AS effective_monitor
-      FROM ArtistMetadata a
-      ${whereClause}
-      ${orderBy} LIMIT ? OFFSET ?
-    `;
-        } else {
-            // Drive library artist queries from LibraryArtists so ArtistMetadata
-            // credit rows (tens of thousands) are never scanned.
-            const whereClause = search ? "WHERE a.name LIKE ?" : "";
-            if (search) params.push(`%${search}%`);
-            query = `
+        // Driven from LibraryArtists, so the tens of thousands of credited
+        // artists in ArtistMetadata are never scanned.
+        const where: string[] = [];
+        if (monitoredFilter !== undefined) where.push(`managed.followed = ${monitoredFilter ? 1 : 0}`);
+        if (search) {
+            where.push("a.name LIKE ?");
+            params.push(`%${search}%`);
+        }
+        const query = `
       WITH managed AS (
         SELECT
           membership.artist_metadata_id,
           MAX(membership.metadata_last_checked_at) AS last_scanned,
-          MIN(membership.added_at) AS user_date_added
+          MIN(membership.added_at) AS user_date_added,
+          MAX(membership.policy <> 'none') AS followed
         FROM LibraryArtists membership
         JOIN Libraries library
           ON library.id = membership.library_id AND library.enabled = 1
@@ -576,17 +547,15 @@ export class ArtistQueryService {
         a.cover_image_url,
         a.popularity,
         a.type,
-        NULL AS path,
+        a.status,
         managed.last_scanned,
         managed.user_date_added,
-        NULL AS policy,
-        1 AS effective_monitor
+        managed.followed AS effective_monitor
       FROM managed
       JOIN ArtistMetadata a ON a.id = managed.artist_metadata_id
-      ${whereClause}
+      ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
       ${orderBy} LIMIT ? OFFSET ?
     `;
-        }
 
         params.push(limit + 1, offset);
 
@@ -1340,6 +1309,7 @@ export class ArtistQueryService {
 
         const bio = artist.overview || null;
         const { images: artistImages, ...artistPayload } = artist;
+        const statistics = ArtistStatisticsService.getStatisticsMap([String(artist.mbid)]).get(String(artist.mbid));
         const artistFiles = db.prepare(`
       SELECT id AS id,
         COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
@@ -1402,6 +1372,8 @@ export class ArtistQueryService {
                 is_monitored: Boolean(artist.effective_monitor),
                 policy: artist.policy ?? null,
                 is_downloaded: artistDownloadStats.isDownloaded,
+                monitored_track_count: Number(statistics?.monitored_track_count || 0),
+                track_file_count: Number(statistics?.track_file_count || 0),
             },
             rows,
             // Page-load hydration may still refresh stale bios/covers. "Needs scan"

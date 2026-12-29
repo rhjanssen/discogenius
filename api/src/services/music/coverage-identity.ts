@@ -689,19 +689,13 @@ function sameSongOnAlbum(left: RecordingFacts, right: RecordingFacts): boolean {
   const markers = (facts: RecordingFacts) => new Set(facts.versionKey.split(",").filter(Boolean));
   const [ours, theirs] = [markers(left), markers(right)];
   const onlyOneSide = (marker: string) => ours.has(marker) !== theirs.has(marker);
-  const isMixQualifier = (marker: string) => marker === "remix" || marker === "mix";
   const onlyOccasion = [...ours, ...theirs]
     .every((marker) => !onlyOneSide(marker) || OCCASION_QUALIFIERS.has(marker)
       || (sameTrack && marker === "version"));
-  const onlyOccasionOrMissingMix = [...ours, ...theirs]
-    .every((marker) => !onlyOneSide(marker) || OCCASION_QUALIFIERS.has(marker)
-      || (sameTrack && marker === "version")
-      || (samePlaceCloseTitle && isMixQualifier(marker)));
   // What is on a studio album and does not say it is live is the studio version, however long the concert took.
   const isStudio = (facts: RecordingFacts, own: Set<string>, other: Set<string>) => facts.recording.foundOn === "own release"
     && [...other].some((marker) => OCCASION_QUALIFIERS.has(marker) && !own.has(marker));
-  const withinGap = onlyOccasion ? gap < 1000 : gap <= SAME_TRACK_LENGTH_MS;
-  return onlyOccasionOrMissingMix && withinGap && !isStudio(left, ours, theirs) && !isStudio(right, theirs, ours);
+  return onlyOccasion && gap < 1000 && !isStudio(left, ours, theirs) && !isStudio(right, theirs, ours);
 }
 
 /** Pairs that are one song on an album, closest in length first. */

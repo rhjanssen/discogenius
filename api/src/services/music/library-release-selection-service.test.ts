@@ -353,7 +353,7 @@ test("an auto-curated edition is replaced by a manual selection", () => {
   }
 });
 
-test("the album lock reaches the edition rows planning actually consults", () => {
+test("the album lock reaches the edition rows planning actually consults", async () => {
   const artistMbid = "cccccccc-1111-4111-8111-111111111111";
   const albumMbid = "cccccccc-2222-4222-8222-222222222222";
   resetActiveSchemaRows(db, ["Libraries", "MetadataProfiles", "quality_profiles"]);
@@ -398,7 +398,7 @@ test("the album lock reaches the edition rows planning actually consults", () =>
       "choosing an edition is a user decision",
     );
 
-    AlbumCommandService.updateAlbum(albumMbid, true, true, { kind: "library", libraryId: 1 });
+    await AlbumCommandService.updateAlbum(albumMbid, true, true, { kind: "library", libraryId: 1 });
 
     // There is exactly one lock, on the Album, and every consumer reads it from
     // there. A second per-edition lock could disagree with this one; that is the
@@ -416,7 +416,7 @@ test("the album lock reaches the edition rows planning actually consults", () =>
     assert.equal(service.getAvailability(albumMbid).libraries[0].selections
       .every((selection) => selection.locked), true);
 
-    AlbumCommandService.updateAlbum(albumMbid, true, false, { kind: "library", libraryId: 1 });
+    await AlbumCommandService.updateAlbum(albumMbid, true, false, { kind: "library", libraryId: 1 });
     assert.equal(
       (db.prepare("SELECT locked FROM LibraryAlbums WHERE release_group_id = 1")
         .get() as { locked: number }).locked,

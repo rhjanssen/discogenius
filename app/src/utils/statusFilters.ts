@@ -16,6 +16,12 @@ export const defaultStatusFilters: StatusFilters = {
   onlyNotDownloaded: false,
 };
 
+/** The artists page shows everyone in the library, like the artists page of Lidarr. */
+export const defaultArtistStatusFilters: StatusFilters = { ...defaultStatusFilters, onlyMonitored: false };
+
+/** The state a pair of filters asks for, or `undefined` when it does not filter. */
+export const chosenOf = (only: boolean, onlyNot: boolean): boolean | undefined => only === onlyNot ? undefined : only;
+
 /** A pair with neither or both options on does not filter. */
 const allows = (only: boolean, onlyNot: boolean, state: boolean) => only === onlyNot || only === state;
 

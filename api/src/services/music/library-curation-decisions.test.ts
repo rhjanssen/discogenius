@@ -217,7 +217,7 @@ test("a user unmonitor is skipped by the next curation pass", () => {
   `).get() as { n: number }).n, 1);
 });
 
-test("coverage deletes only a file whose recording is already on a monitored edition", () => {
+test("coverage deletes only a file whose recording is already on a monitored edition", async () => {
   updateConfig("monitoring", { remove_unmonitored_files: true });
   const artistId = seedArtist("artist-files", "Files");
   seedAlbum({ id: 3, mbid: "rg-files", artistId, artistMbid: "artist-files", title: "Files" });
@@ -228,18 +228,20 @@ test("coverage deletes only a file whose recording is already on a monitored edi
   const same = seedFile({ artistId, albumId: 3, editionId: 32, recordingId: 601, name: "covered-extra" });
   const other = seedFile({ artistId, albumId: 3, editionId: 32, recordingId: 602, name: "other-extra" });
 
-  const pruned = LibraryFilesService.pruneUnmonitoredFiles("artist-files");
+  const pruned = await LibraryFilesService.pruneUnmonitoredFiles("artist-files");
   assert.equal(fs.existsSync(covered), true);
   assert.equal(fs.existsSync(same), false);
   assert.equal(fs.existsSync(other), true);
   assert.equal(pruned.deleted, 1);
 
-  LibraryFilesService.pruneUnmonitoredForReleaseGroup("rg-files", { immediate: true, editionIds: [32] });
+  await LibraryFilesService.removeFilesUserUnmonitored("rg-files", { libraryIds: [999], editionIds: [32] });
+  assert.equal(fs.existsSync(other), true, "an unmonitor in another library leaves it alone");
+  await LibraryFilesService.removeFilesUserUnmonitored("rg-files", { libraryIds: [1], editionIds: [32] });
   assert.equal(fs.existsSync(other), false, "a user unmonitor deletes that edition without waiting for coverage");
   assert.equal(fs.existsSync(covered), true);
 });
 
-test("Private Investigations keeps a stale edition and drops a current redundant one", () => {
+test("Private Investigations keeps a stale edition and drops a current redundant one", async () => {
   updateConfig("monitoring", { remove_unmonitored_files: true });
   const artistId = seedArtist("artist-pi", "Dire Straits");
   seedAlbum({
@@ -281,7 +283,7 @@ test("Private Investigations keeps a stale edition and drops a current redundant
   assert.ok(after.includes(42) || after.includes(43));
   assert.equal(after.includes(42) && after.includes(43), false, "one current edition covers the recording");
 
-  LibraryFilesService.pruneUnmonitoredFiles("artist-pi");
+  await LibraryFilesService.pruneUnmonitoredFiles("artist-pi");
   assert.equal(fs.existsSync(staleFile), true, "stale-match files are not deleted");
   assert.equal(fs.existsSync(keptFile) || fs.existsSync(redundantFile), true);
   const dropped = after.includes(42) ? redundantFile : keptFile;
@@ -496,6 +498,28 @@ test("a compilation that leaves says on which albums its songs are", () => {
   assert.equal(leaving([debut]), "Unmonitored by curation: its songs are on Debut");
   assert.equal(leaving([second, debut]), "Unmonitored by curation: its songs are on Debut and Second");
   assert.equal(leaving([third, second, debut]), "Unmonitored by curation: its songs are on Debut and 2 other albums");
+});
+
+test("a single that was never monitored is marked too, until its album is gone", () => {
+  const artistId = seedArtist("artist-single", "Single");
+  const seed = (id: number, title: string, songs: number[], type: string) => {
+    seedAlbum({ id, mbid: `group-${id}`, artistId, artistMbid: "artist-single", title });
+    db.prepare("UPDATE Albums SET primary_type = ? WHERE id = ?").run(type, id);
+    seedEdition({ id: id * 10, mbid: `edition-${id}`, albumId: id, albumMbid: `group-${id}`, artistMbid: "artist-single", title });
+    songs.forEach((song, index) => {
+      seedTrack(id * 10, id * 100 + index, song, `Song ${song}`, index + 1);
+      seedMatch(id * 10, id * 100 + index, song, PROVIDER_TRACK_MATCHER_VERSION);
+    });
+  };
+  seed(1, "First Taste", [1], "Single");
+  seed(2, "The Album", [1, 2], "Album");
+  curate();
+  assert.deepEqual(monitoredEditions(), [20]);
+  assert.equal(albumDecisionView(db, "group-1").label, "Unmonitored by curation: its songs are on The Album");
+
+  db.prepare("INSERT INTO LibraryUserExclusions (library_id, release_group_id, edition_id) SELECT library_id, 2, NULL FROM LibraryEditions").run();
+  curate();
+  assert.notEqual(albumDecisionView(db, "group-1").label, "Unmonitored by curation: its songs are on The Album");
 });
 
 test("on a compilation only the artist's own songs count", () => {

@@ -34,6 +34,7 @@ const {
 const {
   clearInPlaceTagCrashHooks,
   crashNextInPlaceTagWrite,
+  failedInPlaceTagUndos,
   hasPendingInPlaceTagUndo,
   isInPlaceTagCrash,
   recoverInPlaceTagUndos,
@@ -638,6 +639,33 @@ test("a killed in-place FLAC tag write restores the original file on startup", {
     // The first write adds padding and may replace the file. The second is in place.
     assert.equal((await writeMediaTagsWithTagLib(filePath, formatTags(".flac"))).success, true);
     await assertKilledInPlaceWriteRestores(filePath, { TITLE: "Torn header" });
+  } finally {
+    clearInPlaceTagCrashHooks();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("a tag write that cannot be undone holds up nothing else, and never touches the file that replaced it", { skip: !hasFfmpeg }, async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-flac-undo-lost-"));
+  const filePath = path.join(tempDir, "sample.flac");
+  try {
+    generateAudio(filePath, ["-c:a", "flac"]);
+    assert.equal((await writeMediaTagsWithTagLib(filePath, formatTags(".flac"))).success, true);
+    crashNextInPlaceTagWrite();
+    await assert.rejects(() => writeMediaTagsWithTagLib(filePath, { TITLE: "Torn header" }));
+    const undo = path.join(tempDir, fs.readdirSync(tempDir).find((name) => name.endsWith(".bin"))!);
+    const undoBytes = fs.readFileSync(undo);
+    fs.writeFileSync(undo, "damaged");
+
+    assert.equal((await recoverInPlaceTagUndos()).length, 1);
+    assert.equal(hasPendingInPlaceTagUndo(), false, "the rest of the library goes on");
+    assert.equal(failedInPlaceTagUndos().length, 1, "and it is reported");
+    assert.equal((await writeMediaTagsWithTagLib(filePath, { TITLE: "Again" })).success, true);
+    const wanted = fs.readFileSync(filePath);
+    fs.writeFileSync(undo, undoBytes);
+    assert.deepEqual(await recoverInPlaceTagUndos(), []);
+    assert.ok(fs.readFileSync(filePath).equals(wanted));
+    assert.equal(failedInPlaceTagUndos().length, 0);
   } finally {
     clearInPlaceTagCrashHooks();
     fs.rmSync(tempDir, { recursive: true, force: true });

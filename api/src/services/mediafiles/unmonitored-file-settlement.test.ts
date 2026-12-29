@@ -106,6 +106,17 @@ test("curation removes the copy of an edition it replaced", async () => {
   assert.deepEqual([flags(101), flags(102)], [[false], [true]]);
 });
 
+test("nothing is cleaned up for an artist the user stopped following", async () => {
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitored(), [102]);
+  db.prepare("UPDATE LibraryArtists SET policy = 'none'").run();
+  file(101, CD, "2008");
+  file(102, CD, "2018");
+  await CurationService.processAll(ARTIST);
+  await settleArtistFiles(ARTIST);
+  assert.deepEqual(onDisk(), { ...on(101, "2008"), ...on(102, "2018") });
+});
+
 test("a better copy moves to the monitored edition instead of being deleted", async () => {
   const better = file(101, HIRES, "24 bit");
   file(102, CD, "16 bit");
@@ -536,8 +547,8 @@ test("unmonitored-files:move updates only populated sidecar tables and preserves
   let extraStateAfterMove: Array<{ track_file_id: number; canonical_release_group_mbid: string | null; canonical_release_mbid: string | null; canonical_track_mbid: string | null; canonical_recording_mbid: string | null }> | undefined;
 
   const { LibraryFilesService } = await import("./library-files.js");
-  const origPrune = LibraryFilesService.pruneUnmonitoredFilesAsync.bind(LibraryFilesService);
-  t.mock.method(LibraryFilesService, "pruneUnmonitoredFilesAsync", async (...args: Parameters<typeof LibraryFilesService.pruneUnmonitoredFilesAsync>) => {
+  const origPrune = LibraryFilesService.pruneUnmonitoredFiles.bind(LibraryFilesService);
+  t.mock.method(LibraryFilesService, "pruneUnmonitoredFiles", async (...args: Parameters<typeof LibraryFilesService.pruneUnmonitoredFiles>) => {
     if (!loserStateAfterMove) {
       loserStateAfterMove = db.prepare(
         "SELECT track_id, album_edition_id, recording_id, canonical_recording_mbid FROM TrackFiles WHERE id = ?",

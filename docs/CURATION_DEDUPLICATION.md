@@ -7,7 +7,7 @@ MusicBrainz is identity. Providers are availability. Each library (stereo, spati
 - MusicBrainz defines artists, release groups, releases, media, tracks, and recordings.
 - Providers define offers. `ProviderItems` is the offer cache. There is no second provider catalog.
 - `ProviderArtistMatches`, `ProviderEditionMatches`, `ProviderTrackMatches`, and `ProviderVideoMatches` are the only provider-to-canonical edges. There is no `ProviderItemMatches`.
-- `LibraryAlbums` / `LibraryEditions` / `LibraryVideos` are wanted-in-this-library. Row existence is the statement. Unmonitor deletes the row.
+- `LibraryAlbums` / `LibraryEditions` / `LibraryVideos` are wanted-in-this-library. Row existence is the statement. Unmonitoring an album or video deletes the row.
 - `AcquisitionPlanSources` and `AcquisitionPlanTracks` persist how this library will acquire this edition. Plans do not invent identity.
 
 ## Libraries, not slots
@@ -53,17 +53,29 @@ One provider item accepted for the same recording on two editions is the edition
 
 Provider album art, and the provider album id shown for a release group, are used only when the provider item is that edition: the plan is `single_source`, or the match relation is `exact` or `source_superset`. An `overlap` or `source_subset` donor, including one matched onto this edition, is not the cover and is not the album's provider id. Cover Art Archive is the fallback.
 
+## Following an artist
+
+`LibraryArtists.policy` says what the app does by itself for an artist in the library:
+
+- **All releases** (`all`): everything the filters pass.
+- **Only new releases** (`new`): what came out since the artist was added, next to what is there.
+- **Not monitored** (`none`): nothing is added, searched, upgraded, curated away or cleaned up. Albums and files stay, also with Remove unmonitored files on. An album the user chooses is still fetched.
+
+Unmonitoring an artist is therefore never a way to delete music. "Remove from library" is: it takes the artist out with every album and video that is only there because of them, and deletes the files only when asked. An album shared with another artist in the library stays. A followed playlist that downloads tracks brings those tracks, not the artist.
+
+The artists page shows completeness with the states of Lidarr and Sonarr: green is complete and the artist has ended, teal is complete and active, coral misses music, amber misses music of an artist nobody follows. An album that is unmonitored because its songs are on other albums is marked Redundant.
+
 ## Automatic curation and user decisions
 
 `enable_redundancy_filter` stays the config key. The settings label is Automatic curation. Default remains on, so existing installs do not change behaviour until someone turns it off.
 
-Off is plain Lidarr. Adding an artist monitors one edition per release group inside the selected types and statuses. The app does not auto-unmonitor. Only a person, an artist unmonitor, or a type/status setting changes that. Selection, compilation gap-fill, empty-album pruning, and redundancy pruning all stay gated.
+Off is plain Lidarr. Adding an artist monitors one edition per release group inside the selected types and statuses. The app does not auto-unmonitor. Only a person or a type/status setting changes that. Selection, compilation gap-fill, empty-album pruning, and redundancy pruning all stay gated.
 
 On, curation monitors the editions needed to cover the discography. Several editions of one release group are allowed. Only then does it auto-unmonitor a redundant edition.
 
 A manual monitor, unmonitor, or edition pick sets `decision = 'user'` (`LibraryAlbums.locked = 1` for the album, `LibraryEditions.selection_mode = 'manual'` for that edition). Rows that were already locked migrate to `decision = 'user'`. User unmonitor deletes the monitored rows and writes `LibraryUserExclusions` (release group, or one edition). The next pass, in either mode, skips that exclusion, and compilation gap-fill does not treat those recordings as a hole to fill. Curation never overrides a user decision. An album the user chose keeps an edition whatever its release type, also when other albums hold the same recordings. Back to automatic clears the exclusion, sets `decision` back to `curation`, and recomputes. The album page shows who decided: "Unmonitored by curation: replaced by <edition>", "Waiting for replacement: N of M tracks covered", "Unmonitored by you", or "Chosen by you".
 
-File ownership does not keep an edition. An edition that still has files stays monitored only when an accepted automatic track match is older than the current matcher, so a stale match cannot unmonitor it or delete its files. With Remove unmonitored files on, a user unmonitor deletes that album's files immediately. With the same setting, the files follow curation at the end of every pass, after every import, and in the daily housekeeping (`unmonitored-file-policy.ts` decides, `unmonitored-file-settlement.ts` acts):
+File ownership does not keep an edition. An edition that still has files stays monitored only when an accepted automatic track match is older than the current matcher, so a stale match cannot unmonitor it or delete its files. With Remove unmonitored files on, a user unmonitor deletes that album's files immediately. With the same setting, the files of followed artists follow curation at the end of every pass, after every import, and in the daily housekeeping (`unmonitored-file-policy.ts` decides, `unmonitored-file-settlement.ts` acts):
 
 - The monitored edition has the same music, as good or better: the file is deleted.
 - The monitored edition lacks it, or has a lesser copy: the file moves there, is renamed and retagged, and the lesser copy goes. Nothing is downloaded again because curation prefers another edition. "Lesser" follows the quality profile: a library that is content with lossless does not swap 16 bit for 24 bit.

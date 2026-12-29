@@ -26,7 +26,7 @@ export function normalizeProviderId(provider: string): string {
  * failures, and must not cause an auth hold or re-login banner.
  */
 export const APPLE_TRUNCATED_SEGMENT_PATTERN =
-  /decode mdat|does not match expected length|unexpected eof/iu;
+  /decode mdat|does not match expected length|unexpected eof|decryptFragment:.*connection reset by peer/iu;
 
 export function isAppleTruncatedSegmentError(error: unknown): boolean {
   if (!error) return false;

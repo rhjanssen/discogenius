@@ -7,7 +7,7 @@ import { parseScanFileFilter } from "../mediafiles/scan-file-filter.js";
 import { CurationService } from "./curation-service.js";
 import { DownloadMissingService, type DownloadMissingResult } from "./download-missing-service.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
-import { isArtistLibraryMonitored } from "./managed-artists.js";
+import { isArtistInLibrary } from "./managed-artists.js";
 import { getArtistWorkflowPhases, type ArtistWorkflow } from "./artist-workflow.js";
 import { appEvents, AppEvent } from "../commands/app-events.js";
 import { CommandTrigger } from "../commands/command-trigger.js";
@@ -100,7 +100,7 @@ export class ArtistPipelineService {
             workflow,
         });
 
-        const isMonitored = isArtistLibraryMonitored(artistId);
+        const isMonitored = isArtistInLibrary(artistId);
         if (!isMonitored) {
             await withSqliteWriteGate(() => RefreshArtistService.markArtistRefreshComplete(artistId), "artist-pipeline:refresh-complete");
             options.onProgress?.(100, "metadata refresh complete (unmonitored)");

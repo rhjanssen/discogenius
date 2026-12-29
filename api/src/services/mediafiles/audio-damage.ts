@@ -66,6 +66,25 @@ export async function ensurePlayableAudio(filePath: string): Promise<string | nu
 }
 
 /**
+ * Why the audio cannot be the song its source lists, or null. Some services
+ * hold another recording, a clip or a part of the song under an id. Fades and
+ * silence differ a few seconds between copies; a file as long as MusicBrainz
+ * says is right whatever the source claims.
+ */
+export function describeOtherLength(seconds: {
+  file: number | null | undefined;
+  source: number | null | undefined;
+  track: number | null | undefined;
+}): string | null {
+  const file = Number(seconds.file);
+  const source = Number(seconds.source);
+  const track = Number(seconds.track);
+  const differs = (listed: number) => Math.abs(file - listed) > Math.max(10, listed * 0.05);
+  if (!(file > 0) || !(source > 0) || !differs(source) || (track > 0 && !differs(track))) return null;
+  return `Other music: the file lasts ${Math.round(file)} s, the song ${Math.round(source)} s`;
+}
+
+/**
  * Container and stream sanity check for downloaded videos before import.
  * Returns why the video cannot be imported, or null when a video stream and
  * positive duration are readable (or when ffprobe is unavailable).

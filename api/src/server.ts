@@ -48,13 +48,11 @@ import {
   startRuntimeDiagnostics,
   trackRuntimeRequest,
 } from "./services/commands/runtime-diagnostics.js";
-import { runRuntimeMaintenance } from "./services/commands/runtime-maintenance.js";
 import { getRecentHealthDiagnosticsSnapshot } from "./services/commands/health.js";
 import { startPushMessages } from "./services/notifications/push-messages.js";
 import { runRead } from "./services/database/read-workers.js";
 import { CommandExecutor } from "./services/commands/command-executor.js";
 import { CommandWorkerPool } from "./services/commands/worker/command-worker-pool.js";
-import { readIntEnv } from "./utils/env.js";
 import { ArtistTopTrackService } from "./services/music/artist-top-track-service.js";
 import { CommandTrigger } from "./services/commands/command-trigger.js";
 import { FileMutationJournal } from "./services/mediafiles/file-mutation-journal.js";
@@ -117,45 +115,6 @@ const hostname = String(process.env.DISCOGENIUS_BIND_IP || "127.0.0.1").trim() |
 
 const app: Express = express();
 
-let runtimeMaintenanceStarted = false;
-
-async function runStartupMaintenance() {
-  if (runtimeMaintenanceStarted) {
-    return;
-  }
-
-  runtimeMaintenanceStarted = true;
-  console.log("[Maintenance] Running deferred startup maintenance");
-
-  try {
-    await runRuntimeMaintenance();
-    console.log("[Maintenance] Startup maintenance completed");
-  } catch (error) {
-    console.error("[Maintenance] Startup maintenance failed:", error);
-  }
-}
-
-function scheduleStartupMaintenance() {
-  if (process.env.DISCOGENIUS_STARTUP_MAINTENANCE !== "1") {
-    console.log(
-      "[Maintenance] Startup maintenance is disabled by default. " +
-      "Set DISCOGENIUS_STARTUP_MAINTENANCE=1 to enable deferred startup maintenance.",
-    );
-    return;
-  }
-
-  const delayMs = readIntEnv("DISCOGENIUS_STARTUP_MAINTENANCE_DELAY_MS", 30000, 0);
-  console.log(
-    `[Maintenance] Startup maintenance scheduled in ${delayMs}ms ` +
-    "(configure DISCOGENIUS_STARTUP_MAINTENANCE_DELAY_MS to change delay).",
-  );
-
-  const timer = setTimeout(() => {
-    void runStartupMaintenance();
-  }, delayMs);
-  timer.unref();
-}
-
 app.use(compressResponses);
 app.use(express.json());
 app.use((_req, res, next) => {
@@ -195,9 +154,6 @@ initDatabase();
 initAppLogging();
 const fileRecoveryErrors = await FileMutationJournal.recoverPending();
 for (const error of fileRecoveryErrors) console.error(`[FileRecovery] ${error}`);
-const { recoverArtworkMaterializeFollowUps } = await import("./services/metadata/artwork-materialize-followup.js");
-const artworkFollowUpErrors = await recoverArtworkMaterializeFollowUps();
-for (const error of artworkFollowUpErrors) console.error(`[ArtworkFollowUp] ${error}`);
 startRuntimeDiagnostics();
 // Curation chaining (RefreshArtist → RescanFolders → CurateArtist) is driven
 // from inside the command workers (see command-worker-entry) so its addJob
@@ -281,13 +237,12 @@ app.get("/health", async (_req, res) => {
   // read of the persisted login state. status stays "ok" even when a
   // provider needs a new login.
   res.setHeader("cache-control", "no-store");
-  let providerAuth: Awaited<ReturnType<typeof runRead<"providerAuth">>> = [];
-  try {
-    providerAuth = await runRead("providerAuth");
-  } catch {
-    providerAuth = [];
-  }
-  res.status(200).json({ status: "ok", providerAuth });
+  const providerAuth = await runRead("providerAuth").catch(() => []);
+  res.status(200).json({
+    status: "ok",
+    // Without a login: no account names, error texts or dates.
+    providerAuth: providerAuth.map(({ provider, status }) => ({ provider, status })),
+  });
 });
 
 app.get("/api/health", authMiddleware, async (_req, res, next) => {
@@ -350,7 +305,7 @@ if (fs.existsSync(frontendPath)) {
   console.log(`[SERVER] Frontend not found at ${frontendPath} - run 'yarn --cwd app build' first`);
 }
 
-const server = app.listen(port, () => {
+const server = app.listen(port, hostname, () => {
   console.log(`⚡️ [SERVER]: Server is running at http://${hostname}:${port}`);
 
   import("./services/providers/token-refresh.js").then(({ startTokenRefreshInterval }) => {
@@ -370,7 +325,6 @@ const server = app.listen(port, () => {
   });
 
   startPushMessages();
-  scheduleStartupMaintenance();
 
   // Local matcher replay. Stored automatic matches stay candidates until this
   // pass rewrites them; it must not block listen and it does not call providers.
@@ -422,6 +376,8 @@ const server = app.listen(port, () => {
       } else {
         try {
           await CommandExecutor.start();
+          const { recoverArtworkMaterializeFollowUps } = await import("./services/metadata/artwork-materialize-followup.js");
+          for (const error of await recoverArtworkMaterializeFollowUps()) console.error(`[ArtworkFollowUp] ${error}`);
           if (startedFromBackup()) {
             await withSqliteWriteGate(() => queueRescanFoldersPass({ trigger: CommandTrigger.Scheduled, addNewArtists: true, filter: "none" }), "server:startup");
           }
@@ -462,7 +418,11 @@ async function shutdown(signal: string) {
   }
 
   try {
-    await flushMediaServerNotifications();
+    // A media server that is down must not use up the time Docker gives us to stop.
+    await Promise.race([
+      flushMediaServerNotifications(),
+      new Promise((resolve) => setTimeout(resolve, 3_000).unref()),
+    ]);
   } catch (error) {
     console.warn("[APP] Failed to flush media server notifications during shutdown:", error);
   }

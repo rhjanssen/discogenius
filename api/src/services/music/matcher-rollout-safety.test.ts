@@ -179,7 +179,7 @@ test("v4 automatic matches stay monitored, keep their files, and still download"
   assert.equal(monitored.has(1), true);
   assert.equal(monitored.has(2), true);
 
-  const pruned = LibraryFilesService.pruneUnmonitoredFiles("artist-safe");
+  const pruned = await LibraryFilesService.pruneUnmonitoredFiles("artist-safe");
   assert.equal(pruned.deleted, 0);
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, filesBefore);
 

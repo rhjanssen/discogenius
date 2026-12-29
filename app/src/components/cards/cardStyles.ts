@@ -284,6 +284,13 @@ export const useCardStyles = makeStyles({
         padding: 0,
     },
 
+    completion: {
+        position: "absolute",
+        right: 0,
+        bottom: 0,
+        left: 0,
+        zIndex: 1,
+    },
     // Status badge overlay (top-right of preview)
     statusBadge: {
         position: "absolute",

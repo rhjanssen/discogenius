@@ -1,4 +1,3 @@
-import { ArtworkMutationJournal } from "../metadata/artwork-mutation-journal.js";
 import { randomUUID } from "node:crypto";
 
 import {CommandModel} from "./command-model.js";
@@ -110,24 +109,20 @@ function retryDelayForAttempt(attempt: number, baseMs: number, maxMs: number): n
 }
 
 /**
- * One deterministic lease/no-progress watchdog pass. Exported so recovery can
- * be verified without starting the executor's perpetual polling loop.
- */
-/** True while any started command may own a file mutation intent. A download
- * in its import phase writes library files like ImportDownload. */
-/**
  * Settle file mutations nobody owns any more. Recovery used to run only at
  * startup and after a stale library command, but a pending intent also stops
  * every library command from starting. One intent whose owner gave up (for
  * example on SQLITE_BUSY) then parked all imports until a restart.
  * Exported so the deadlock can be verified without the polling loop.
  */
-export async function recoverAbandonedFileMutations(): Promise<string[] | null> {
-    // Isolated artwork intents do not block library work but are still retried here.
-    if ((!FileMutationJournal.hasPending() && !ArtworkMutationJournal.hasPending()) || CommandManager.runningLibraryFileWriter()) return null;
-    return FileMutationJournal.recoverPending({ abandonedArtworkOnly: true });
+export async function recoverAbandonedFileMutations(): Promise<string[]> {
+    return FileMutationJournal.recoverPending({ abandonedOnly: true });
 }
 
+/**
+ * One deterministic lease/no-progress watchdog pass. Exported so recovery can
+ * be verified without starting the executor's perpetual polling loop.
+ */
 export async function recoverStaleNonDownloadCommands(options: {
     now?: Date;
     noProgressMs: number;
@@ -241,24 +236,6 @@ export class CommandExecutor {
                     `[CommandExecutor] Restart recovery re-queued ${recovered.requeued} and poison-failed ${recovered.failed} interrupted non-download job(s)`,
                 );
             }
-            const coalesced = await withSqliteWriteGate(
-                () => CommandQueueManager.coalesceQueuedRetagFiles(),
-                "commands:coalesce-retag",
-            );
-            if (coalesced.collapsed > 0) {
-                console.log(
-                    `[CommandExecutor] Coalesced ${coalesced.collapsed} queued RetagFiles job(s) into ${coalesced.survivors} survivor row(s)`,
-                );
-            }
-            const coalescedEnrich = await withSqliteWriteGate(
-                () => CommandQueueManager.coalesceQueuedEnrichImportedFiles(),
-                "commands:coalesce-enrich",
-            );
-            if (coalescedEnrich.collapsed > 0) {
-                console.log(
-                    `[CommandExecutor] Coalesced ${coalescedEnrich.collapsed} queued EnrichImportedFiles job(s) into ${coalescedEnrich.survivors} survivor row(s)`,
-                );
-            }
         } catch (error) {
             // A failed recovery must not leave the executor marked running
             // without a polling loop. The in-loop watchdog still reclaims
@@ -319,7 +296,7 @@ export class CommandExecutor {
         if (now - this.lastFileRecoverySweepAt >= FILE_RECOVERY_SWEEP_MS) {
             this.lastFileRecoverySweepAt = now;
             const errors = await recoverAbandonedFileMutations();
-            if (errors?.length) console.error("[CommandExecutor] File recovery requires attention:", errors);
+            if (errors.length) console.error("[CommandExecutor] File recovery requires attention:", errors);
         }
     }
 

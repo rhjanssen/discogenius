@@ -1034,6 +1034,10 @@ class ApiClient {
     return this.request(`/v1/album/${albumId}/files${query ? `?${query}` : ''}`, { method: 'DELETE' });
   }
 
+  async removeArtist(artistId: string, options: { deleteFiles: boolean }) {
+    return this.request(`/v1/artist/${artistId}`, { method: 'DELETE', body: JSON.stringify(options) });
+  }
+
   async deleteArtistFiles(
     artistId: string,
     options?: { unmonitor?: boolean; libraryId?: number; allLibraries?: boolean },

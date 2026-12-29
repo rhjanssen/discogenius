@@ -73,6 +73,7 @@ import {
     type AcoustIdIdentificationResult,
 } from "./acoustid-identification-service.js";
 import { isAcoustIdConfigured } from "./fingerprint.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { removeLibraryFile } from "./recycle-bin.js";
 
 const unmappedFileRepository = new UnmappedFileRepository(db);
@@ -265,32 +266,21 @@ export class UnmappedFilesService {
         return (db.prepare("SELECT id FROM UnmappedFiles ORDER BY id").all() as Array<{ id: number }>).map((row) => row.id);
     }
 
-    deleteFile(id: number): void {
-        const file = this.repository.findById(id);
-        if (!file) {
-            throw new Error("File not found in tracking DB");
-        }
-
-        this.assertDeletableUnmappedFile(file.file_path);
-
-        if (fs.existsSync(file.file_path)) {
-            removeLibraryFile(file.file_path);
-        }
-        this.repository.delete(id);
+    async deleteFile(id: number): Promise<void> {
+        if (await this.deleteFiles([id]) === 0) throw new Error("File not found in tracking DB");
     }
 
-    deleteFiles(ids: number[]): number {
+    async deleteFiles(ids: number[]): Promise<number> {
         const files = this.repository.findByIds(ids);
         for (const file of files) {
             this.assertDeletableUnmappedFile(file.file_path);
         }
 
         for (const file of files) {
-            if (fs.existsSync(file.file_path)) {
-                removeLibraryFile(file.file_path);
-            }
+            removeLibraryFile(file.file_path);
+            await yieldToEventLoop();
         }
-        this.repository.deleteByIds(files.map((file) => file.id));
+        await withSqliteWriteGate(() => this.repository.deleteByIds(files.map((file) => file.id)), "route:unmapped");
         return files.length;
     }
 

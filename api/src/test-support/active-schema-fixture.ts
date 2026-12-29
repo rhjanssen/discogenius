@@ -129,10 +129,10 @@ export function selectVideoInVideoLibraries(
 /**
  * Attach a catalog artist to every enabled library.
  *
- * A LibraryArtists row is membership. Unmonitor deletes the row; pause keeps
- * the row with policy `none`. This helper inserts policy `all` unless
- * `monitored === false`, in which case it deletes membership and does not
- * insert. Pause tests write policy `none` themselves.
+ * A LibraryArtists row is membership; an unmonitored artist keeps it with
+ * policy `none`. This helper inserts policy `all` unless `monitored === false`,
+ * in which case it deletes membership and does not insert. Tests about
+ * unmonitored artists write policy `none` themselves.
  */
 export function seedLibraryArtistMonitoring(
   db: {

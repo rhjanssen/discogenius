@@ -36,6 +36,7 @@ export function readLibraryStats(db: Database.Database): LibraryStatsContract {
       SELECT DISTINCT library_artist.artist_metadata_id AS id
       FROM LibraryArtists library_artist
       JOIN Libraries library ON library.id = library_artist.library_id AND library.enabled = 1
+      WHERE library_artist.policy <> 'none'
     ),
     monitored_albums AS MATERIALIZED (
       SELECT library_album.library_id, library_album.release_group_id AS album_id

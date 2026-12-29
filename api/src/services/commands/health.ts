@@ -1,3 +1,4 @@
+import { failedInPlaceTagUndos } from "../mediafiles/in-place-tag-undo.js";
 import fs from "node:fs";
 import path from "node:path";
 import { db } from "../../database.js";
@@ -1159,6 +1160,7 @@ export function collectHealthDiagnosticsSnapshot(
         (SELECT COUNT(*) FROM FileMutationJournal WHERE recovery_error IS NOT NULL) +
         (SELECT COUNT(*) FROM LibraryCleanupJournal WHERE recovery_error IS NOT NULL) AS count,
         (SELECT COUNT(*) FROM ArtworkMutationJournal WHERE recovery_error IS NOT NULL) AS images`).get() as { count: number; images: number };
+      failures.count += failedInPlaceTagUndos().length;
       if (failures.count === 0 && failures.images > 0) {
         return {
           scope: "files.recovery", status: "warning",
@@ -1168,7 +1170,7 @@ export function collectHealthDiagnosticsSnapshot(
       }
       return {
         scope: "files.recovery", status: failures.count > 0 ? "error" : "ok",
-        message: failures.count > 0 ? `${failures.count === 1 ? "One file change was" : `${failures.count} file changes were`} cut short and could not be repaired. Tasks that change library files wait` : "No file change was cut short",
+        message: failures.count > 0 ? `${failures.count === 1 ? "One file change was" : `${failures.count} file changes were`} cut short and could not be repaired yet. Discogenius keeps trying` : "No file change was cut short",
         details: { count: failures.count },
       };
     }),

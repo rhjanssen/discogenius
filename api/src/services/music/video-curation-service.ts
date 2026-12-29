@@ -35,6 +35,7 @@ import { normalizeVideoFolderLayout } from "../mediafiles/video-folder-layout.js
 interface CandidateRow {
   video_recording_id: number;
   video_variant: string | null;
+  release_date: string | null;
   audio_recording_id: number | null;
   relation_confidence: number | null;
   relation_source: string | null;
@@ -127,11 +128,12 @@ function loadAudioRelations(
 }
 
 /** Every canonical video for an artist, with the evidence curation ranks on. */
-function loadCandidates(db: Database.Database, artistMbid: string): VideoCandidate[] {
+function loadCandidates(db: Database.Database, artistMbid: string): Array<VideoCandidate & { releaseDate: string | null }> {
   const rows = db.prepare(`
     SELECT
       video.id AS video_recording_id,
       video.video_variant,
+      video.release_date,
       relation.target_recording_id AS audio_recording_id,
       relation.confidence AS relation_confidence,
       relation.source AS relation_source,
@@ -196,6 +198,7 @@ function loadCandidates(db: Database.Database, artistMbid: string): VideoCandida
     .filter((row) => isVideoVariantDownloadAllowed(row.video_variant, filtering))
     .map((row) => ({
       videoRecordingId: row.video_recording_id,
+      releaseDate: row.release_date,
       canonicalType: canonicalVideoType(row.video_variant),
       audioRecordingId: row.audio_recording_id,
       audioRelations: audioRelations.get(row.video_recording_id),
@@ -341,14 +344,16 @@ export function planArtistVideoCuration(
   }
 
   const follows = db.prepare(`
-    SELECT 1
+    SELECT library_artist.policy, date(library_artist.added_at) AS since
     FROM LibraryArtists library_artist
     JOIN ArtistMetadata artist ON artist.id = library_artist.artist_metadata_id
     WHERE library_artist.library_id = ? AND artist.mbid = ? AND library_artist.policy IN ('all', 'new')
   `);
-  const followedLibraryIds = resolveVideoLibraryIds(db).filter((libraryId) =>
-    Boolean(follows.get(libraryId, mbid)));
-  if (followedLibraryIds.length === 0) {
+  const followed = resolveVideoLibraryIds(db).flatMap((libraryId) => {
+    const row = follows.get(libraryId, mbid) as { policy: "all" | "new"; since: string } | undefined;
+    return row ? [{ libraryId, ...row }] : [];
+  });
+  if (followed.length === 0) {
     return { artistMbid: mbid, libraries: [], summaries: [], hasChanges: false };
   }
 
@@ -381,14 +386,19 @@ export function planArtistVideoCuration(
   const libraries: LibraryVideoCurationPlan[] = [];
   const summaries: VideoCurationSummary[] = [];
 
-  for (const libraryId of followedLibraryIds) {
-    const decision = curateLibraryVideos({ layout, candidates, placementCandidates });
+  for (const { libraryId, policy, since } of followed) {
     const existingRows = artistVideoIdsJson
       ? (loadExistingStmt.all(libraryId, artistVideoIdsJson) as ExistingLibraryVideoRow[])
       : [];
     const existingByVideoId = new Map(
       existingRows.map((row) => [row.video_recording_id, row]),
     );
+    const decision = curateLibraryVideos({
+      layout,
+      candidates: policy === "all" ? candidates : candidates.filter((candidate) =>
+        existingByVideoId.has(candidate.videoRecordingId) || (candidate.releaseDate ?? "") >= since),
+      placementCandidates,
+    });
     const selectedIds = new Set(decision.selected.map((entry) => entry.videoRecordingId));
 
     const deleteVideoRecordingIds: number[] = [];

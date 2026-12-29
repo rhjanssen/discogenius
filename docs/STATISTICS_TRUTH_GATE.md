@@ -9,7 +9,7 @@ does not use the aspirational CORE `domain-baseline` fixture.
 
 | Statistic | Authority |
 | --- | --- |
-| monitored Artists | `LibraryArtists` row existence in enabled Libraries (pause = `policy = none` still counts) |
+| monitored Artists | `LibraryArtists` rows in enabled Libraries with a policy other than `none` |
 | monitored Albums/Editions | `LibraryAlbums` / `LibraryEditions` row existence in enabled audio Libraries |
 | monitored Tracks | `TrackLibraryIndex` rows of the monitored Editions (audio only) |
 | monitored Videos | `LibraryVideos` row existence in enabled Libraries |

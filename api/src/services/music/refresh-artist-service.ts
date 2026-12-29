@@ -67,12 +67,12 @@ import {
 import { AcquisitionPlanInUseError } from "./acquisition-plan-ownership.js";
 import { parseVideoVariant } from "./video-variant.js";
 import {
-    isArtistLibraryMonitored,
+    isArtistInLibrary,
     loadArtistMetadataIdentity,
     resolveArtistMetadataId,
     stampArtistLibraryPath,
     stampArtistLibraryRefresh,
-    syncLibraryArtistMonitoring,
+    ensureArtistInLibraries,
 } from "./managed-artists.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import {
@@ -438,7 +438,7 @@ export class RefreshArtistService {
             const unfollowed = existingIdentity?.memberships.length
                 && existingIdentity.memberships.every((membership) => membership.policy === "none");
             if (shouldMonitor && !unfollowed) {
-                syncLibraryArtistMonitoring(artistMbid, true);
+                ensureArtistInLibraries(artistMbid);
             }
         })(), "refresh-artist:identity");
 
@@ -1637,7 +1637,7 @@ export class RefreshArtistService {
 
         if (existing && !shouldRefresh) {
             if (options.monitorArtist === true && !alreadyMonitored) {
-                syncLibraryArtistMonitoring(artistId, true);
+                ensureArtistInLibraries(artistId);
             }
 
             if (!existing.mbid || options.forceUpdate === true) {
@@ -1733,7 +1733,7 @@ export class RefreshArtistService {
         let artistMbid = resolveArtistMbid();
 
         {
-            const isMonitored = isArtistLibraryMonitored(artistId);
+            const isMonitored = isArtistInLibrary(artistId);
             options.progress?.({ kind: "status", message: `syncing MusicBrainz catalog for ${artistId}` });
             const catalogSync = await this.syncArtistMusicBrainzCatalog(
                 artistId,

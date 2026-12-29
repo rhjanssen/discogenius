@@ -281,6 +281,10 @@ export interface SyncMediaServerPlaylistsCommand extends CommandBodyCommon {
     server?: MediaServer;
 }
 
+export interface DownloadPlaylistCommand extends CommandBodyCommon {
+    playlistId: number;
+}
+
 export interface DownloadTrackCommand extends CommandBodyCommon {
   type?: "track";
   trackOffers?: DownloadTrackOffer[];
@@ -343,11 +347,6 @@ export interface ConfigPruneCommand extends CommandBodyCommon {
    * Explicit library artwork replacement; ordinary repair remains missing-only.
    */
   refreshArtworkPreference?: boolean;
-  /**
-   * Limit the artwork replacement to these artists (catalog ids or mbids).
-   * Absent means the whole library, as after an artwork preference change.
-   */
-  artistIds?: string[];
   cleanupArtworkCache?: boolean;
 }
 

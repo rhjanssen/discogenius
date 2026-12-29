@@ -112,7 +112,7 @@ test("isCaseInsensitivePath detects case sensitivity and respects per-root overr
   }
 });
 
-test("UnmappedFilesService.deleteFile refuses to delete file matching TrackFiles case-insensitively", () => {
+test("UnmappedFilesService.deleteFile refuses to delete file matching TrackFiles case-insensitively", async () => {
   const testRoot = fs.mkdtempSync(path.join(tempDir, "unmapped-delete-track-"));
   try {
     const { artistId } = seedArtistCatalog("artist-del-1", "Delete Artist 1", "del-1");
@@ -137,7 +137,7 @@ test("UnmappedFilesService.deleteFile refuses to delete file matching TrackFiles
 
     const service = new UnmappedFilesService();
 
-    assert.throws(
+    await assert.rejects(
       () => service.deleteFile(unmappedId),
       (err: any) => {
         assert.ok(err instanceof RequestValidationError || err instanceof Error);
@@ -155,7 +155,7 @@ test("UnmappedFilesService.deleteFile refuses to delete file matching TrackFiles
   }
 });
 
-test("UnmappedFilesService.deleteFile refuses to delete file matching ExtraFiles case-insensitively", () => {
+test("UnmappedFilesService.deleteFile refuses to delete file matching ExtraFiles case-insensitively", async () => {
   const testRoot = fs.mkdtempSync(path.join(tempDir, "unmapped-delete-extra-"));
   try {
     const extraPath = path.join(testRoot, "Artist", "cover.jpg");
@@ -178,7 +178,7 @@ test("UnmappedFilesService.deleteFile refuses to delete file matching ExtraFiles
 
     const service = new UnmappedFilesService();
 
-    assert.throws(
+    await assert.rejects(
       () => service.deleteFile(unmappedId),
       (err: any) => {
         assert.ok(err instanceof RequestValidationError || err instanceof Error);
@@ -195,7 +195,7 @@ test("UnmappedFilesService.deleteFile refuses to delete file matching ExtraFiles
   }
 });
 
-test("UnmappedFilesService.deleteFiles (bulk) refuses before unlinking when any file matches a track file case-insensitively", () => {
+test("UnmappedFilesService.deleteFiles (bulk) refuses before unlinking when any file matches a track file case-insensitively", async () => {
   const testRoot = fs.mkdtempSync(path.join(tempDir, "unmapped-bulk-"));
   try {
     const { artistId } = seedArtistCatalog("artist-bulk-1", "Bulk Artist 1", "bulk-1");
@@ -229,7 +229,7 @@ test("UnmappedFilesService.deleteFiles (bulk) refuses before unlinking when any 
 
     const service = new UnmappedFilesService();
 
-    assert.throws(
+    await assert.rejects(
       () => service.deleteFiles([id2, id1]),
       (err: any) => {
         assert.ok(err instanceof RequestValidationError || err instanceof Error);

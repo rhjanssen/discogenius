@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Avatar,
   Button,
+  Text,
   Title1,
   Title2,
   Spinner,
@@ -12,8 +13,6 @@ import {
   MenuTrigger,
   MenuPopover,
   MenuList,
-  MenuDivider,
-  MenuItem,
   MenuItemRadio,
   makeStyles,
   tokens,
@@ -62,6 +61,8 @@ import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { readArtistViewMode, writeArtistViewMode, type ArtistViewMode } from "@/utils/artistViewMode";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { DetailPageSkeleton } from "@/components/ui/LoadingSkeletons";
+import { CompletionProgressPill } from "@/components/ui/CompletionProgressPill";
+import { artistCompletion } from "@/utils/artistDisplay";
 import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock";
 import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
@@ -144,6 +145,12 @@ const useStyles = makeStyles({
       alignItems: "flex-start",
       gap: tokens.spacingVerticalSNudge,
     },
+  },
+  libraryState: {
+    display: "flex",
+    alignItems: "center",
+    gap: tokens.spacingHorizontalM,
+    color: tokens.colorNeutralForeground2,
   },
   artistTitle: {
     width: "100%",
@@ -389,6 +396,8 @@ const ArtistPage = () => {
     artistPictureFailed ? null : artistPictureUrl,
   );
   const isMonitored = monitorOverride ?? Boolean(artistInfo?.is_monitored);
+  const inLibrary = (artistInfo?.memberships?.length ?? 0) > 0;
+  const completion = artistInfo ? artistCompletion(artistInfo) : null;
   const artistPolicy = policyOverride
     ?? (artistInfo?.policy === "all" || artistInfo?.policy === "new" || artistInfo?.policy === "none"
       ? artistInfo.policy
@@ -506,7 +515,7 @@ const ArtistPage = () => {
         title: action === "unmonitor"
           ? "Artist unmonitored"
           : action === "policy"
-            ? "Acquisition policy updated"
+            ? "Monitoring changed"
             : "Artist monitored",
         description: action === "monitor"
           ? "Stereo is included, with Spatial and Video included when enabled in Settings."
@@ -587,7 +596,7 @@ const ArtistPage = () => {
     }
   };
 
-  const fileActions = useFileActions({ kind: "artist", id: artistId, name: artistName }, () => (
+  const fileActions = useFileActions({ kind: "artist", id: artistId, name: artistName, inLibrary }, () => (
     queryClient.invalidateQueries({ queryKey: ["artistPage", artistId] })
   ));
 
@@ -689,8 +698,6 @@ const ArtistPage = () => {
 
     const isAlbumMonitored = Boolean(item.is_monitored);
     const isLocked = Boolean(item.monitored_lock);
-    const redundantOf = item.redundant_of ?? item.redundant;
-    const isRedundant = Boolean(redundantOf);
 
     const imageUrl = mediaCoverSrc(item);
     const year = item.release_date ? new Date(item.release_date).getFullYear() : '';
@@ -704,8 +711,12 @@ const ArtistPage = () => {
       <Badge appearance="filled" color="informative" icon={<LockClosed24 />}>
         Locked
       </Badge>
-    ) : (isRedundant && !isAlbumMonitored ? (
-      <Badge appearance="filled" color="warning">
+    ) : (item.redundant_of ? (
+      <Badge
+        appearance="filled"
+        color="subtle"
+        title={`Its songs are on ${item.redundant_of}`}
+      >
         Redundant
       </Badge>
     ) : null);
@@ -1029,8 +1040,8 @@ const ArtistPage = () => {
   const albumCount = pageData?.album_count ?? 0;
   const hasAlbums = albumCount > 0;
   const hasBeenScanned = pageData?.needs_scan === false;
-  const downloadActionDisabled = !isMonitored || !hasBeenScanned || isScanBusy || !hasProviderMatchedItems;
-  const downloadActionTitle = !isMonitored
+  const downloadActionDisabled = !inLibrary || !hasBeenScanned || isScanBusy || !hasProviderMatchedItems;
+  const downloadActionTitle = !inLibrary
     ? 'Monitor this artist to download missing releases'
     : !hasBeenScanned
       ? 'Get metadata first to enable downloads'
@@ -1047,11 +1058,11 @@ const ArtistPage = () => {
       <MenuTrigger disableButtonEnhancement>
         <Button
           appearance="subtle"
-          icon={<Eye24 />}
+          icon={isMonitored ? <Eye24 /> : <EyeOff24 />}
           disabled={artistLibraryActionBusy}
           className={detailActionButtonClass}
         >
-          {artistPolicy === "none" ? "Chosen albums" : "Monitored"}
+          {isMonitored ? "Monitored" : "Not monitored"}
         </Button>
       </MenuTrigger>
       <MenuPopover>
@@ -1059,13 +1070,11 @@ const ArtistPage = () => {
           checkedValues={{ policy: artistPolicy ? [artistPolicy] : [] }}
           onCheckedValueChange={(_, { checkedItems }) => void applyArtistLibraryChange("policy", checkedItems[0] as ArtistPolicy)}
         >
-          {!isVariousArtists && <MenuItemRadio name="policy" value="all">All eligible releases</MenuItemRadio>}
+          {!isVariousArtists && <MenuItemRadio name="policy" value="all">All releases</MenuItemRadio>}
           {!isVariousArtists && <MenuItemRadio name="policy" value="new">Only new releases</MenuItemRadio>}
-          <MenuItemRadio name="policy" value="none">Only albums I choose</MenuItemRadio>
-          <MenuDivider />
-          <MenuItem icon={<EyeOff24 />} onClick={() => void applyArtistLibraryChange("unmonitor")}>
-            Unmonitor
-          </MenuItem>
+          <MenuItemRadio name="policy" value="none" subText="Everything in the library stays">
+            Nothing, unless I choose an album
+          </MenuItemRadio>
         </MenuList>
       </MenuPopover>
     </Menu>
@@ -1076,18 +1085,18 @@ const ArtistPage = () => {
       key: "monitor",
       label: "Monitor",
       icon: <Eye24 />,
-      primary: !isMonitored,
+      primary: !inLibrary,
       tooltip: isVariousArtists ? "Monitor its albums one by one" : "Add to library and monitor",
       disabled: artistLibraryActionBusy || isVariousArtists,
       onClick: () => void applyArtistLibraryChange("monitor", "all"),
-      control: isMonitored ? monitorMenu : undefined,
+      control: inLibrary ? monitorMenu : undefined,
     },
     {
       key: "refresh-scan",
       label: isScanBusy ? "Scanning..." : "Refresh & scan",
       icon: isScanBusy ? <Spinner size="tiny" /> : <ArrowSync24 />,
       tooltip: "Refresh catalog metadata, check streaming availability, and reconcile local files and sidecars (does not rewrite tags or download upgrades)",
-      primary: isMonitored && !hasBeenScanned,
+      primary: inLibrary && !hasBeenScanned,
       disabled: isScanBusy,
       onClick: syncArtist,
     },
@@ -1095,14 +1104,14 @@ const ArtistPage = () => {
       key: "curate",
       label: isCurateBusy ? "Running..." : "Curate",
       icon: isCurateBusy ? <Spinner size="tiny" /> : <ArrowSortDownLines24 />,
-      tooltip: !isMonitored
+      tooltip: !inLibrary
         ? "Monitor this artist to curate its library"
         : !hasAlbums
           ? "Refresh & scan first"
           : isScanBusy
             ? "Wait for scan to finish"
             : "Choose the editions to keep",
-      disabled: !isMonitored || isCurateBusy || isScanBusy || !hasAlbums,
+      disabled: !inLibrary || isCurateBusy || isScanBusy || !hasAlbums,
       onClick: curateArtist,
     },
     {
@@ -1142,6 +1151,12 @@ const ArtistPage = () => {
         >
           <div className={styles.titleBlock}>
             <Title1 as="h1" className={styles.artistTitle}>{artistName}</Title1>
+            {inLibrary && (
+              <div className={styles.libraryState}>
+                <Text size={200}>{artistInfo?.status === "ended" ? "Ended" : "Active"}</Text>
+                {completion && <CompletionProgressPill {...completion} title={completion.label} />}
+              </div>
+            )}
             {artistBio && (
               <ExpandableMetadataBlock
                 content={parseWimpLinks(artistBio, navigate)}

@@ -842,7 +842,7 @@ export class RenameTrackFileService {
           // old edition. Different lyric text is not deleted here.
           const identicalLeftover = tableName !== "TrackFiles" && fsConflict && !staysWithAudio && bytesMatch;
           if (audioProof || (duplicateOfSameScope && fsConflict && bytesMatch) || identicalLeftover) {
-            pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, null, { liveOwner: true });
+            pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, null);
             const stagedPath = await FileMutationJournal.move(pendingIntent);
             // Admission may have yielded since the first comparison. Verify the
             // actual staged bytes and retain witnesses through the DB commit.
@@ -920,7 +920,7 @@ export class RenameTrackFileService {
               }
             }
             if (alternate) {
-              pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, alternate, { liveOwner: true });
+              pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, alternate);
               await FileMutationJournal.move(pendingIntent);
               const root = resolveLibraryRootPath(null, alternate)
                 || resolveLibraryRootPath(row.library_root, resolvedFilePath)
@@ -979,7 +979,7 @@ export class RenameTrackFileService {
           return;
         }
 
-        pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, expectedPath, { liveOwner: true });
+        pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, expectedPath);
         await FileMutationJournal.move(pendingIntent);
         pendingMove = {
           sourcePath: resolvedFilePath,

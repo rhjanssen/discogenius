@@ -417,6 +417,14 @@ export const COMMAND_DEFINITIONS = {
     isExclusive: false,
     isLongRunning: true,
   },
+  [CommandNames.DownloadPlaylist]: {
+    type: CommandNames.DownloadPlaylist,
+    name: "Download playlist",
+    requiresDiskAccess: false,
+    isTypeExclusive: true,
+    isExclusive: false,
+    isLongRunning: true,
+  },
   [CommandNames.CurateArtist]: {
     type: CommandNames.CurateArtist,
     name: "Curate artist",

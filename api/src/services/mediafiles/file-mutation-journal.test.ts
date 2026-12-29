@@ -92,6 +92,7 @@ test("intent without a filesystem mutation clears safely after reopening the dat
 });test("a process interruption after moving restores the exact original path before file jobs start", async () => {
     const id = await prepare();
     await journal.move(id);
+    journal.releaseLiveOwner(id);
     assert.equal(fs.existsSync(source), false);
     const { CommandManager } = await import("../commands/command.js");
     assert.equal(CommandManager.canStartCommand("RetagFiles", { ids: [fileId] }).canStart, false);
@@ -142,16 +143,66 @@ test("duplicate deletion restores before commit and cleans only its staged file 
     assert.equal(fs.existsSync(source), false);
     assert.equal(fs.existsSync(committedStage), false);
     assert.equal(journal.hasPending(), false);
-});test("changed destination bytes are preserved and reported instead of guessed away", async () => {
+});
+test("an interrupted move of a file that was rewritten meanwhile goes back with its new bytes", async () => {
     const id = await prepare();
     await journal.move(id);
     fs.writeFileSync(target, "changed externally");
+    assert.deepEqual(await journal.recoverPending(), []);
+    assert.equal(fs.readFileSync(source, "utf8"), "changed externally");
+    assert.equal(fs.existsSync(target), false);
+    assert.equal(journal.hasPending(), false);
+});
+
+test("a finished move settles after its track was linked elsewhere and its file moved on or was retagged", async () => {
+    const id = await prepare();
+    await journal.move(id);
+    const elsewhere = path.join(tempDir, "files", "elsewhere.flac");
+    database.db.transaction(() => {
+        journal.assertBeforeCommit(id);
+        database.db.prepare("UPDATE TrackFiles SET file_path = ? WHERE id = ?").run(target, fileId);
+        journal.markCommitted(id);
+    })();
+    fs.writeFileSync(target, "retagged file");
+    database.db.prepare("UPDATE TrackFiles SET file_path = ? WHERE id = ?").run(elsewhere, fileId);
+    assert.deepEqual(await journal.recoverPending(), []);
+    assert.equal(fs.readFileSync(target, "utf8"), "retagged file");
+    assert.equal(journal.hasPending(), false);
+});
+
+test("two different files at both paths are both kept", async () => {
+    const id = await prepare();
+    await journal.move(id);
+    fs.writeFileSync(source, "somebody else's file");
+    assert.deepEqual(await journal.recoverPending(), []);
+    assert.equal(fs.readFileSync(source, "utf8"), "somebody else's file");
+    assert.equal(fs.readFileSync(target, "utf8"), "untouched audio file fixture");
+    assert.equal(journal.hasPending(), false);
+});
+
+test("a move whose file is gone from both paths settles", async () => {
+    const id = await prepare();
+    await journal.move(id);
+    fs.rmSync(target);
+    assert.deepEqual(await journal.recoverPending(), []);
+    assert.equal(journal.hasPending(), false);
+});
+
+test("a change that cannot be recovered is kept and retried but does not stop other library work", async (t) => {
+    const { CommandManager } = await import("../commands/command.js");
+    const id = await prepare();
+    await journal.move(id);
+    const broken = t.mock.method(fs, "linkSync", () => { throw Object.assign(new Error("disk is read-only"), { code: "EROFS" }); });
+    const brokenRename = t.mock.method(fs, "renameSync", () => { throw Object.assign(new Error("disk is read-only"), { code: "EROFS" }); });
     assert.equal((await journal.recoverPending()).length, 1);
-    assert.equal(fs.readFileSync(target, "utf8"), "changed externally");
-    assert.equal(fs.existsSync(source), false);
-    assert.equal(journal.hasPending(), true);
     const row = database.db.prepare("SELECT recovery_error FROM FileMutationJournal WHERE id = ?").get(id) as { recovery_error: string };
-    assert.match(row.recovery_error, /target changed/);
+    assert.match(row.recovery_error, /read-only/);
+    journal.releaseLiveOwner(id);
+    assert.equal(CommandManager.canStartCommand("RetagFiles", { ids: [fileId] }).canStart, true);
+    broken.mock.restore();
+    brokenRename.mock.restore();
+    assert.deepEqual(await journal.recoverPending(), []);
+    assert.equal(fs.readFileSync(source, "utf8"), "untouched audio file fixture");
 });
 
 test("cross-device recovery verifies bytes and cleans an owned partial-copy path", async () => {
@@ -167,14 +218,15 @@ test("cross-device recovery verifies bytes and cleans an owned partial-copy path
     assert.equal(fs.readFileSync(source, "utf8"), "untouched audio file fixture");
 });
 
-test("changed database identity prevents acknowledgement and preserves recovery evidence", async () => {
+test("a track linked elsewhere during its move refuses the commit and gets its file back", async () => {
     const id = await prepare();
     await journal.move(id);
     database.db.prepare("UPDATE TrackFiles SET canonical_recording_mbid = 'different-recording' WHERE id = ?").run(fileId);
     assert.throws(() => journal.assertBeforeCommit(id), /identity changed/);
-    assert.equal((await journal.recoverPending()).length, 1);
-    assert.equal(fs.existsSync(target), true);
-    assert.equal(journal.hasPending(), true);
+    assert.deepEqual(await journal.recoverPending(), []);
+    assert.equal(fs.readFileSync(source, "utf8"), "untouched audio file fixture");
+    assert.equal(fs.existsSync(target), false);
+    assert.equal(journal.hasPending(), false);
 });
 
 test("recovery never unlinks a single file when source and destination alias the same directory entry", async (t) => {
@@ -224,37 +276,26 @@ test("recovery never unlinks a single file when source and destination alias the
     assert.equal(fs.readFileSync(source, "utf8"), "untouched audio file fixture");
 });
 
-test("recoverAbandonedFileMutations never hijacks live intents while ApplyCuration, CurateArtist, or Housekeeping is running", async () => {
+test("an abandoned move is recovered while other library work keeps running", async () => {
     const { CommandManager } = await import("../commands/command.js");
     const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
     const { CommandNames } = await import("../commands/command-names.js");
     const { recoverAbandonedFileMutations } = await import("../commands/command-executor.js");
+    database.db.prepare("DELETE FROM commands").run();
+    const commandId = CommandQueueManager.push(CommandNames.ApplyCuration, {} as never);
+    CommandQueueManager.claimForExecution(commandId, "curator", 60_000);
+    assert.ok(CommandManager.runningLibraryFileWriter());
 
-    for (const name of [CommandNames.ApplyCuration, CommandNames.CurateArtist, CommandNames.Housekeeping]) {
-        database.db.prepare("DELETE FROM commands").run();
-        database.db.prepare("DELETE FROM FileMutationJournal").run();
-        if (!fs.existsSync(source)) fs.writeFileSync(source, "untouched audio file fixture");
-        if (fs.existsSync(target)) fs.rmSync(target, { force: true });
+    const intentId = await prepare();
+    await journal.move(intentId);
+    assert.deepEqual(await recoverAbandonedFileMutations(), []);
+    assert.equal(fs.existsSync(target), true, "the owner is still busy with this move");
 
-        const commandId = CommandQueueManager.push(name, name === CommandNames.CurateArtist ? { artistId: "artist-1" } as never : {} as never);
-        CommandQueueManager.claimForExecution(commandId, `worker-${name}`, 60_000);
-
-        const intentId = await prepare();
-        await journal.move(intentId);
-
-        assert.ok(CommandManager.runningLibraryFileWriter(), `${name} must count as a running library file writer`);
-        assert.equal(await recoverAbandonedFileMutations(), null, `recoverAbandonedFileMutations must skip while ${name} is running`);
-        assert.equal(fs.existsSync(target), true, `live move target for ${name} must remain untouched`);
-        assert.equal(fs.existsSync(source), false, `live move source for ${name} must not be rolled back`);
-        const row = database.db.prepare("SELECT recovery_error FROM FileMutationJournal WHERE id = ?").get(intentId) as { recovery_error: string | null } | undefined;
-        assert.deepEqual(row, { recovery_error: null });
-
-        // Once the command is no longer running, recovery restores the abandoned intent cleanly.
-        CommandQueueManager.complete(commandId, `worker-${name}`);
-        assert.deepEqual(await recoverAbandonedFileMutations(), []);
-        assert.equal(fs.existsSync(source), true);
-        assert.equal(fs.existsSync(target), false);
-    }
+    journal.releaseLiveOwner(intentId);
+    assert.deepEqual(await recoverAbandonedFileMutations(), []);
+    assert.equal(fs.readFileSync(source, "utf8"), "untouched audio file fixture");
+    assert.equal(fs.existsSync(target), false);
+    assert.equal(journal.hasPending(), false);
 });
 
 test("recoverAbandonedFileMutations leaves an active in-place tag undo untouched while its writer thread is alive", async () => {
@@ -296,7 +337,7 @@ test("per-intent live ownership protects FileMutationJournal intents even when n
     const refreshId = CommandQueueManager.push(CommandNames.RefreshArtist, { artistId: "artist-1" } as never, "artist-1");
     CommandQueueManager.claimForExecution(refreshId, "refresh-worker", 60_000);
 
-    const intentId = await journal.prepare("TrackFiles", fileId, source, source, target, { liveOwner: true });
+    const intentId = await journal.prepare("TrackFiles", fileId, source, source, target);
     try {
         await journal.move(intentId);
         assert.deepEqual(await recoverAbandonedFileMutations(), []);

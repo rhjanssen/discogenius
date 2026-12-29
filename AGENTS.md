@@ -88,6 +88,11 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
 - Parse external data (request bodies, provider responses, config, files) once
   at the boundary into typed models; trust internal types after that. Command
   handlers must converge when re-run or resumed after a crash.
+- **Following an artist** is `LibraryArtists.policy`: `all`, `new` (released
+  since they were added) or `none` (unmonitored: every album and file stays,
+  nothing is added, fetched, curated or cleaned up except albums the user
+  chose). Only "Remove from library" takes albums out. No one-off repair tools
+  in the app: repair data once, with the app's own API.
 - Respect `monitored_lock` / `monitor_lock`: automation must never flip
   user-locked monitor state. Automatic curation (`enable_redundancy_filter`,
   default on) is optional. Off monitors one edition per release group and
@@ -125,7 +130,8 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   the album's barcode overrules it, and so do four or more tracks that all
   have the same length): automatic matches refuse it, and stored
   ones are dropped daily by the local replay. An artist's own karaoke
-  or tribute release does match. On-disk files from refused sources are never deleted. Provider album art
+  or tribute release does match. On-disk files from refused sources stay until a
+  right source has replaced them. Provider album art
   and the album provider id are used only when that provider item is this
   edition (single-source plan, or relation `exact` / `source_superset`).
   Overlap and source_subset donors fall back to Cover Art Archive. A short
