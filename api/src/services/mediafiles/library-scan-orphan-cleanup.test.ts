@@ -47,7 +47,7 @@ test("new-file scan awaits a competing writer and excludes abandoned rewrite aud
   let timerFired = false;
   const timer = setTimeout(() => { timerFired = true; release(); }, 30);
   try {
-    await (DiskScanService as any).indexNewFiles(String(artist.id), { promoteOnMatch: false });
+    await (DiskScanService as any).indexNewFiles(String(artist.id));
     assert.equal(timerFired, true, "scan must leave the event loop available for writer release");
     const rows = db.prepare("SELECT filename FROM UnmappedFiles WHERE file_path LIKE ?").all(root + "%") as Array<{ filename: string }>;
     assert.deepEqual(rows.map(row => row.filename), ["Unknown Song.wav"]);
@@ -72,7 +72,7 @@ test("routine artist scan records unknown music in a plain-name sibling for revi
   Config.getMusicPath = () => root;
   Config.getFilteringConfig = () => ({ ...filtering(), include_videos: false, include_spatial: false });
   try {
-    await (DiskScanService as any).indexNewFiles(String(artist.id), { promoteOnMatch: false });
+    await (DiskScanService as any).indexNewFiles(String(artist.id));
     const row = db.prepare("SELECT file_path FROM UnmappedFiles WHERE file_path = ?").get(audio);
     assert.ok(row, "unidentified media in the old artist folder must be registered for review");
     assert.equal(fs.existsSync(audio), true, "unmapped music must remain on disk");
@@ -107,7 +107,7 @@ test("a scan names a file without tags after its file name, says what it cannot 
   Config.getMusicPath = () => root;
   Config.getFilteringConfig = () => ({ ...filtering(), include_videos: false, include_spatial: false });
   try {
-    await (DiskScanService as any).indexNewFiles(String(artist.id), { promoteOnMatch: false });
+    await (DiskScanService as any).indexNewFiles(String(artist.id));
     const rows = db.prepare(`SELECT filename, detected_track, audio_quality, codec, reason FROM UnmappedFiles
       WHERE file_path LIKE ? ORDER BY filename`).all(root + "%");
     assert.deepEqual(rows, [

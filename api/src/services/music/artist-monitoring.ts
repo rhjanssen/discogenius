@@ -5,17 +5,15 @@ import { emitLibraryUpdated } from "../commands/app-events.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import {
     addArtistToLibraries,
-    isArtistLibraryMonitored,
+    isArtistInLibrary,
     listDefaultArtistMonitoringLibraries,
     loadArtistMetadataIdentity,
-    removeArtistFromLibraries,
     resolveEnabledArtistLibraryIds,
     resolveArtistMetadataId,
     setArtistLibraryPolicy,
     type ArtistPolicy,
     type ArtistLibraryMembership,
 } from "./managed-artists.js";
-import { unmonitorAlbumInLibraries } from "./library-album-monitoring.js";
 import { RefreshArtistService } from "./refresh-artist-service.js";
 import { buildCurateArtistCommand, queueArtistIntake, queueArtistWorkflow } from "./artist-workflow.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
@@ -34,6 +32,7 @@ export type ArtistMonitorRow = Record<string, unknown> & {
     popularity?: number | null;
     overview?: string | null;
     type?: string | null;
+    status?: string | null;
     path?: string | null;
     library_origin?: string | null;
     metadata_status?: string | null;
@@ -58,13 +57,14 @@ function identityToMonitorRow(identity: NonNullable<ReturnType<typeof loadArtist
         popularity: identity.popularity,
         overview: identity.overview,
         type: identity.type,
+        status: identity.status,
         path: identity.path,
         library_origin: identity.library_origin,
         metadata_status: identity.metadata_status,
         last_scanned: identity.last_scanned,
         added_at: identity.added_at,
         policy: identity.policy,
-        effective_monitor: identity.in_library,
+        effective_monitor: identity.memberships.some((membership) => membership.policy !== "none") ? 1 : 0,
         artist_types: identity.type ? JSON.stringify([identity.type]) : null,
         memberships: identity.memberships,
     };
@@ -91,6 +91,11 @@ function isVariousArtists(artistId: string): boolean {
     return (loadArtistMetadataIdentity(artistId)?.mbid ?? artistId.trim().toLowerCase()) === VARIOUS_ARTISTS_MBID;
 }
 
+/**
+ * The user follows this artist or stops following them. Stopping keeps the
+ * artist, their albums and their files exactly as they are; nothing new is
+ * added, fetched or cleaned up. Leaving the library is `artist-delete-service`.
+ */
 export function applyArtistMonitoringState(artistId: string, monitored: boolean, libraryIds?: number[]) {
     if (monitored && isVariousArtists(artistId)) return 0;
     const scopedLibraryIds = resolveEnabledArtistLibraryIds(libraryIds);
@@ -101,72 +106,16 @@ export function applyArtistMonitoringState(artistId: string, monitored: boolean,
         if (metadataId == null) {
             return 0;
         }
-        const identity = loadArtistMetadataIdentity(artistId);
-        const artistMbid = identity?.mbid ? String(identity.mbid) : artistId;
-
         if (monitored) {
             addArtistToLibraries(metadataId, { policy: "all", libraryIds: scopedLibraryIds });
+            db.prepare(`
+                UPDATE LibraryArtists SET policy = 'all', updated_at = CURRENT_TIMESTAMP
+                WHERE artist_metadata_id = ? AND policy = 'none' AND library_id IN (${libraryPlaceholders})
+            `).run(metadataId, ...scopedLibraryIds);
             return 1;
         }
 
-        const affectedAlbums = db.prepare(`
-            SELECT DISTINCT
-              library_release.library_id AS library_id,
-              release.release_group_id AS release_group_id
-            FROM LibraryEditions library_release
-            JOIN AlbumEditions release ON release.id = library_release.edition_id
-            JOIN LibraryEditionScopes scope
-              ON scope.library_edition_id = library_release.id
-            JOIN LibraryArtists library_artist
-              ON library_artist.id = scope.library_artist_id
-            WHERE library_artist.artist_metadata_id = ?
-              AND library_artist.library_id IN (${libraryPlaceholders})
-        `).all(metadataId, ...scopedLibraryIds) as Array<{ library_id: number; release_group_id: number }>;
-
-        db.prepare(`
-            DELETE FROM LibraryEditionScopes
-            WHERE library_artist_id IN (
-              SELECT id FROM LibraryArtists
-              WHERE artist_metadata_id = ?
-                AND library_id IN (${libraryPlaceholders})
-            )
-        `).run(metadataId, ...scopedLibraryIds);
-
-        const hasRemainingScope = db.prepare(`
-            SELECT 1
-            FROM LibraryEditionScopes remaining_scope
-            JOIN LibraryEditions remaining_edition
-              ON remaining_edition.id = remaining_scope.library_edition_id
-            JOIN AlbumEditions remaining_release
-              ON remaining_release.id = remaining_edition.edition_id
-            WHERE remaining_edition.library_id = ?
-              AND remaining_release.release_group_id = ?
-            LIMIT 1
-        `);
-        const automaticallyMonitored = db.prepare(`
-            SELECT 1 FROM LibraryAlbums
-            WHERE library_id = ?
-              AND release_group_id = ?
-              AND selection_mode = 'auto'
-              AND locked = 0
-        `);
-        for (const album of affectedAlbums) {
-            if (hasRemainingScope.get(album.library_id, album.release_group_id)) continue;
-            if (!automaticallyMonitored.get(album.library_id, album.release_group_id)) continue;
-            unmonitorAlbumInLibraries(db, album.release_group_id, [album.library_id], { actor: "automation" });
-        }
-
-        db.prepare(`
-            DELETE FROM LibraryVideos
-            WHERE selection_mode = 'auto'
-              AND library_id IN (${libraryPlaceholders})
-              AND video_recording_id IN (
-                SELECT id FROM Recordings WHERE is_video = 1 AND artist_mbid = ?
-              )
-        `).run(...scopedLibraryIds, artistMbid);
-
-        removeArtistFromLibraries(metadataId, scopedLibraryIds);
-        return 1;
+        return setArtistLibraryPolicy(metadataId, "none", scopedLibraryIds);
     });
 
     const changes = Number(applyChanges() || 0);
@@ -186,7 +135,7 @@ export function applyArtistMonitoringState(artistId: string, monitored: boolean,
 export function applyArtistPolicyState(artistId: string, policy: ArtistPolicy, libraryIds?: number[]): number {
     const metadataId = resolveArtistMetadataId(artistId);
     if (metadataId == null) return 0;
-    if (!isArtistLibraryMonitored(artistId, libraryIds)) return 0;
+    if (!isArtistInLibrary(artistId, libraryIds)) return 0;
     const changes = setArtistLibraryPolicy(metadataId, policy, libraryIds);
     if (changes > 0) {
         const identity = loadArtistMetadataIdentity(artistId);
@@ -208,11 +157,7 @@ export type ArtistLibraryUpdateResult =
     }
     | { ok: false; status: 400 | 404 | 409; detail: string };
 
-/**
- * Public artist PATCH semantics: membership (`monitored`) and grab policy are
- * separate. Unmonitor deletes LibraryArtists. Policy `none` pauses on a kept
- * row and never means leave-the-library.
- */
+/** Public artist PATCH: `monitored` follows or stops following, `policy` says how. */
 export async function updateArtistLibraryState(options: {
     artistId: string;
     artistName?: string;
@@ -239,7 +184,7 @@ export async function updateArtistLibraryState(options: {
         return {
             ok: false,
             status: 400,
-            detail: "Cannot set policy while unmonitoring; use policy none to pause without leaving the library",
+            detail: "Unmonitoring already means policy none; send one or the other",
         };
     }
 
@@ -269,7 +214,7 @@ export async function updateArtistLibraryState(options: {
         if (!identity) {
             return { ok: false, status: 404, detail: "Artist not found" };
         }
-        if (!isArtistLibraryMonitored(artistId, options.libraryIds)) {
+        if (!isArtistInLibrary(artistId, options.libraryIds)) {
             return {
                 ok: false,
                 status: 409,

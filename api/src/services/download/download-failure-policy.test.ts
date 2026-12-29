@@ -262,7 +262,7 @@ test("classifyDownloadFailure treats Apple truncated segment errors ('decode mda
   const msg2 = "decode mdat pos 17063423: read box body length 2097152 does not match expected length 1048576";
   const msg3 = "Failed to run v2: decode mdat: unexpected EOF";
 
-  for (const msg of [msg1, msg2, msg3]) {
+  for (const msg of [msg1, msg2, msg3, "Failed to run v2: decryptFragment: read tcp 127.0.0.1:41234->127.0.0.1:10020: read: connection reset by peer"]) {
     assert.equal(isAppleTruncatedSegmentError(msg), true);
     assert.equal(errorIndicatesProviderAuth(msg), false);
     assert.equal(classifyDownloadFailure(new Error(msg)), "transient");

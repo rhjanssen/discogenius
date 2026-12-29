@@ -29,7 +29,7 @@ import { LibraryRowActions } from "@/components/library/LibraryRowActions";
 import { LibrarySelectionBar } from "@/components/library/LibrarySelectionBar";
 import type { DataGridColumn } from "@/components/DataGrid";
 import { useDataGridCellStyles } from "@/components/DataGrid";
-import { formatArtistLastScanned } from "@/utils/artistDisplay";
+import { artistCompletion, formatArtistLastScanned } from "@/utils/artistDisplay";
 
 const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
@@ -76,7 +76,6 @@ type ArtistSelectionBarProps = {
   onWriteTags: () => void;
   onMonitor: () => void;
   onNew: () => void;
-  onPause: () => void;
   onUnmonitor: () => void;
   fileToolsBusy?: boolean;
   renameIcon?: ReactNode;
@@ -97,7 +96,6 @@ export function LibraryArtistsSelectionBar({
   onWriteTags,
   onMonitor,
   onNew,
-  onPause,
   onUnmonitor,
   fileToolsBusy,
   renameIcon,
@@ -158,13 +156,6 @@ export function LibraryArtistsSelectionBar({
           label: "Only new releases",
           icon: <Eye24 />,
           onClick: onNew,
-          disabled: selectedCount === 0,
-        },
-        {
-          key: "pause",
-          label: "Only chosen albums",
-          icon: <Eye24 />,
-          onClick: onPause,
           disabled: selectedCount === 0,
         },
         {
@@ -273,15 +264,10 @@ export function useLibraryArtistColumns({
       minWidth: 768,
       className: dgCell.hideOnMobile,
       render: (artist: any) => {
-        const downloaded = Number(artist.track_file_count ?? 0);
-        const total = Number(artist.monitored_track_count ?? artist.track_count ?? 0);
-        return (
-          <CompletionProgressPill
-            value={downloaded}
-            total={total}
-            title={`${downloaded} of ${total} tracks downloaded`}
-          />
-        );
+        const completion = artistCompletion(artist);
+        return completion
+          ? <CompletionProgressPill {...completion} title={completion.label} />
+          : <span className={dgCell.statSecondary}>—</span>;
       },
     },
     {

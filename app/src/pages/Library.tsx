@@ -37,13 +37,14 @@ import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
 import { albumQualities } from "@/utils/albumSelectedQualityOffers";
+import { artistCompletion } from "@/utils/artistDisplay";
 import { NotScannedBadge } from "@/components/ui/StatusBadges";
 import { useGridStyles } from "@/components/cards/cardStyles";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { LibraryRowActions } from "@/components/library/LibraryRowActions";
 import { LibrarySelectionBar } from "@/components/library/LibrarySelectionBar";
 import { useAlbumTableColumns } from "@/components/library/useAlbumTableColumns";
-import { StatusFilters, defaultStatusFilters } from "@/utils/statusFilters";
+import { StatusFilters, chosenOf, defaultArtistStatusFilters, defaultStatusFilters } from "@/utils/statusFilters";
 import TrackList from "@/components/TrackList";
 import { useAlbumDownload } from "@/hooks/useAlbumDownload";
 import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
@@ -269,6 +270,9 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
   const [statusFilters, setStatusFilters] = useState<StatusFilters>(
     persistedSettings?.statusFilters ?? defaultStatusFilters
   );
+  const [artistStatusFilters, setArtistStatusFilters] = useState<StatusFilters>(
+    persistedSettings?.artistStatusFilters ?? defaultArtistStatusFilters
+  );
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const activeMonitoredCount = stats?.[selectedTab]?.monitored;
   const effectiveStatusFilters = useMemo<StatusFilters>(() => (
@@ -294,6 +298,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       settingsVersion: LIBRARY_SETTINGS_VERSION,
       libraryFilter,
       statusFilters,
+      artistStatusFilters,
       viewMode,
       sortBy,
       sortDirection,
@@ -303,25 +308,12 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     } catch (e) {
       console.warn('Failed to save library settings to localStorage:', e);
     }
-  }, [libraryFilter, statusFilters, viewMode, sortBy, sortDirection]);
+  }, [libraryFilter, statusFilters, artistStatusFilters, viewMode, sortBy, sortDirection]);
 
-  const monitoredFilter = useMemo(() => {
-    if (effectiveStatusFilters.onlyMonitored && !effectiveStatusFilters.onlyUnmonitored) return true;
-    if (!effectiveStatusFilters.onlyMonitored && effectiveStatusFilters.onlyUnmonitored) return false;
-    return undefined;
-  }, [effectiveStatusFilters]);
-
-  const downloadedFilter = useMemo(() => {
-    if (statusFilters.onlyDownloaded && !statusFilters.onlyNotDownloaded) return true;
-    if (!statusFilters.onlyDownloaded && statusFilters.onlyNotDownloaded) return false;
-    return undefined;
-  }, [statusFilters]);
-
-  const lockedFilter = useMemo(() => {
-    if (statusFilters.onlyLocked && !statusFilters.onlyUnlocked) return true;
-    if (!statusFilters.onlyLocked && statusFilters.onlyUnlocked) return false;
-    return undefined;
-  }, [statusFilters]);
+  const tabStatusFilters = selectedTab === "artists" ? artistStatusFilters : effectiveStatusFilters;
+  const monitoredFilter = chosenOf(effectiveStatusFilters.onlyMonitored, effectiveStatusFilters.onlyUnmonitored);
+  const downloadedFilter = chosenOf(statusFilters.onlyDownloaded, statusFilters.onlyNotDownloaded);
+  const lockedFilter = chosenOf(statusFilters.onlyLocked, statusFilters.onlyUnlocked);
 
   const {
     tracks,
@@ -369,11 +361,11 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
 
   // Keep server-side filters/sort in sync (prevents client-side resorting during pagination)
   useEffect(() => {
-    setArtistFilter(monitoredFilter);
+    setArtistFilter(chosenOf(artistStatusFilters.onlyMonitored, artistStatusFilters.onlyUnmonitored));
     setAlbumFilter(monitoredFilter);
     setAlbumDownloadFilter(downloadedFilter);
     setAlbumLockFilter(lockedFilter);
-  }, [monitoredFilter, downloadedFilter, lockedFilter, setArtistFilter, setAlbumFilter, setAlbumDownloadFilter, setAlbumLockFilter]);
+  }, [artistStatusFilters, monitoredFilter, downloadedFilter, lockedFilter, setArtistFilter, setAlbumFilter, setAlbumDownloadFilter, setAlbumLockFilter]);
 
   useEffect(() => {
     setAlbumQualityFilter(libraryFilter);
@@ -519,8 +511,8 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       : selectedArtists.filter((artist) => Array.isArray(artist.memberships) && artist.memberships.length > 0);
     if (eligibleArtists.length === 0) {
       toast({
-        title: "No monitored library memberships",
-        description: "Monitor the artist in a library before changing its policy or removing it.",
+        title: "Not in the library",
+        description: "Monitor the artist first.",
         variant: "info",
       });
       return;
@@ -543,9 +535,9 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       await refetchArtists();
     }
     const title = action === "unmonitor"
-      ? "Artists unmonitored"
+      ? "Artists unmonitored. Their albums and files stay."
       : action === "policy"
-        ? "Acquisition policy updated"
+        ? "Only new releases are added"
         : "Artists monitored";
     showBulkResult(title, succeeded, failed);
     artistSelection.clearSelection();
@@ -839,6 +831,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         alt={artist.name}
         title={artist.name}
         subtitle={typeof albumCount === "number" ? `${albumCount} ${albumCount === 1 ? "release" : "releases"}` : "Artist"}
+        completion={artistCompletion(artist)}
         monitored={artist.is_monitored}
         onMonitorToggle={() => void applyArtistLibraryChange(
           artist.is_monitored ? "unmonitor" : "monitor",
@@ -1276,7 +1269,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
   };
 
   const isFiltered = libraryFilter !== "all" || Boolean(albumProviderFilter) || Boolean(albumQualityTierFilter)
-    || Object.values(effectiveStatusFilters).some(Boolean);
+    || Object.values(tabStatusFilters).some(Boolean);
   const renderNoResultsContent = (mediaLabel: "artists" | "albums" | "tracks" | "videos") => {
     if (mediaLabel === "videos" && curationConfig && !musicVideosEnabled) {
       return (
@@ -1342,7 +1335,6 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
           })}
           onMonitor={() => void applyArtistLibraryChange("monitor", artistSelection.selectedItems, "all")}
           onNew={() => void applyArtistLibraryChange("policy", artistSelection.selectedItems, "new")}
-          onPause={() => void applyArtistLibraryChange("policy", artistSelection.selectedItems, "none")}
           onUnmonitor={() => void applyArtistLibraryChange("unmonitor", artistSelection.selectedItems)}
           fileToolsBusy={fileMaintenance.busy}
           renameIcon={fileMaintenance.renameIcon}
@@ -1604,8 +1596,8 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
           providerFilterOptions={providerFilterOptions}
           albumQualityTierFilter={albumQualityTierFilter}
           onAlbumQualityTierFilterChange={setAlbumQualityTierFilter}
-          statusFilters={effectiveStatusFilters}
-          onStatusFiltersChange={setStatusFilters}
+          statusFilters={tabStatusFilters}
+          onStatusFiltersChange={selectedTab === "artists" ? setArtistStatusFilters : setStatusFilters}
           showDownloadFilter={showDownloadFilter}
           showLockFilter={showLockFilter}
           canToggleView={canToggleView}

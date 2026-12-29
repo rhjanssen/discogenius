@@ -66,7 +66,7 @@ import { removeLibraryFile } from "./recycle-bin.js";
 import { isNonProviderSource, normalizeSourceProvider } from "../../utils/source-provider.js";
 import { resolvePersistedVideoPlacement } from "../music/video-placement-resolver.js";
 import {
-  isArtistLibraryMonitored,
+  isArtistInLibrary,
   loadArtistMetadataIdentity,
   resolveArtistMetadataId,
   resolveArtistMbid,
@@ -3882,7 +3882,7 @@ export class LibraryFilesService {
     album_id: number | null;
     media_id: number | null;
   }> | null {
-    const artistMonitored = isArtistLibraryMonitored(artistId);
+    const artistMonitored = isArtistInLibrary(artistId);
 
     // Unmonitoring an artist does not implicitly wipe the artist folder.
     // Automatic cleanup only applies while the artist remains managed and curation explicitly unmonitors child items.

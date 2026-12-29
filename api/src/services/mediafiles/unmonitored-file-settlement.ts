@@ -5,7 +5,7 @@ import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import { getConfigSection } from "../config/config.js";
-import { buildLibraryArtistActivePolicyExistsSql, isArtistLibraryMonitored } from "../music/managed-artists.js";
+import { buildArtistFollowedSql, isArtistFollowed } from "../music/managed-artists.js";
 import { LibraryFilesService } from "./library-files.js";
 import { RenameTrackFileService } from "./rename-track-file-service.js";
 import { classifyUnmonitoredFiles, type UnmonitoredFileDecision } from "./unmonitored-file-policy.js";
@@ -57,7 +57,7 @@ export async function settleArtistFiles(artistId: string, options: {
   /** Skip artist-wide folder sweeps. Used after one import. */
   filesOnly?: boolean;
 } = {}): Promise<SettlementResult> {
-  if (!isEnabled() || !isArtistLibraryMonitored(artistId)) return { moved: 0, deleted: 0, missing: 0, errors: 0 };
+  if (!isEnabled() || !isArtistFollowed(artistId)) return { moved: 0, deleted: 0, missing: 0, errors: 0 };
   const oldFolders = new Map<string, { directory: string; libraryRoot: string }>();
   const decisions = decide(artistId, options.recordingIds);
   const moves = movesIn(decisions);
@@ -240,7 +240,7 @@ export async function settleImportedRecordings(recordingIds: readonly number[]):
 }
 
 function followedArtistIds(): string[] {
-  return db.prepare(`SELECT a.mbid FROM ArtistMetadata a WHERE ${buildLibraryArtistActivePolicyExistsSql("a")}`)
+  return db.prepare(`SELECT a.mbid FROM ArtistMetadata a WHERE ${buildArtistFollowedSql("a")}`)
     .pluck().all() as string[];
 }
 

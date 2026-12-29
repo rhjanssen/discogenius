@@ -1,7 +1,7 @@
 import { db, withSqliteWriteGate } from "../../database.js";
 import { normalizeTitle } from "../mediafiles/import-matching-utils.js";
 import { loadCoverageUnitsForRecordings } from "./coverage-identity-repository.js";
-import { buildLibraryArtistMonitoredExistsSql } from "./managed-artists.js";
+import { buildArtistInLibrarySql } from "./managed-artists.js";
 
 export const ARTIST_TOP_TRACK_LIMIT = 100;
 
@@ -66,7 +66,7 @@ export class ArtistTopTrackService {
       SELECT COUNT(*) AS count
       FROM ArtistMetadata metadata
       LEFT JOIN ArtistTopTrackProjectionState state ON state.artist_metadata_id = metadata.id
-      WHERE ${buildLibraryArtistMonitoredExistsSql("metadata")}
+      WHERE ${buildArtistInLibrarySql("metadata")}
         AND state.artist_metadata_id IS NULL
     `).get() as { count?: number } | undefined;
     return Number(row?.count || 0);
@@ -84,7 +84,7 @@ export class ArtistTopTrackService {
              ) AS last_scanned
       FROM ArtistMetadata metadata
       LEFT JOIN ArtistTopTrackProjectionState state ON state.artist_metadata_id = metadata.id
-      WHERE ${buildLibraryArtistMonitoredExistsSql("metadata")}
+      WHERE ${buildArtistInLibrarySql("metadata")}
         AND state.artist_metadata_id IS NULL
       ORDER BY (last_scanned IS NULL) ASC, last_scanned DESC, metadata.name ASC
     `).all() as Array<{ artistId: string | number; artistMbid: string; artistName: string }>;

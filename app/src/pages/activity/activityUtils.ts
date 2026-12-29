@@ -216,6 +216,7 @@ export function matchesActivityFilter(job: any, filter: string): boolean {
                 'DownloadTrack',
                 'DownloadVideo',
                 'DownloadMissing',
+                'DownloadPlaylist',
                 'CheckUpgrades',
             ].includes(type);
         case 'imports':

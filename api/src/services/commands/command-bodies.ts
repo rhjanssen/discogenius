@@ -281,6 +281,10 @@ export interface SyncMediaServerPlaylistsCommand extends CommandBodyCommon {
     server?: MediaServer;
 }
 
+export interface DownloadPlaylistCommand extends CommandBodyCommon {
+    playlistId: number;
+}
+
 export interface DownloadTrackCommand extends CommandBodyCommon {
   type?: "track";
   trackOffers?: DownloadTrackOffer[];

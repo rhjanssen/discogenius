@@ -10,7 +10,7 @@ import { pruneStaleOfferBugs } from "../download/offer-availability.js";
 import { DownloadWaitQueue } from "../download/download-wait-queue.js";
 import { LibraryFilesService, removeEmptyParents } from "../mediafiles/library-files.js";
 import { ArtistStatisticsService } from "../music/artist-statistics-service.js";
-import { buildLibraryArtistMonitoredExistsSql } from "../music/managed-artists.js";
+import { buildArtistInLibrarySql } from "../music/managed-artists.js";
 import { pruneUnreferencedCatalog } from "../catalog/catalog-pruning-service.js";
 import { reconcilePendingVideoMediaCoverFolders } from "../metadata/media-cover-cache-retirement.js";
 
@@ -422,7 +422,7 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   const monitoredArtistIds = (db.prepare(`
     SELECT CAST(a.id AS TEXT) AS id
     FROM ArtistMetadata a
-    WHERE ${buildLibraryArtistMonitoredExistsSql("a")}
+    WHERE ${buildArtistInLibrarySql("a")}
   `).all() as Array<{ id: string }>).map((row) => row.id);
   if (monitoredArtistIds.length > 0) {
     await ArtistStatisticsService.refreshAsync(monitoredArtistIds, {

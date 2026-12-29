@@ -1,10 +1,9 @@
 import { db, withSqliteWriteGate } from "../../database.js";
 import { queueArtistMonitoringIntake } from "../music/artist-monitoring.js";
 import {
-    isArtistFollowed,
     loadArtistMetadataIdentity,
     stampArtistLibraryPath,
-    syncLibraryArtistMonitoring,
+    ensureArtistInLibraries,
 } from "../music/managed-artists.js";
 import { resolveArtistFolderForIdentityUpdate } from "../music/artist-paths.js";
 import { servarrMetadata } from "../metadata/servarr-metadata.js";
@@ -66,7 +65,8 @@ function findExistingArtist(artist: FollowedArtistRow): { id: string | number; m
     return {
         id: identity.id,
         path: identity.path ?? null,
-        monitored: isArtistFollowed(identity.id) ? 1 : 0,
+        // Also when the user stopped following them: an import must not undo that.
+        monitored: identity.memberships.some((membership) => membership.library_origin !== "album") ? 1 : 0,
     };
 }
 
@@ -103,7 +103,7 @@ export async function ensureMonitoredArtist(
     // Also called from the manual-match route on the HTTP thread, where a bare
     // write fails at once while a worker holds the writer.
     await withSqliteWriteGate(() => {
-        syncLibraryArtistMonitoring(localArtistId, true);
+        ensureArtistInLibraries(localArtistId);
         const metadataId = canonicalIdentity?.id ?? Number(localArtistId);
         if (Number.isFinite(metadataId) && metadataId > 0) {
             stampArtistLibraryPath(

@@ -18,7 +18,7 @@ import {
     planQualityExpression,
     releaseGroupLibraryStateCte,
 } from "./release-group-library-state-sql.js";
-import { libraryArtistMonitoredSelectSql } from "./managed-artists.js";
+import { artistInLibrarySelectSql } from "./managed-artists.js";
 
 const releaseGroupMonitoredExpression = `
         CASE WHEN stereo.monitored = 1 OR spatial.monitored = 1 THEN 1 ELSE 0 END
@@ -168,7 +168,7 @@ function buildReleaseGroupDetailsSelect(wantedGroupsSql: string, selectedProvide
         a.name AS local_artist_name,
         a.picture AS artist_picture,
         a.cover_image_url AS artist_cover_image_url,
-        ${libraryArtistMonitoredSelectSql("a")} AS artist_monitor,
+        ${artistInLibrarySelectSql("a")} AS artist_monitor,
         ${releaseGroupMonitoredExpression} AS wanted,
         ${releaseGroupMonitoredLockedExpression} AS monitored_lock,
         COALESCE(stereo.selected_provider, spatial.selected_provider) AS selected_provider,

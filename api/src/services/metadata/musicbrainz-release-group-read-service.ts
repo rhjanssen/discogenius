@@ -20,7 +20,7 @@ import { MusicBrainzReleaseSelectionService } from "./musicbrainz-release-select
 import { MusicBrainzArtistCreditService, type CanonicalAlbumArtist } from "./musicbrainz-artist-credit-service.js";
 import { getConfigSection } from "../config/config.js";
 import { AlbumTrackListNavigationService } from "../music/album-track-list-navigation-service.js";
-import { libraryArtistMonitoredSelectSql } from "../music/managed-artists.js";
+import { artistInLibrarySelectSql } from "../music/managed-artists.js";
 import { planTrackDisplayQualitySql } from "../../utils/display-quality-sql.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { providerItemAvailableSql } from "../download/offer-availability.js";
@@ -136,7 +136,7 @@ function queryReleaseGroup(releaseGroupMbid: string): any | null {
         a.name AS local_artist_name,
         a.picture AS artist_picture,
         a.cover_image_url AS artist_cover_image_url,
-        ${libraryArtistMonitoredSelectSql("a")} AS artist_monitor,
+        ${artistInLibrarySelectSql("a")} AS artist_monitor,
         CASE WHEN EXISTS (
           SELECT 1
           FROM LibraryAlbums library_group

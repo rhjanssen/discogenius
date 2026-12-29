@@ -6,7 +6,8 @@ Docker `HEALTHCHECK` and Compose `depends_on: service_healthy` use `/ping`
 (plain `pong`). That probe only asks whether the HTTP server is up.
 
 `GET /health` is liveness: HTTP 200 and JSON `status: "ok"`, plus a
-`providerAuth` array. A provider that needs a new login does not change that
+`providerAuth` array with only the name and status of each provider: anyone
+can read this address, so no account details. A provider that needs a new login does not change that
 status and does not return 503. A reverse proxy that probes `/health` must
 not restart the process for it.
 

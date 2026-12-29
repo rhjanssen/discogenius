@@ -106,6 +106,17 @@ test("curation removes the copy of an edition it replaced", async () => {
   assert.deepEqual([flags(101), flags(102)], [[false], [true]]);
 });
 
+test("nothing is cleaned up for an artist the user stopped following", async () => {
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual(monitored(), [102]);
+  db.prepare("UPDATE LibraryArtists SET policy = 'none'").run();
+  file(101, CD, "2008");
+  file(102, CD, "2018");
+  await CurationService.processAll(ARTIST);
+  await settleArtistFiles(ARTIST);
+  assert.deepEqual(onDisk(), { ...on(101, "2008"), ...on(102, "2018") });
+});
+
 test("a better copy moves to the monitored edition instead of being deleted", async () => {
   const better = file(101, HIRES, "24 bit");
   file(102, CD, "16 bit");

@@ -34,7 +34,9 @@ export interface ArtistContract {
   picture?: string | null;
   cover_image_url?: string | null;
   is_monitored: boolean;
-  /** Grab policy on LibraryArtists. Null when not in any library. Pause is `none`. */
+  /** MusicBrainz: "ended" for a band that split up or an artist who died. */
+  status?: string | null;
+  /** What the library adds by itself. Null when not in any library; `none` keeps what is there. */
   policy?: "all" | "new" | "none" | null;
   /** Exact per-library artist state. Singular policy is null when memberships differ. */
   memberships?: ArtistLibraryMembershipContract[];
@@ -294,6 +296,7 @@ function parseArtistContract(value: unknown, index: number): ArtistContract {
     picture: expectNullableString(record.picture, `${label}.picture`),
     cover_image_url: expectNullableString(record.cover_image_url, `${label}.cover_image_url`),
     is_monitored: expectBoolean(record.is_monitored, `${label}.is_monitored`),
+    status: expectNullableString(record.status, `${label}.status`),
     policy,
     memberships,
     last_scanned: expectNullableString(record.last_scanned, `${label}.last_scanned`) ?? null,

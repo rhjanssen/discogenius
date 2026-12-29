@@ -1,9 +1,12 @@
 import { db, withSqliteWriteGate } from "../../database.js";
+import { emitLibraryUpdated } from "../commands/app-events.js";
 import { deleteArtistLibraryFiles } from "../mediafiles/library-file-delete-service.js";
+import { withdrawArtistChoices } from "./library-album-monitoring.js";
 import {
   loadArtistMetadataIdentity,
   removeArtistFromLibraries,
   resolveArtistMetadataId,
+  resolveEnabledArtistLibraryIds,
 } from "./managed-artists.js";
 
 export type DeleteArtistResult = {
@@ -66,9 +69,11 @@ export async function deleteArtistFromLibrary(
       // optional table
     }
 
+    withdrawArtistChoices(db, metadataId, resolveEnabledArtistLibraryIds());
     removeArtistFromLibraries(metadataId);
   });
   await withSqliteWriteGate(() => tx(), "artist-delete");
+  emitLibraryUpdated({ reason: "artist-deleted", artistIds: [identity.mbid] });
 
   return {
     artistId: identity.mbid,

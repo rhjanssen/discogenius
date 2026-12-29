@@ -157,6 +157,89 @@ export function addArtistOfChosenAlbum(db: Database.Database, libraryId: number,
 }
 
 /**
+ * What a library wanted because of this artist: their albums and editions, also
+ * the chosen ones, and their videos. An album another artist also brings stays.
+ * Files are the caller's business.
+ */
+export function withdrawArtistChoices(
+  db: Database.Database,
+  artistMetadataId: number,
+  libraryIds: readonly number[],
+): void {
+  const albums = db.prepare(`
+    SELECT DISTINCT edition.release_group_id
+    FROM LibraryEditionScopes scope
+    JOIN LibraryArtists library_artist ON library_artist.id = scope.library_artist_id
+    JOIN LibraryEditions library_edition ON library_edition.id = scope.library_edition_id
+    JOIN AlbumEditions edition ON edition.id = library_edition.edition_id
+    WHERE library_artist.library_id = ? AND library_artist.artist_metadata_id = ?
+    UNION
+    SELECT chosen.release_group_id
+    FROM LibraryAlbums chosen
+    JOIN Albums album ON album.id = chosen.release_group_id
+    WHERE chosen.library_id = ? AND album.artist_metadata_id = ?
+  `).pluck();
+  const deleteScopes = db.prepare(`
+    DELETE FROM LibraryEditionScopes
+    WHERE library_artist_id IN (SELECT id FROM LibraryArtists WHERE library_id = ? AND artist_metadata_id = ?)
+  `);
+  const broughtByAnother = db.prepare(`
+    SELECT 1
+    FROM LibraryEditionScopes scope
+    JOIN LibraryEditions library_edition ON library_edition.id = scope.library_edition_id
+    JOIN AlbumEditions edition ON edition.id = library_edition.edition_id
+    WHERE library_edition.library_id = ? AND edition.release_group_id = ?
+    LIMIT 1
+  `);
+  const deleteEditions = db.prepare(`
+    DELETE FROM LibraryEditions
+    WHERE library_id = ? AND edition_id IN (SELECT id FROM AlbumEditions WHERE release_group_id = ?)
+  `);
+  const deleteAlbum = db.prepare("DELETE FROM LibraryAlbums WHERE library_id = ? AND release_group_id = ?");
+  const deleteVideos = db.prepare(`
+    DELETE FROM LibraryVideos
+    WHERE library_id = ? AND video_recording_id IN (
+      SELECT video.id FROM Recordings video
+      JOIN ArtistMetadata artist ON artist.mbid = video.artist_mbid
+      WHERE video.is_video = 1 AND artist.id = ?
+    )
+  `);
+  for (const libraryId of libraryIds) {
+    const albumIds = albums.all(libraryId, artistMetadataId, libraryId, artistMetadataId) as number[];
+    deleteScopes.run(libraryId, artistMetadataId);
+    for (const albumId of albumIds) {
+      if (broughtByAnother.get(libraryId, albumId)) continue;
+      deleteEditions.run(libraryId, albumId);
+      deleteAlbum.run(libraryId, albumId);
+    }
+    deleteVideos.run(libraryId, artistMetadataId);
+  }
+}
+
+/**
+ * An album in `album` whose only reason to be here is an artist the user does
+ * not follow (any more): it stays as it is, but nothing is fetched for it.
+ */
+export function keptOnlySql(album: { libraryId: string; releaseGroupId: string; decision: string }): string {
+  return `(${album.decision} <> 'user'
+    AND EXISTS (
+      SELECT 1 FROM LibraryArtists owner
+      JOIN Albums owned ON owned.artist_metadata_id = owner.artist_metadata_id
+      WHERE owned.id = ${album.releaseGroupId} AND owner.library_id = ${album.libraryId} AND owner.policy = 'none'
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM LibraryEditions brought
+      JOIN AlbumEditions brought_edition ON brought_edition.id = brought.edition_id
+      JOIN LibraryEditionScopes scope ON scope.library_edition_id = brought.id
+      JOIN LibraryArtists follower ON follower.id = scope.library_artist_id
+      WHERE brought.library_id = ${album.libraryId}
+        AND brought_edition.release_group_id = ${album.releaseGroupId}
+        AND follower.policy <> 'none'
+    ))`;
+}
+
+/**
  * The reverse: an artist who was only here for chosen albums leaves with the
  * last one, unless files of theirs are still there. Call it after pruning files, which skips artists outside the library.
  */

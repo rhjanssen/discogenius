@@ -72,6 +72,7 @@ opnieuw koppelen" or "Tidal opnieuw inloggen", the number of held albums, and
 a link straight to that field (`#deezer-arl` or the Tidal connect button).
 The banner is `role="alert"`, large text, and an icon plus the words "Actie
 nodig". One toast fires per transition. `GET /health` includes `providerAuth`
+(provider and status only)
 and stays `status: "ok"`.
 
 ## Cost

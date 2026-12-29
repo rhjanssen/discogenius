@@ -1256,6 +1256,12 @@ test("artist page avoids N+1 album image lookups and preserves exact album, vide
 
   await artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, artistId, "test");
 
+  db.prepare(`
+    INSERT INTO LibraryCurationOutcomes (library_id, release_group_id, outcome, replacement_title)
+    SELECT library.id, album.id, 'replaced', 'Test Release Group'
+    FROM Libraries library, Albums album WHERE library.name = 'Stereo' AND album.mbid = 'rg-null-images'
+  `).run();
+
   // Capture SQL during getArtistPage (with NO video files yet)
   const originalPrepare = Database.prototype.prepare;
   const sqls: string[] = [];
@@ -1296,6 +1302,8 @@ test("artist page avoids N+1 album image lookups and preserves exact album, vide
   assert.equal(unmonCard.track_count, 0);
   assert.equal(unmonCard.track_file_count, 0);
   assert.equal(unmonCard.is_monitored, false);
+  assert.equal(unmonCard.redundant_of, "Test Release Group");
+  assert.equal(collabCard.redundant_of, null);
 
   // Top track album.cover_id preserves the canonical rev hash without N+1 DB queries.
   const topTrack = modules.find((mod: any) => mod.type === "TRACK_LIST")?.items?.[0];

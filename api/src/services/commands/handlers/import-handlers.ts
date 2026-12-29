@@ -9,7 +9,7 @@ import { storeImportedFilesAsFlac } from "../../mediafiles/lossless-library-conv
 import { db, withSqliteWriteGate } from "../../../database.js";
 import { getConfigSection } from "../../config/config.js";
 import { queueArtistIntake } from "../../music/artist-workflow.js";
-import { syncLibraryArtistMonitoring } from "../../music/managed-artists.js";
+import { ensureArtistInLibraries } from "../../music/managed-artists.js";
 import { appEvents, AppEvent } from "../app-events.js";
 import type { CommandHandler } from "./handler-context.js";
 
@@ -115,7 +115,7 @@ export const handleImportUnmappedFiles: CommandHandler<"ImportUnmappedFiles"> = 
     if (artist && !artist.inLibrary && summary.imported > 0) {
         const follow = getConfigSection("monitoring").monitor_new_artists;
         await withSqliteWriteGate(() => {
-            if (follow) syncLibraryArtistMonitoring(artist.mbid, true);
+            if (follow) ensureArtistInLibraries(artist.mbid);
             queueArtistIntake({ artistId: artist.mbid, artistName: artist.name, monitored: follow });
         }, "manual-import:new-artist");
     }

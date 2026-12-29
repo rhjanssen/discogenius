@@ -199,12 +199,16 @@ export class LibraryCurationService {
       ORDER BY library_artist.id
     `).all(input.libraryId, ...artistFilterParams) as LibraryArtistRow[];
 
-    // Of an artist the user does not follow, only the albums the user chose count.
-    const counts = (releaseGroupId: string) => `(library_artist.policy <> 'none' OR EXISTS (
-      SELECT 1 FROM LibraryAlbums chosen
-      WHERE chosen.library_id = library_artist.library_id AND chosen.release_group_id = ${releaseGroupId}
-        AND chosen.decision = 'user'
-    ))`;
+    // Policy none: only the albums the user chose count. Policy new: also what
+    // is already here, and what came out since the artist was added.
+    const counts = (releaseGroupId: string) => `(library_artist.policy = 'all' OR EXISTS (
+      SELECT 1 FROM LibraryAlbums present
+      WHERE present.library_id = library_artist.library_id AND present.release_group_id = ${releaseGroupId}
+        AND (library_artist.policy = 'new' OR present.decision = 'user')
+    ) OR (library_artist.policy = 'new' AND EXISTS (
+      SELECT 1 FROM Albums newer
+      WHERE newer.id = ${releaseGroupId} AND newer.first_release_date >= date(library_artist.added_at)
+    )))`;
     const candidateScopes = new Map<number, LibraryReleaseScopeInput[]>();
     if (libraryArtists.length > 0) {
       const hasReleaseCreditScope = libraryArtists.some(

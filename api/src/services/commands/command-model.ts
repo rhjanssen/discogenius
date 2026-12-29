@@ -22,6 +22,7 @@ import type {
     HousekeepingCommand,
     ReconcileMediaServersCommand,
     SyncMediaServerPlaylistsCommand,
+    DownloadPlaylistCommand,
     ImportDownloadCommand,
     EnrichImportedFilesCommand,
     ImportProviderArtistsCommand,
@@ -55,6 +56,7 @@ export interface CommandBodyMap {
     [CommandNames.Housekeeping]: HousekeepingCommand;
     [CommandNames.ReconcileMediaServers]: ReconcileMediaServersCommand;
     [CommandNames.SyncMediaServerPlaylists]: SyncMediaServerPlaylistsCommand;
+    [CommandNames.DownloadPlaylist]: DownloadPlaylistCommand;
     [CommandNames.DownloadTrack]: DownloadTrackCommand;
     [CommandNames.DownloadVideo]: DownloadVideoCommand;
     [CommandNames.DownloadAlbum]: DownloadAlbumCommand;

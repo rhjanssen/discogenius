@@ -36,7 +36,7 @@ type ProviderItemIdentity = {
     providerId: string;
 };
 import { isMissingLibraryFile, libraryRootKeyForFile, resolveLibraryRootKey, resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
-import { getManagedArtists, isArtistLibraryMonitored, loadArtistMetadataIdentity, resolveArtistMetadataId, resolveArtistMbid, syncLibraryArtistMonitoring } from "../music/managed-artists.js";
+import { getManagedArtists, loadArtistMetadataIdentity, resolveArtistMetadataId, resolveArtistMbid } from "../music/managed-artists.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { saveArtistPictures } from "./artist-pictures.js";
 import { libraryMetadataBackfillService, type MetadataFillResult } from "./library-metadata-backfill.js";
@@ -528,8 +528,6 @@ export class DiskScanService {
             fileIndex?: RootFileIndex;
             trackUnmappedFiles?: boolean;
             filter?: ScanFileFilter;
-            /** When false, matching files do not insert LibraryArtists. */
-            promoteOnMatch?: boolean;
         },
     ): Promise<DiskScanResult> {
         const timer = new PhaseTimer();
@@ -552,8 +550,6 @@ export class DiskScanService {
             return result;
         }
         const scanArtistId = String(artistMetadataId);
-        const promoteOnMatch = options?.promoteOnMatch !== false
-            && isArtistLibraryMonitored(scanArtistId);
 
         // Phase A: Clean orphaned records
         options?.onProgress?.({
@@ -577,7 +573,6 @@ export class DiskScanService {
             },
             fileIndex: options?.fileIndex,
             trackUnmappedFiles: options?.trackUnmappedFiles,
-            promoteOnMatch,
         }));
         result.filesIndexed = phaseB.indexed;
 
@@ -1040,7 +1035,6 @@ export class DiskScanService {
             onProgress?: (event: ArtistScanProgress) => void;
             fileIndex?: RootFileIndex;
             trackUnmappedFiles?: boolean;
-            promoteOnMatch?: boolean;
         },
     ): Promise<{ indexed: number }> {
         const artist = loadArtistMetadataIdentity(artistId);
@@ -1085,7 +1079,6 @@ export class DiskScanService {
         }
 
         let indexed = 0;
-        let shouldPromoteArtist = false;
 
         // Scan each library root where this artist might have files
         const rootPaths = this.scannedRootPaths();
@@ -1501,9 +1494,6 @@ export class DiskScanService {
 
                     await withSqliteWriteGate(() => {
                     if (match.fileType === "track" || match.fileType === "video") {
-                        if (match.mediaId || canonicalLink?.canonicalRecordingMbid || canonicalLink?.canonicalTrackMbid) {
-                            shouldPromoteArtist = true;
-                        }
                         if (match.fileType === "video") {
                             DiskScanService.assertScannedVideoSelection({
                                 providerId: match.mediaId,
@@ -1590,11 +1580,6 @@ export class DiskScanService {
         }
 
         await flushUnmappedClears();
-
-        // Someone already in the library keeps the policy the user gave them.
-        if (shouldPromoteArtist && options?.promoteOnMatch !== false && !isArtistLibraryMonitored(artistId)) {
-            await withSqliteWriteGate(() => syncLibraryArtistMonitoring(artistId, true), "scan:promote-artist");
-        }
 
         if (totalFiles > 0) {
             options?.onProgress?.({

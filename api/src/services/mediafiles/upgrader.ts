@@ -593,6 +593,21 @@ export class UpgraderService {
             lf.damage_reason AS damage_reason
         FROM TrackFiles lf
         WHERE (lf.file_type = 'track' OR lf.file_type = 'video')
+          AND (
+            NOT EXISTS (
+              SELECT 1 FROM LibraryArtists unfollowed
+              WHERE unfollowed.library_id = lf.library_id
+                AND unfollowed.artist_metadata_id = lf.artist_metadata_id
+                AND unfollowed.policy = 'none'
+            )
+            OR EXISTS (
+              SELECT 1 FROM LibraryAlbums chosen
+              JOIN AlbumEditions chosen_edition ON chosen_edition.release_group_id = chosen.release_group_id
+              WHERE chosen_edition.id = lf.album_edition_id
+                AND chosen.library_id = lf.library_id
+                AND chosen.decision = 'user'
+            )
+          )
           ${artistId ? "AND lf.artist_metadata_id = ?" : ""}
           ${options.provider ? "AND lf.provider = ?" : ""}
           AND lf.id > ?

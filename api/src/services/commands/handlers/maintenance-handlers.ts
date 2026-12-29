@@ -12,7 +12,7 @@ import { CommandQueueManager } from "../command-queue-manager.js";
 import { CommandTrigger } from "../command-trigger.js";
 import { refreshListenerCounts } from "../../metadata/listener-count-service.js";
 import { dropImitatingReleases } from "../../music/matcher-replay-service.js";
-import { syncFollowedPlaylists } from "../../music/playlist-service.js";
+import { requestNewMusic, syncFollowedPlaylists } from "../../music/playlist-service.js";
 import type {CommandModel} from "../command-model.js";
 import type { CommandHandler } from "./handler-context.js";
 
@@ -123,6 +123,13 @@ export const handleReconcileMediaServers: CommandHandler<"ReconcileMediaServers"
         workerId: job.worker_id ?? undefined,
     });
     ctx.updateCommandDescription(job, { progress: 100, description: describeReport(report, fix) });
+};
+
+export const handleDownloadPlaylist: CommandHandler<"DownloadPlaylist"> = async (job, ctx) => {
+    await requestNewMusic(job.payload.playlistId, {
+        isCancelled: () => CommandQueueManager.stopRequested(job.id),
+        onProgress: (progress, description) => ctx.updateCommandDescription(job, { progress, description }),
+    });
 };
 
 export const handleSyncMediaServerPlaylists: CommandHandler<"SyncMediaServerPlaylists"> = async (job, ctx) => {

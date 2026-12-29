@@ -5,7 +5,8 @@ import { buildStreamingMediaUrl } from "../download/download-routing.js";
 import { getEnabledDownloadLibrarySlots } from "../download/download-library-slots.js";
 import { DownloadWaitQueue } from "../download/download-wait-queue.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
-import { buildLibraryArtistMonitoredExistsSql } from "./managed-artists.js";
+import { buildArtistFollowedSql } from "./managed-artists.js";
+import { keptOnlySql } from "./library-album-monitoring.js";
 import { queueAcquisitionPlan } from "./acquisition-plan-executor.js";
 import { compareVideoOffersByQualityThenProvider } from "./video-offer-resolver.js";
 import { resolveVideoTypeSuffix } from "../mediafiles/video-naming.js";
@@ -75,6 +76,11 @@ export class DownloadMissingService {
              AND library_release_group.release_group_id = release.release_group_id
             WHERE plan.state = 'current'
               AND library.enabled = 1
+              AND NOT ${keptOnlySql({
+                libraryId: "library_release_group.library_id",
+                releaseGroupId: "library_release_group.release_group_id",
+                decision: "library_release_group.decision",
+              })}
               ${artistId ? "AND release_group.artist_metadata_id IN (SELECT id FROM ArtistMetadata WHERE id = ? OR mbid = ?)" : ""}
               AND EXISTS (
                 SELECT 1
@@ -170,6 +176,7 @@ export class DownloadMissingService {
                       ON selected_video_library.id = selected_video.library_id
                      AND selected_video_library.enabled = 1
                     WHERE selected_video.video_recording_id = r.id
+                      AND (selected_video.selection_mode = 'manual' OR ${buildArtistFollowedSql("managed_artist")})
                   )
                   AND pi.provider_id IS NOT NULL
                   AND ${providerItemAvailableSql("pi.availability", "pi.provider")}
@@ -179,8 +186,6 @@ export class DownloadMissingService {
             if (artistId) {
                 videosQuery += " AND managed_artist.id IN (SELECT id FROM ArtistMetadata WHERE id = ? OR mbid = ?)";
                 videoParams.push(artistId, artistId);
-            } else {
-                videosQuery += ` AND ${buildLibraryArtistMonitoredExistsSql("managed_artist")}`;
             }
             videosQuery += `
                 ORDER BY

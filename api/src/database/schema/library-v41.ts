@@ -88,9 +88,10 @@ export function createLibrarySchemaV41(db: Database.Database): void {
     );
 
     -- A row here means this catalog artist is a member of this library.
-    -- Unmonitor DELETEs the row. Policy lives only on a kept row: all = grab
-    -- passing albums, new = only albums newer than the current latest, none =
-    -- only albums the user chose (nothing else is added, removed or fetched).
+    -- Policy is what automation does for them: all = everything the filters
+    -- pass, new = only what came out since the artist was added, none = not
+    -- followed: everything stays, nothing is added, removed or fetched except
+    -- for albums the user chose. Removing the artist DELETEs the row.
     -- Default add is policy=all. Policy never inserts a membership row.
     CREATE TABLE LibraryArtists (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

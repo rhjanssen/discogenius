@@ -19,7 +19,8 @@ import {
 } from "../commands/disk-admission.js";
 import { AlbumCommandService } from "../music/album-command-service.js";
 import { ArtistStatisticsService } from "../music/artist-statistics-service.js";
-import { syncLibraryArtistMonitoring } from "../music/managed-artists.js";
+import { resolveEnabledArtistLibraryIds, setArtistLibraryPolicy } from "../music/managed-artists.js";
+import { withdrawArtistChoices } from "../music/library-album-monitoring.js";
 import {
   describeScope,
   pathIsInsideScopeRoot,
@@ -791,8 +792,8 @@ export async function deleteArtistLibraryFiles(
   const scope = resolveDeletionScope(options);
   const artist = db.prepare(`
     SELECT id FROM ArtistMetadata WHERE id = ?
-  `).get(artistId) as { id?: number | string } | undefined;
-  if (!artist?.id) {
+  `).get(artistId) as { id: number } | undefined;
+  if (!artist) {
     throw notFound("Artist not found");
   }
 
@@ -806,7 +807,12 @@ export async function deleteArtistLibraryFiles(
 
   let unmonitored = false;
   if (options.unmonitor) {
-    await withSqliteWriteGate(() => syncLibraryArtistMonitoring(artistId, false), "library-delete:unmonitor");
+    const artistMetadataId = artist.id;
+    const libraryIds = scope.kind === "library" ? [scope.libraryId] : resolveEnabledArtistLibraryIds();
+    await withSqliteWriteGate(() => db.transaction(() => {
+      withdrawArtistChoices(db, artistMetadataId, libraryIds);
+      setArtistLibraryPolicy(artistMetadataId, "none", libraryIds);
+    })(), "library-delete:unmonitor");
     unmonitored = true;
   }
 

@@ -1,6 +1,7 @@
 import { db } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
 import { shouldRefreshArtist } from "../config/refresh-policy.js";
+import { keptOnlySql } from "./library-album-monitoring.js";
 
 export type ArtistPolicy = "all" | "new" | "none";
 
@@ -51,6 +52,7 @@ export interface ArtistMetadataIdentity {
   popularity: number | null;
   overview: string | null;
   type: string | null;
+  status: string | null;
   path: string | null;
   library_origin: string | null;
   metadata_status: string | null;
@@ -100,7 +102,8 @@ export function loadArtistMetadataIdentity(artistKey: string): ArtistMetadataIde
       metadata.images,
       metadata.popularity,
       metadata.overview,
-      metadata.type
+      metadata.type,
+      metadata.status
     FROM ArtistMetadata metadata
     WHERE metadata.id = ?
     LIMIT 1
@@ -248,9 +251,9 @@ export function resolveEnabledArtistLibraryIds(requestedLibraryIds?: number[]): 
 
 /**
  * Library membership: a LibraryArtists row for an enabled library.
- * Policy none (pause) still counts as in-library. Unmonitor is absence.
+ * An artist who is not followed (policy none) is still in the library.
  */
-export function buildLibraryArtistMonitoredExistsSql(alias: string = "metadata"): string {
+export function buildArtistInLibrarySql(alias: string = "metadata"): string {
   return `EXISTS (
     SELECT 1
     FROM LibraryArtists library_artist
@@ -259,12 +262,12 @@ export function buildLibraryArtistMonitoredExistsSql(alias: string = "metadata")
   )`;
 }
 
-export function libraryArtistMonitoredSelectSql(alias: string = "metadata"): string {
-  return `CASE WHEN ${buildLibraryArtistMonitoredExistsSql(alias)} THEN 1 ELSE 0 END`;
+export function artistInLibrarySelectSql(alias: string = "metadata"): string {
+  return `CASE WHEN ${buildArtistInLibrarySql(alias)} THEN 1 ELSE 0 END`;
 }
 
-/** An artist the user follows: a member who is not paused. */
-export function buildLibraryArtistActivePolicyExistsSql(alias: string = "metadata"): string {
+/** An artist the user follows: policy all or new in at least one library. */
+export function buildArtistFollowedSql(alias: string = "metadata"): string {
   return `EXISTS (
     SELECT 1
     FROM LibraryArtists library_artist
@@ -276,7 +279,7 @@ export function buildLibraryArtistActivePolicyExistsSql(alias: string = "metadat
 
 export function buildManagedArtistPredicate(alias: string = "metadata", options: ManagedArtistOptions = {}): string {
   const { includeLibraryFiles = false } = options;
-  const clauses = [buildLibraryArtistMonitoredExistsSql(alias)];
+  const clauses = [buildArtistInLibrarySql(alias)];
 
   if (includeLibraryFiles) {
     clauses.push(`${alias}.id IN (
@@ -289,7 +292,7 @@ export function buildManagedArtistPredicate(alias: string = "metadata", options:
   return `(${clauses.join("\n       OR ")})`;
 }
 
-export function isArtistLibraryMonitored(artistId: string, libraryIds?: number[]): boolean {
+export function isArtistInLibrary(artistId: string, libraryIds?: number[]): boolean {
   const metadataId = resolveArtistMetadataId(artistId);
   if (metadataId == null) return false;
   const scopedLibraryIds = resolveEnabledArtistLibraryIds(libraryIds);
@@ -305,22 +308,17 @@ export function isArtistLibraryMonitored(artistId: string, libraryIds?: number[]
   return Boolean(row);
 }
 
-/** In a library, and not only because the user chose one of the artist's albums. */
-export function isArtistFollowed(artistMetadataId: number): boolean {
-  return db.prepare(`
-    SELECT 1
-    FROM LibraryArtists library_artist
-    JOIN Libraries library ON library.id = library_artist.library_id AND library.enabled = 1
-    WHERE library_artist.artist_metadata_id = ?
-      AND library_artist.library_origin IS NOT 'album'
-    LIMIT 1
-  `).get(artistMetadataId) !== undefined;
+export function isArtistFollowed(artistId: string): boolean {
+  const metadataId = resolveArtistMetadataId(artistId);
+  return metadataId != null
+    && db.prepare(`SELECT ${buildArtistFollowedSql("artist")} FROM (SELECT ? AS id) artist`).pluck().get(metadataId) === 1;
 }
 
 /**
  * Insert LibraryArtists for every enabled library. Default policy is all.
- * An existing row keeps its policy, so a paused artist stays paused. An artist
- * who is only here for a chosen album (origin `album`) can still be followed.
+ * An existing row keeps its policy, so automation never follows an artist the
+ * user stopped following. An artist who is only here for a chosen album (origin
+ * `album`) can still be followed.
  */
 export function addArtistToLibraries(
   artistMetadataId: number,
@@ -381,11 +379,13 @@ export function removeArtistFromLibraries(artistMetadataId: number, libraryIds?:
 }
 
 /**
- * Change grab policy on existing membership rows. Never inserts a row.
+ * Change the policy of artists already in the library; never inserts a row.
+ * Policy none also takes their waiting downloads out of the queue.
  */
 export function setArtistLibraryPolicy(artistMetadataId: number, policy: ArtistPolicy, libraryIds?: number[]): number {
   const scopedLibraryIds = resolveEnabledArtistLibraryIds(libraryIds);
   if (scopedLibraryIds.length === 0) return 0;
+  const libraryIdMarks = scopedLibraryIds.map(() => "?").join(",");
   const result = db.prepare(`
     UPDATE LibraryArtists
     SET policy = ?,
@@ -394,6 +394,29 @@ export function setArtistLibraryPolicy(artistMetadataId: number, policy: ArtistP
     WHERE artist_metadata_id = ?
       AND library_id IN (${scopedLibraryIds.map(() => "?").join(",")})
   `).run(asPolicy(policy), artistMetadataId, ...scopedLibraryIds);
+  if (policy === "none") {
+    db.prepare(`
+      DELETE FROM DownloadQueue
+      WHERE command_id IS NULL AND id IN (
+        SELECT wait.id
+        FROM Albums album
+        JOIN LibraryAlbums kept ON kept.release_group_id = album.id AND kept.library_id IN (${libraryIdMarks})
+        JOIN AlbumEditions edition ON edition.release_group_id = album.id
+        JOIN DownloadQueue wait ON wait.library_id = kept.library_id AND wait.edition_id = edition.id
+        WHERE album.artist_metadata_id = ?
+          AND ${keptOnlySql({ libraryId: "kept.library_id", releaseGroupId: "album.id", decision: "kept.decision" })}
+      )
+    `).run(...scopedLibraryIds, artistMetadataId);
+    db.prepare(`
+      DELETE FROM DownloadQueue
+      WHERE command_id IS NULL AND media_kind = 'video'
+        AND artist_id = (SELECT mbid FROM ArtistMetadata WHERE id = ?)
+        AND NOT EXISTS (SELECT 1 FROM (SELECT ? AS id) artist WHERE ${buildArtistFollowedSql("artist")})
+        AND CAST(json_extract(payload, '$.canonicalRecordingId') AS INTEGER) NOT IN (
+          SELECT video_recording_id FROM LibraryVideos WHERE selection_mode = 'manual'
+        )
+    `).run(artistMetadataId, artistMetadataId);
+  }
   return Number(result.changes || 0);
 }
 
@@ -421,21 +444,9 @@ export function stampArtistLibraryPath(artistMetadataId: number, path: string, r
   `).run(replaceExisting ? 1 : 0, path, path, artistMetadataId);
 }
 
-/**
- * Add (INSERT policy=all) or unmonitor (DELETE). Pause is setArtistLibraryPolicy('none').
- */
-export function syncLibraryArtistMonitoring(artistId: string, monitored: boolean): void {
+export function ensureArtistInLibraries(artistId: string): void {
   const identity = lookupArtistMetadataRow(artistId);
-  if (!identity) {
-    return;
-  }
-
-  if (monitored) {
-    addArtistToLibraries(identity.id, { policy: "all" });
-    return;
-  }
-
-  removeArtistFromLibraries(identity.id);
+  if (identity) addArtistToLibraries(identity.id);
 }
 
 export function getManagedArtists(options: {
@@ -461,7 +472,7 @@ export function getManagedArtists(options: {
       metadata.mbid AS id,
       metadata.id AS artist_metadata_id,
       metadata.name,
-      ${libraryArtistMonitoredSelectSql("metadata")} AS monitor,
+      ${artistInLibrarySelectSql("metadata")} AS monitor,
       COALESCE((
         SELECT membership.policy
         FROM LibraryArtists membership
