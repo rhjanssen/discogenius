@@ -2,6 +2,7 @@ import React, { Fragment, useState, useEffect, useLayoutEffect, useRef } from "r
 import { useLocation, useNavigate } from "react-router-dom";
 import {
     useId,
+    Label,
     SearchBox,
     Button,
     Spinner,
@@ -46,6 +47,7 @@ import { OPEN_SEARCH_EVENT } from "@/utils/appEvents";
 import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
 import { acrylicTransientAttribute } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
+import { visuallyHiddenStyle } from "@/components/ui/sharedLayoutStyles";
 
 const Add24 = bundleIcon(Add24Filled, Add24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
@@ -403,6 +405,7 @@ const useStyles = makeStyles({
     sectionSpacer: {
         marginTop: tokens.spacingVerticalL,
     },
+    visuallyHidden: visuallyHiddenStyle,
 });
 
 type TabType = 'top' | 'artists' | 'albums' | 'tracks' | 'videos';
@@ -423,6 +426,7 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
     const searchRef = useRef<HTMLDivElement>(null);
     const resultsRef = useRef<HTMLDivElement>(null);
     const resultsId = useId("global-search-results");
+    const searchInputId = useId("global-search-input");
     const navigate = useNavigate();
     const location = useLocation();
     const { toast } = useToast();
@@ -957,9 +961,13 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
 
     return (
         <div ref={searchRef} className={styles.container}>
+            <Label htmlFor={searchInputId} className={styles.visuallyHidden}>
+                Search artists, albums, tracks, or videos
+            </Label>
             <SearchBox
+                id={searchInputId}
+                name="global-search"
                 placeholder="Search or add music…"
-                aria-label="Search artists, albums, tracks, or videos"
                 dismiss={{ "aria-label": "Clear search" }}
                 value={searchQuery}
                 onChange={(_e, data) => setSearchQuery(data.value)}

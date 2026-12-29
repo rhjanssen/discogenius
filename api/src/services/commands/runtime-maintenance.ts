@@ -8,7 +8,7 @@ import { Config } from "../config/config.js";
 import { listAllowedStagingRoots, LIBRARY_STAGING_DIR_NAME } from "../download/download-routing.js";
 import { pruneReservedUnmappedFiles } from "../mediafiles/library-scan-root-review.js";
 import { emptyExpiredRecycleBins } from "../mediafiles/recycle-bin.js";
-import { releaseUnconfirmedDownloadUnavailability } from "../download/offer-availability.js";
+import { releaseUnconfirmedDownloadUnavailability, pruneStaleOfferBugs } from "../download/offer-availability.js";
 import { DownloadWaitQueue } from "../download/download-wait-queue.js";
 import { LibraryFilesService, removeEmptyParents } from "../mediafiles/library-files.js";
 import { resolveLibraryRootPath } from "../mediafiles/library-paths.js";
@@ -163,22 +163,29 @@ export function pruneOrphanDownloadFolders(): number {
     if (!fs.existsSync(stagingRoot)) continue;
     const isLibraryStagingRoot = path.basename(stagingRoot) === LIBRARY_STAGING_DIR_NAME;
 
-    const visit = (directory: string, depth: number): void => {
+    const visit = (directory: string, depth: number): boolean => {
       let entries: fs.Dirent[];
       try {
         entries = fs.readdirSync(directory, { withFileTypes: true });
       } catch {
-        return;
+        return false;
       }
+      let containsProtected = false;
       for (const entry of entries) {
         const fullPath = path.join(directory, entry.name);
-        if (isInsideActiveStaging(fullPath)) continue;
+        if (isInsideActiveStaging(fullPath)) {
+          containsProtected = true;
+          continue;
+        }
 
         if (entry.isDirectory()) {
           const jobMatch = /^job_(\d+)$/u.exec(entry.name);
           if (jobMatch) {
             const jobId = Number(jobMatch[1]);
-            if (!Number.isFinite(jobId) || activeJobIds.has(jobId) || isPathProtectedFromDeletion(fullPath)) continue;
+            if (!Number.isFinite(jobId) || activeJobIds.has(jobId) || isPathProtectedFromDeletion(fullPath)) {
+              containsProtected = true;
+              continue;
+            }
             const statusRow = commandStatusStmt.get(jobId) as { status?: string } | undefined;
             const isFinishedCommand = statusRow?.status === "completed" || statusRow?.status === "cancelled";
             const ageMs = nowMs - newestMtimeMsInTree(fullPath);
@@ -194,7 +201,11 @@ export function pruneOrphanDownloadFolders(): number {
             }
             continue;
           }
-          visit(fullPath, depth + 1);
+          const childProtected = visit(fullPath, depth + 1);
+          if (childProtected) {
+            containsProtected = true;
+            continue;
+          }
           // Prune aged stray leaf directories inside library staging roots
           // (e.g. crashed downloads that never created a job_<id> subfolder).
           if (isLibraryStagingRoot && fs.existsSync(fullPath) && !isPathProtectedFromDeletion(fullPath)) {
@@ -223,6 +234,7 @@ export function pruneOrphanDownloadFolders(): number {
           }
         }
       }
+      return containsProtected;
     };
     visit(stagingRoot, 0);
   }
@@ -579,6 +591,14 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
       `[HOUSEKEEPING] Cleared ${released.items} unconfirmed unavailable offer(s) `
       + `and ${released.streaks} failure streak(s)`,
     );
+  }
+  const prunedBugs = await pruneStaleOfferBugs(db, yieldFn, {
+    isCancelled: options?.isCancelled,
+    isTimedOut,
+  });
+  if (isTimedOut()) { summary.timedOut = true; return summary; }
+  if (prunedBugs > 0) {
+    console.log(`[HOUSEKEEPING] Pruned ${prunedBugs} stale offer bug warning(s)`);
   }
 
   invalidateAllDownloadState();
