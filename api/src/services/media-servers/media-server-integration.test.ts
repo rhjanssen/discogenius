@@ -1491,3 +1491,61 @@ test("one failing Plex scanFolder does not abort remaining changed folders or vi
   ]);
   assert.deepEqual(changesInPlex(), ["/library/metadata/301/refresh"]);
 });
+
+test("syncMediaServerPlaylists relinks previously unresolved PlaylistTracks before syncing to Plex and Jellyfin", async () => {
+  const roots = await libraryRoots();
+  const { syncMediaServerPlaylists, playlistSyncMarker } = await import("./playlist-sync.js");
+  const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+  const { db } = database;
+  const stereo = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
+  db.prepare("UPDATE Libraries SET enabled = 1").run();
+
+  // Followed playlist track was saved before the artist was imported, so recording_id is NULL.
+  const pl = db.prepare(
+    "INSERT INTO Playlists (provider, category, list_id, title) VALUES ('tidal', 'playlist', 'relink-sync', 'Fresh Imports') RETURNING id",
+  ).get() as { id: number };
+  db.prepare(`
+    INSERT INTO PlaylistTracks
+      (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, duration, recording_id)
+    VALUES (?, 1, 'pt-pompeii', 'Pompeii', 'Bastille', 'a-bastille', 'Bad Blood', 214, NULL)
+  `).run(pl.id);
+
+  // Later, the artist & recording are imported and downloaded on disk.
+  const artist = db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Bastille') RETURNING id")
+    .get(id("e")) as { id: number };
+  const rec = db.prepare("INSERT INTO Recordings (mbid, artist_metadata_id, title, length_ms, is_video) VALUES (?, ?, 'Pompeii', 214000, 0) RETURNING id")
+    .get(id("f"), artist.id) as { id: number };
+  db.prepare("INSERT INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name) VALUES (?, ?, 0, 'Bastille')")
+    .run(rec.id, artist.id);
+  const localPath = path.join(roots.music, "Bastille", "Bad Blood", "01 Pompeii.flac");
+  db.prepare(`
+    INSERT INTO TrackFiles (recording_id, artist_metadata_id, library_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type, file_class)
+    VALUES (?, ?, ?, 'stereo', ?, 'Bastille/Bad Blood/01 Pompeii.flac', 'music', '01 Pompeii.flac', 'flac', 'track', 'audio')
+  `).run(rec.id, artist.id, stereo.id, localPath);
+
+  plexTracks = [plexTrack("1", "10", "Bastille/Bad Blood/01 Pompeii.flac")];
+  jellyfinAudioItems = [{ Id: "jf-pompeii", Path: "D:\\Media\\albums\\Bastille\\Bad Blood\\01 Pompeii.flac" }];
+
+  resetSqliteWriteMutexStatsForTests();
+  const reports = await syncMediaServerPlaylists();
+
+  const persistedRecordingId = db.prepare("SELECT recording_id FROM PlaylistTracks WHERE playlist_id = ? AND position = 1")
+    .pluck().get(pl.id) as number | null;
+  assert.equal(persistedRecordingId, rec.id, "syncMediaServerPlaylists must persist newly resolved recording_id");
+  assert.ok(
+    sqliteWriteMutexDiagnostics().byLabel.some((entry) => entry.label === "playlists:relink" && entry.grants >= 1),
+    "syncMediaServerPlaylists must relink under playlists:relink write gate",
+  );
+
+  const marker = playlistSyncMarker({ provider: "tidal", category: "playlist", listId: "relink-sync" });
+  assert.deepEqual(reports.map((r) => ({ server: r.server, created: r.created, errors: r.errors })), [
+    { server: "plex", created: 1, errors: [] },
+    { server: "jellyfin", created: 1, errors: [] },
+  ]);
+  const plexSynced = mockPlexPlaylists.find((p) => p.summary === marker);
+  assert.ok(plexSynced, "Plex playlist must be created from relinked track");
+  assert.deepEqual(plexSynced!.items, ["Bastille/Bad Blood/01 Pompeii.flac"]);
+  const jfSynced = mockJellyfinPlaylists.find((p) => p.Overview === marker);
+  assert.ok(jfSynced, "Jellyfin playlist must be created from relinked track");
+  assert.deepEqual(jfSynced!.items.map((item) => item.Id), ["jf-pompeii"]);
+});

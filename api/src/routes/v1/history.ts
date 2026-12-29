@@ -79,15 +79,4 @@ router.get("/activity", async (req: Request, res: Response) => {
   }
 });
 
-router.get("/events", async (req: Request, res: Response) => {
-  try {
-    const { limit, offset } = parseListPagination(req.query as Record<string, unknown>);
-    const page = await runRead("activityEvents", { limit, offset });
-
-    return res.json(page);
-  } catch (error: any) {
-    return res.status(500).json({ detail: error.message });
-  }
-});
-
 export default router;

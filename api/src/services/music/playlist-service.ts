@@ -28,9 +28,11 @@ import {
 import { streamingProviderManager } from "../providers/index.js";
 import type { ProviderImportSource, ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
 import { writeFileAtomic } from "../mediafiles/media-file-rewrite.js";
+import { isRecycleBinPath } from "../mediafiles/recycle-bin.js";
 import { SharedRead } from "../../utils/shared-read.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { recordingsCompatible } from "./coverage-identity.js";
+import { loadCoverageUnitsForRecordings } from "./coverage-identity-repository.js";
 import { DISCOVER_PLAYLISTS } from "./discover-service.js";
 import { audioLibraries, findTrackOffer, queueTrackDownload } from "./track-download-service.js";
 
@@ -206,6 +208,184 @@ async function offeredPlaylist(key: PlaylistKey): Promise<OfferedPlaylist> {
 }
 
 type LookupTrack = Omit<TrackRow, "recording_id" | "position" | "requested" | "cover">;
+
+export interface ResolvedAudioFile {
+  id: number;
+  recordingId: number;
+  filePath: string;
+  isSpatial: boolean;
+}
+
+interface TrackFileCandidateRow {
+  id: number;
+  recording_id: number;
+  file_path: string;
+  is_spatial: number;
+}
+
+function isBetterTrackFile(candidate: ResolvedAudioFile, current: ResolvedAudioFile | undefined): boolean {
+  if (!current) return true;
+  if (candidate.isSpatial !== current.isSpatial) return !candidate.isSpatial;
+  return candidate.id < current.id;
+}
+
+/**
+ * Resolve the best on-disk audio file for each requested recording, preferring
+ * stereo over spatial and falling back to sibling recordings in the same
+ * coverage unit when no direct file exists.
+ */
+export function resolveBestAudioFilesByRecording(
+  recordingIds: Iterable<number>,
+  options?: { libraryId?: number },
+): Map<number, ResolvedAudioFile> {
+  const uniqueRecordingIds = [...new Set(
+    [...recordingIds].map(Number).filter((id) => Number.isFinite(id) && id > 0),
+  )];
+  const bestFileByRecording = new Map<number, ResolvedAudioFile>();
+  if (uniqueRecordingIds.length === 0) return bestFileByRecording;
+
+  const libraryId = options?.libraryId;
+  const libraryClause = libraryId !== undefined ? " AND file.library_id = ?" : "";
+
+  const loadFilesForRecordings = (ids: readonly number[]): ResolvedAudioFile[] => {
+    if (ids.length === 0) return [];
+    const encoded = jsonList(ids);
+    const stmt = db.prepare(`
+      SELECT
+        file.id,
+        file.recording_id,
+        file.file_path,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM json_each(COALESCE(profile.allowed_source_formats, '[]')) allowed
+          WHERE allowed.value = 'spatial'
+        ) THEN 1 ELSE 0 END AS is_spatial
+      FROM TrackFiles file
+      JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
+      LEFT JOIN quality_profiles profile ON profile.id = library.quality_profile_id
+      WHERE file.recording_id IN ${SQL_JSON_LIST}
+        AND file.file_class = 'audio'
+        AND file.missing_since IS NULL${libraryClause}
+    `);
+    const rows = (libraryId !== undefined ? stmt.all(encoded, libraryId) : stmt.all(encoded)) as TrackFileCandidateRow[];
+    return rows
+      .filter((row) => !isRecycleBinPath(row.file_path))
+      .map((row) => ({
+        id: Number(row.id),
+        recordingId: Number(row.recording_id),
+        filePath: row.file_path,
+        isSpatial: row.is_spatial === 1,
+      }));
+  };
+
+  for (const candidate of loadFilesForRecordings(uniqueRecordingIds)) {
+    const current = bestFileByRecording.get(candidate.recordingId);
+    if (isBetterTrackFile(candidate, current)) bestFileByRecording.set(candidate.recordingId, candidate);
+  }
+
+  const missingRecordingIds = uniqueRecordingIds.filter((recordingId) => !bestFileByRecording.has(recordingId));
+  if (missingRecordingIds.length === 0) return bestFileByRecording;
+
+  const missingJson = jsonList(missingRecordingIds);
+  const artistIds = db.prepare(`
+    SELECT artist_metadata_id AS artist_id
+    FROM Recordings
+    WHERE id IN ${SQL_JSON_LIST} AND artist_metadata_id IS NOT NULL
+    UNION
+    SELECT artist_id
+    FROM RecordingArtistCredits
+    WHERE recording_id IN ${SQL_JSON_LIST}
+  `).pluck().all(missingJson, missingJson) as number[];
+  const releaseGroupIds = db.prepare(`
+    SELECT DISTINCT edition.release_group_id
+    FROM Tracks track
+    JOIN AlbumEditions edition ON edition.id = track.album_edition_id
+    WHERE track.recording_id IN ${SQL_JSON_LIST}
+  `).pluck().all(missingJson) as number[];
+
+  const candidateRecordingIds = new Set<number>();
+  if (artistIds.length > 0) {
+    const artistJson = jsonList(artistIds);
+    const byPrimaryArtistStmt = db.prepare(`
+      SELECT DISTINCT file.recording_id
+      FROM Recordings recording
+      JOIN TrackFiles file ON file.recording_id = recording.id
+      JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
+      WHERE recording.artist_metadata_id IN ${SQL_JSON_LIST}
+        AND recording.is_video = 0
+        AND file.file_class = 'audio'
+        AND file.missing_since IS NULL${libraryClause}
+    `);
+    const primaryRows = (
+      libraryId !== undefined ? byPrimaryArtistStmt.all(artistJson, libraryId) : byPrimaryArtistStmt.all(artistJson)
+    ) as Array<{ recording_id: number }>;
+    for (const row of primaryRows) candidateRecordingIds.add(Number(row.recording_id));
+
+    const byCreditStmt = db.prepare(`
+      SELECT DISTINCT file.recording_id
+      FROM RecordingArtistCredits credit
+      JOIN Recordings recording ON recording.id = credit.recording_id
+      JOIN TrackFiles file ON file.recording_id = credit.recording_id
+      JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
+      WHERE credit.artist_id IN ${SQL_JSON_LIST}
+        AND recording.is_video = 0
+        AND file.file_class = 'audio'
+        AND file.missing_since IS NULL${libraryClause}
+    `);
+    const creditRows = (
+      libraryId !== undefined ? byCreditStmt.all(artistJson, libraryId) : byCreditStmt.all(artistJson)
+    ) as Array<{ recording_id: number }>;
+    for (const row of creditRows) candidateRecordingIds.add(Number(row.recording_id));
+  }
+  if (releaseGroupIds.length > 0) {
+    const rgJson = jsonList(releaseGroupIds);
+    const byReleaseGroupStmt = db.prepare(`
+      SELECT DISTINCT file.recording_id
+      FROM TrackFiles file
+      JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
+      WHERE file.release_group_id IN ${SQL_JSON_LIST}
+        AND file.recording_id IS NOT NULL
+        AND file.file_class = 'audio'
+        AND file.missing_since IS NULL${libraryClause}
+    `);
+    const rgRows = (
+      libraryId !== undefined ? byReleaseGroupStmt.all(rgJson, libraryId) : byReleaseGroupStmt.all(rgJson)
+    ) as Array<{ recording_id: number }>;
+    for (const row of rgRows) candidateRecordingIds.add(Number(row.recording_id));
+  }
+
+  const siblingFiles = new Map<number, ResolvedAudioFile>();
+  const extraRecordingIds: number[] = [];
+  for (const recordingId of candidateRecordingIds) {
+    const alreadyLoaded = bestFileByRecording.get(recordingId);
+    if (alreadyLoaded) siblingFiles.set(recordingId, alreadyLoaded);
+    else extraRecordingIds.push(recordingId);
+  }
+  for (const candidate of loadFilesForRecordings(extraRecordingIds)) {
+    const current = siblingFiles.get(candidate.recordingId);
+    if (isBetterTrackFile(candidate, current)) siblingFiles.set(candidate.recordingId, candidate);
+  }
+  if (siblingFiles.size === 0) return bestFileByRecording;
+
+  const { unitByRecording } = loadCoverageUnitsForRecordings(
+    db,
+    [...missingRecordingIds, ...siblingFiles.keys()],
+    { singleVersionsAreDuplicates: getConfigSection("filtering").skip_single_versions === true },
+  );
+  const bestFileByUnit = new Map<number, ResolvedAudioFile>();
+  for (const [recordingId, candidate] of siblingFiles) {
+    const unitId = unitByRecording.get(recordingId);
+    if (!unitId) continue;
+    const current = bestFileByUnit.get(unitId);
+    if (isBetterTrackFile(candidate, current)) bestFileByUnit.set(unitId, candidate);
+  }
+  for (const missingId of missingRecordingIds) {
+    const unitId = unitByRecording.get(missingId);
+    const resolved = unitId ? bestFileByUnit.get(unitId) : undefined;
+    if (resolved) bestFileByRecording.set(missingId, resolved);
+  }
+
+  return bestFileByRecording;
+}
 
 function loadDownloadedAndMonitored(ids: Iterable<number>): { downloaded: Set<number>; monitored: Set<number> } {
   const unique = [...new Set(ids)];
@@ -526,7 +706,7 @@ function describeTracks(provider: string, tracks: TrackRow[]): PlaylistTrackCont
   if (tracks.length === 0) return [];
   const recordingIds = [...new Set(tracks.map((track) => track.recording_id).filter((id): id is number => id !== null))];
   const albumsByRecording = new Map<number, AlbumCandidateRow[]>();
-  const downloadedRecordings = new Set<number>();
+  const bestFilesByRecording = resolveBestAudioFilesByRecording(recordingIds);
   if (recordingIds.length > 0) {
     const encoded = jsonList(recordingIds);
     const rows = db.prepare(`
@@ -546,10 +726,6 @@ function describeTracks(provider: string, tracks: TrackRow[]): PlaylistTrackCont
       bucket.push({ ...row, recordingId: id });
       albumsByRecording.set(id, bucket);
     }
-    for (const id of db.prepare(`
-      SELECT DISTINCT recording_id FROM TrackFiles
-      WHERE recording_id IN ${SQL_JSON_LIST} AND file_class = 'audio' AND missing_since IS NULL
-    `).pluck().all(encoded) as number[]) downloadedRecordings.add(Number(id));
   }
 
   const chosenAlbums = tracks.map((track) =>
@@ -577,7 +753,7 @@ function describeTracks(provider: string, tracks: TrackRow[]): PlaylistTrackCont
 
   return tracks.map((track, index) => {
     const album = chosenAlbums[index];
-    const isDownloaded = track.recording_id !== null && downloadedRecordings.has(track.recording_id);
+    const isDownloaded = track.recording_id !== null && bestFilesByRecording.has(track.recording_id);
     return {
       position: track.position,
       providerTrackId: track.provider_track_id,
@@ -604,6 +780,73 @@ function recogniseNewMusic(provider: string, tracks: TrackRow[]): TrackRow[] {
     track.recording_id = resolved[index];
   });
   return tracks;
+}
+
+type UnresolvedPlaylistTrackRow = LookupTrack & {
+  playlist_id: number;
+  position: number;
+  provider: string;
+};
+
+/**
+ * Resolve followed playlist tracks whose recording_id is still NULL (for example
+ * after importing a previously unknown artist) and persist non-null matches.
+ */
+export async function relinkUnresolvedPlaylistTracks(): Promise<number> {
+  const unresolved = db.prepare(`
+    SELECT
+      pt.playlist_id,
+      pt.position,
+      p.provider,
+      pt.provider_track_id,
+      pt.title,
+      pt.artist_name,
+      pt.artist_provider_id,
+      pt.album_title,
+      pt.isrc,
+      pt.duration
+    FROM PlaylistTracks pt
+    JOIN Playlists p ON p.id = pt.playlist_id
+    WHERE pt.recording_id IS NULL
+    ORDER BY p.provider, pt.playlist_id, pt.position
+  `).all() as UnresolvedPlaylistTrackRow[];
+  if (unresolved.length === 0) return 0;
+
+  const byProvider = new Map<string, UnresolvedPlaylistTrackRow[]>();
+  for (const row of unresolved) {
+    const bucket = byProvider.get(row.provider);
+    if (bucket) bucket.push(row);
+    else byProvider.set(row.provider, [row]);
+  }
+
+  const updates: Array<{ playlistId: number; position: number; recordingId: number }> = [];
+  for (const [provider, rows] of byProvider) {
+    const resolved = findRecordings(rows, provider);
+    for (let index = 0; index < rows.length; index += 1) {
+      const recordingId = resolved[index];
+      if (recordingId !== null) {
+        updates.push({
+          playlistId: rows[index].playlist_id,
+          position: rows[index].position,
+          recordingId,
+        });
+      }
+    }
+  }
+  if (updates.length === 0) return 0;
+
+  return withSqliteWriteGate(() => db.transaction(() => {
+    const update = db.prepare(`
+      UPDATE PlaylistTracks
+      SET recording_id = ?
+      WHERE playlist_id = ? AND position = ? AND recording_id IS NULL
+    `);
+    let changed = 0;
+    for (const match of updates) {
+      changed += update.run(match.recordingId, match.playlistId, match.position).changes;
+    }
+    return changed;
+  })(), "playlists:relink");
 }
 
 /** A followed playlist as it was read last time; another one straight from the service. */
@@ -678,7 +921,15 @@ async function requestNewMusic(playlist: PlaylistRow): Promise<void> {
 
 /** Follow a playlist, or read one that is followed again. */
 export async function followPlaylist(key: PlaylistKey, downloadMode?: PlaylistDownloadMode): Promise<void> {
-  const { title, image } = await offeredPlaylist(key);
+  const existing = findFollowed(key);
+  let title: string;
+  let image: string | null;
+  try {
+    ({ title, image } = await offeredPlaylist(key));
+  } catch (error) {
+    if (!existing || (error as { status?: number })?.status !== 404) throw error;
+    ({ title, image } = existing);
+  }
   const tracks = await readTracks(key);
   await withSqliteWriteGate(() => db.transaction(() => {
     const id = db.prepare(`
@@ -720,18 +971,23 @@ async function writePlaylistFile(playlist: PlaylistRow): Promise<void> {
   if (!library || !fs.existsSync(library.rootPath)) return;
   const folder = path.join(library.rootPath, PLAYLIST_FOLDER);
   const filePath = path.join(folder, `${cleanFileName(`${playlist.title} (${playlistSourceName(playlist.provider)})`)}.m3u8`);
-  const files = db.prepare(`
-    SELECT track.title, track.artist_name, track.duration, (
-      SELECT file.file_path FROM TrackFiles file
-      WHERE file.library_id = ? AND file.recording_id = track.recording_id AND file.file_class = 'audio' AND file.missing_since IS NULL
-      ORDER BY file.id LIMIT 1
-    ) AS file_path
-    FROM PlaylistTracks track WHERE track.playlist_id = ? ORDER BY track.position
-  `).all(library.libraryId, playlist.id) as Array<{ title: string; artist_name: string; duration: number; file_path: string | null }>;
-  const entries = files.flatMap((file) => file.file_path ? [
-    `#EXTINF:${file.duration},${file.artist_name} - ${file.title}`,
-    path.relative(folder, file.file_path).split(path.sep).join("/"),
-  ] : []);
+  const tracks = db.prepare(`
+    SELECT title, artist_name, duration, recording_id
+    FROM PlaylistTracks
+    WHERE playlist_id = ?
+    ORDER BY position
+  `).all(playlist.id) as Array<{ title: string; artist_name: string; duration: number; recording_id: number | null }>;
+  const bestFiles = resolveBestAudioFilesByRecording(
+    tracks.map((track) => track.recording_id).filter((id): id is number => id !== null),
+    { libraryId: library.libraryId },
+  );
+  const entries = tracks.flatMap((track) => {
+    const resolved = track.recording_id !== null ? bestFiles.get(track.recording_id) : undefined;
+    return resolved ? [
+      `#EXTINF:${track.duration},${track.artist_name} - ${track.title}`,
+      path.relative(folder, resolved.filePath).split(path.sep).join("/"),
+    ] : [];
+  });
 
   if (playlist.file_path && (playlist.file_path !== filePath || !entries.length)) fs.rmSync(playlist.file_path, { force: true });
   if (entries.length) {
