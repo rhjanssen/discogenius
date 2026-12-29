@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, mock, test } from "node:test";
+import { after, afterEach, mock, test } from "node:test";
 import Database from "better-sqlite3";
 
 import { prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture.js";
@@ -9,14 +9,17 @@ import { prepareActiveSchemaEnv } from "../../test-support/active-schema-fixture
 const { tempDir } = prepareActiveSchemaEnv("database-restore");
 const dbModule = await import("../../database.js");
 const { DB_PATH } = await import("../config/bootstrap.js");
-const { BACKUPS_DIR, listBackups } = await import("./backup-files.js");
+const { BACKUPS_DIR, listBackupsAsync } = await import("./backup-files.js");
 const { RETAINED_BACKUPS, backupDatabase } = await import("./database-backup.js");
 const { cancelRestore, getRestoreRequest, requestRestore, startedFromBackup } = await import("./database-restore.js");
 const { db } = dbModule;
 
 dbModule.initDatabase();
 afterEach(() => cancelRestore());
-process.on("exit", () => fs.rmSync(tempDir, { recursive: true, force: true }));
+after(() => {
+  dbModule.closeDatabase();
+  fs.rmSync(tempDir, { recursive: true, force: true });
+});
 
 const artists = () => db.prepare("SELECT name FROM ArtistMetadata ORDER BY id").pluck().all();
 const addArtist = (name: string) => db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run(name, name);
@@ -53,7 +56,7 @@ test("a start puts the backup back, without its unfinished work, and keeps the d
   restart();
   assert.deepEqual(artists(), ["Bastille", "New"], "it happens once");
 
-  const replaced = listBackups().find(({ name }) => name !== path.basename(backupPath))!;
+  const replaced = (await listBackupsAsync()).find(({ name }) => name !== path.basename(backupPath))!;
   assert.equal(fs.existsSync(path.join(BACKUPS_DIR, `${replaced.name}-wal`)), false);
   requestRestore(path.join(BACKUPS_DIR, replaced.name));
   restart();
@@ -74,7 +77,7 @@ test("when it fails the app keeps its database and says why", async () => {
 test("the database returns when the backup cannot take its place", async () => {
   const before = artists();
   const { backupPath } = await backupDatabase();
-  const kept = listBackups().length;
+  const kept = (await listBackupsAsync()).length;
   requestRestore(backupPath);
   const rename = fs.renameSync;
   const failing = mock.method(fs, "renameSync", (from: string, to: string) => {
@@ -84,7 +87,7 @@ test("the database returns when the backup cannot take its place", async () => {
   restart();
   failing.mock.restore();
   assert.deepEqual(artists(), before);
-  assert.equal(listBackups().length, kept);
+  assert.equal((await listBackupsAsync()).length, kept);
   assert.equal(getRestoreRequest()?.error, "disk error");
 });
 
@@ -92,7 +95,7 @@ test("a new backup leaves the one that is about to be restored", async () => {
   const oldest = path.join(BACKUPS_DIR, "discogenius_backup_2000-01-01.db");
   fs.copyFileSync((await backupDatabase()).backupPath, oldest);
   requestRestore(oldest);
-  for (let count = listBackups().length; count <= RETAINED_BACKUPS; count += 1) await backupDatabase();
+  for (let count = (await listBackupsAsync()).length; count <= RETAINED_BACKUPS; count += 1) await backupDatabase();
   assert.ok(fs.existsSync(oldest));
   cancelRestore();
   await backupDatabase();

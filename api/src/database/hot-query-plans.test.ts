@@ -485,7 +485,12 @@ test("artist page release-group and top-track queries avoid duplicate plan scans
   assert.doesNotMatch(topTracksPlan, /idx_acquisition_tracks_track/);
   assert.doesNotMatch(topTracksPlan, /SEARCH monitored_edition/);
   assert.equal((topTracksPlan.match(/idx_track_files_track_id/g) ?? []).length, 1);
-  assert.match(topTracksPlan, /CORRELATED SCALAR SUBQUERY[\s\S]*track_files[\s\S]*idx_track_files_recording_id/);
+  assert.match(
+    topTracksPlan,
+    /CORRELATED SCALAR SUBQUERY[\s\S]*track_files[\s\S]*SEARCH file USING INDEX idx_track_files_library_recording \(library_id=\? AND recording_id=\?\)/,
+  );
+  assert.doesNotMatch(topTracksPlan, /idx_track_files_recording_id/);
+  assert.match(topTracksSql, /library\.enabled\s*=\s*1[\s\S]*file\.file_class\s*=\s*'audio'/i);
 });
 
 test("artist page avoids MetadataFiles IS NULL scan, TrackFiles heap reads, N+1 album image lookups, and dead video/album joins", async () => {
@@ -1137,4 +1142,110 @@ test("AlbumPage attachCanonicalFilesToTracks uses an indexed UNION instead of an
     /idx_track_files_canonical_(?:release_group|recording_type)\b/,
     `expected release_group/recording MBID index lookup:\n${attachPlanText}\n${attachSql}`,
   );
+});
+
+test("playlist same-artist resolution batches via idx_artist_metadata_name and loadDownloadedAndMonitored enforces enabled libraries via idx_track_files_library_recording", async () => {
+  const { relinkUnresolvedPlaylistTracks } = await import("../services/music/playlist-service.js");
+  const artists = [
+    { mbid: "pl-plan-artist-1", name: "Plan Batch Alpha", rg: "pl-plan-rg-1", ed: "pl-plan-ed-1", trk: "pl-plan-trk-1", rec: "pl-plan-rec-1", title: "Batch One" },
+    { mbid: "pl-plan-artist-2", name: "Plan Batch Beta", rg: "pl-plan-rg-2", ed: "pl-plan-ed-2", trk: "pl-plan-trk-2", rec: "pl-plan-rec-2", title: "Batch Two" },
+    { mbid: "pl-plan-artist-3", name: "Plan Batch Gamma", rg: "pl-plan-rg-3", ed: "pl-plan-ed-3", trk: "pl-plan-trk-3", rec: "pl-plan-rec-3", title: "Batch Three" },
+  ];
+  for (const item of artists) {
+    seedCanonicalAlbum(db, {
+      artistMbid: item.mbid, artistName: item.name, releaseGroupMbid: item.rg, releaseMbid: item.ed, title: `${item.name} Album`,
+      tracks: [{ trackMbid: item.trk, recordingMbid: item.rec, title: item.title, position: 1 }],
+    });
+    db.prepare("UPDATE Recordings SET length_ms = 200000 WHERE mbid = ?").run(item.rec);
+    db.prepare(`
+      INSERT OR IGNORE INTO RecordingArtistCredits (recording_id, artist_id, ordinal, credited_name)
+      SELECT recording.id, artist.id, 0, artist.name
+      FROM Recordings recording, ArtistMetadata artist
+      WHERE recording.mbid = ? AND artist.mbid = ?
+    `).run(item.rec, item.mbid);
+  }
+  const pl = db.prepare(`
+    INSERT INTO Playlists (provider, category, list_id, title, download_mode)
+    VALUES ('tidal', 'playlist', 'hot-plan-batch', 'Hot Plan Batch', 'off')
+    RETURNING id
+  `).get() as { id: number };
+  for (let i = 0; i < artists.length; i += 1) {
+    const item = artists[i];
+    db.prepare(`
+      INSERT INTO PlaylistTracks
+        (playlist_id, position, provider_track_id, title, artist_name, artist_provider_id, album_title, isrc, duration, recording_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 200, NULL)
+    `).run(pl.id, i + 1, `p-hot-batch-${i + 1}`, item.title, item.name, `pa-${i + 1}`, `${item.name} Album`);
+  }
+
+  let sameArtistExecutions = 0;
+  const originalPrepare = Database.prototype.prepare;
+  try {
+    const statements = new Set<string>();
+    Database.prototype.prepare = function (this: Database.Database, source: string) {
+      statements.add(source);
+      const stmt = originalPrepare.call(this, source);
+      if (/(?:FROM|JOIN)\s+ArtistMetadata\b[\s\S]*RecordingArtistCredits/i.test(source)) {
+        const origAll = stmt.all as (...params: unknown[]) => unknown[];
+        stmt.all = ((...args: unknown[]) => {
+          sameArtistExecutions += 1;
+          return origAll.apply(stmt, args);
+        }) as typeof stmt.all;
+      }
+      return stmt;
+    } as typeof originalPrepare;
+
+    let linked = 0;
+    try {
+      linked = await relinkUnresolvedPlaylistTracks();
+    } finally {
+      Database.prototype.prepare = originalPrepare;
+    }
+    assert.equal(linked, 3);
+    assert.equal(sameArtistExecutions, 1, `expected 1 batched same-artist query execution for 3 artists, got ${sameArtistExecutions}`);
+
+    const sameArtistSql = [...statements].find((sql) => /(?:FROM|JOIN)\s+ArtistMetadata\b[\s\S]*RecordingArtistCredits/i.test(sql));
+    assert.ok(sameArtistSql, "expected batched same-artist query");
+    const sameArtistPlan = explain(sameArtistSql);
+    const sameArtistPlanText = sameArtistPlan.join("\n");
+    assert.deepEqual(fullScans(sameArtistSql, sameArtistPlan), [], `unexpected full scan in playlist same-artist query:\n${sameArtistPlanText}\n${sameArtistSql}`);
+    assert.deepEqual(automaticIndexes(sameArtistSql, sameArtistPlan), [], `unexpected automatic index in playlist same-artist query:\n${sameArtistPlanText}\n${sameArtistSql}`);
+    assert.deepEqual(wholeTableSearches(sameArtistSql, sameArtistPlan), [], `unexpected whole-table search in playlist same-artist query:\n${sameArtistPlanText}\n${sameArtistSql}`);
+    assert.match(sameArtistPlanText, /SCAN wanted VIRTUAL TABLE/i, `expected json_each driver:\n${sameArtistPlanText}\n${sameArtistSql}`);
+    assert.match(sameArtistPlanText, /SEARCH artist USING COVERING INDEX idx_artist_metadata_name\b/, `expected covering idx_artist_metadata_name:\n${sameArtistPlanText}\n${sameArtistSql}`);
+    assert.match(sameArtistPlanText, /SEARCH credit USING COVERING INDEX idx_recording_credits_artist\b/, `expected idx_recording_credits_artist:\n${sameArtistPlanText}\n${sameArtistSql}`);
+
+    const downloadedSql = [...statements].find((sql) => /FROM[\s\S]*TrackFiles\b/i.test(sql) && /missing_since IS NULL/i.test(sql));
+    assert.ok(downloadedSql, "expected loadDownloadedAndMonitored TrackFiles query");
+    const downloadedPlan = explain(downloadedSql);
+    const downloadedPlanText = downloadedPlan.join("\n");
+    assert.deepEqual(fullScans(downloadedSql, downloadedPlan), [], `unexpected full scan in loadDownloadedAndMonitored TrackFiles:\n${downloadedPlanText}\n${downloadedSql}`);
+    assert.deepEqual(automaticIndexes(downloadedSql, downloadedPlan), [], `unexpected automatic index in loadDownloadedAndMonitored TrackFiles:\n${downloadedPlanText}\n${downloadedSql}`);
+    assert.deepEqual(wholeTableSearches(downloadedSql, downloadedPlan), [], `unexpected whole-table search in loadDownloadedAndMonitored TrackFiles:\n${downloadedPlanText}\n${downloadedSql}`);
+    assert.match(downloadedSql, /Libraries\s+library[\s\S]*enabled\s*=\s*1/i, `expected enabled Libraries join:\n${downloadedSql}`);
+    assert.match(
+      downloadedPlanText,
+      /SEARCH file USING INDEX idx_track_files_library_recording \(library_id=\? AND recording_id=\?\)/,
+      `expected idx_track_files_library_recording probe:\n${downloadedPlanText}\n${downloadedSql}`,
+    );
+
+    const monitoredSql = [...statements].find((sql) => /FROM Tracks\s+track\b/i.test(sql) && /LibraryEditions\s+monitored_edition/i.test(sql));
+    assert.ok(monitoredSql, "expected loadDownloadedAndMonitored LibraryEditions query");
+    const monitoredPlan = explain(monitoredSql);
+    const monitoredPlanText = monitoredPlan.join("\n");
+    assert.deepEqual(fullScans(monitoredSql, monitoredPlan), [], `unexpected full scan in loadDownloadedAndMonitored LibraryEditions:\n${monitoredPlanText}\n${monitoredSql}`);
+    assert.deepEqual(automaticIndexes(monitoredSql, monitoredPlan), [], `unexpected automatic index in loadDownloadedAndMonitored LibraryEditions:\n${monitoredPlanText}\n${monitoredSql}`);
+    assert.deepEqual(wholeTableSearches(monitoredSql, monitoredPlan), [], `unexpected whole-table search in loadDownloadedAndMonitored LibraryEditions:\n${monitoredPlanText}\n${monitoredSql}`);
+    assert.match(monitoredSql, /Libraries\s+library[\s\S]*enabled\s*=\s*1/i, `expected enabled Libraries join:\n${monitoredSql}`);
+  } finally {
+    db.prepare("DELETE FROM Playlists WHERE id = ?").run(pl.id);
+    for (const item of artists) {
+      db.prepare("DELETE FROM RecordingArtistCredits WHERE recording_id IN (SELECT id FROM Recordings WHERE mbid = ?)").run(item.rec);
+      db.prepare("DELETE FROM Tracks WHERE recording_mbid = ?").run(item.rec);
+      db.prepare("DELETE FROM Recordings WHERE mbid = ?").run(item.rec);
+      db.prepare("DELETE FROM AlbumEditions WHERE mbid = ?").run(item.ed);
+      db.prepare("DELETE FROM Albums WHERE mbid = ?").run(item.rg);
+      db.prepare("DELETE FROM ArtistMetadata WHERE mbid = ?").run(item.mbid);
+    }
+  }
 });

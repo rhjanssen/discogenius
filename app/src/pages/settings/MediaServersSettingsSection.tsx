@@ -374,7 +374,14 @@ function PlaylistSyncField({ server, name, ready }: { server: MediaServer; name:
     const running = start.isPending || last?.status === "running";
     return (
         <Field
-            label={`Playlists in ${name}`}
+            label={(
+                <SettingsLabelWithHelp label={`Playlists in ${name}`} helpLabel={`About ${name} playlist sync`}>
+                    <Text size={200} weight="semibold">{`Playlist sync in ${name}`}</Text>
+                    <Text size={200}>
+                        Sync playlists creates and updates Discogenius-managed playlists in {name} from your followed playlists without modifying user-created playlists.
+                    </Text>
+                </SettingsLabelWithHelp>
+            )}
             validationState={start.isError || last?.status === "failed" ? "error" : "none"}
             validationMessage={start.isError ? "The playlist sync could not be started." : (last?.message || undefined)}
         >
