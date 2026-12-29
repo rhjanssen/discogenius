@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.60.0] - 2026-12-29
+
+### Added
+
+- Added `relinkUnresolvedPlaylistTracks()` to relink followed playlist tracks whose `recording_id` became resolvable via provider matches or catalog updates (skipping the write gate when 0 matches exist) and extracted shared `resolveBestAudioFilesByRecording()` across `.m3u8` export and Plex/Jellyfin playlist sync.
+- Added `ensureIndexDefinition()` on boot so upgraded covering index definitions (`idx_commands_album_outcome`, `idx_commands_failed`) are rebuilt cleanly in place without manual migrations.
+- Added `albumVideoCovers[]` coalescing on `EnrichImportedFiles` for same-provider TIDAL/Apple Music imports (backwards-compatible with singular `albumVideoCover`) with per-cover error isolation.
+
+### Changed
+
+- Eliminated multi-second SQLite write-lock stalls during file deletion (`library-delete:folder` and `library-delete:statistics`): removed all `fs.*Sync` calls from inside `sqliteWriteGate`, enforced strict `albumFolderLock -> hddIoPermit -> sqliteWriteGate` ordering with crash-safe `FileMutationJournal` phases, switched folder-extra cleanup to indexed queries, and moved `ArtistStatisticsService` refreshes to `refreshAsync()` outside the write gate.
+- Sped up live SQLite backups and health checks: opened backup source `{ readonly: true }`, ran off-thread `PRAGMA wal_checkpoint(PASSIVE)` after closing the source handle, tuned private `auditCopy` (`locking_mode = EXCLUSIVE`, `cache_size = -131072`, `temp_store = MEMORY`), added 4-phase progress + cancellation, recorded integrity under `"backup:record-integrity"`, made `idx_commands_album_outcome` and `idx_commands_failed` covering indexes, and reused the 7-day health pass for 24-hour counts.
+- Added 404 fallback to stored `{ title, image }` when re-syncing rotated followed mixes, and updated `PlaylistPage.tsx` to always dispatch `dispatchActivityRefresh()` with a concise Fluent info toast.
+
+### Removed
+
+- Subtracted dead legacy API routes, history shims, and one-off pre-v2.50 repair helpers (`+1/-931` in routes/history and `+6/-448` in repairs): removed `/metadata/*`, legacy `/monitoring/{start,stop,download-missing,check-upgrades}`, `GET /v1/history/events`, `GET /api/retag/derivative-sources`, `activityEvents`, `getActivityEventsPage`, `repairTrackFileLibraryRootLabels`, `correctVideoQualitiesFromDimensions`, `drop-downconvert-setting.ts`, and retired `idx_track_files_root_labels`.
+
 ## [2.59.0] - 2026-12-29
 
 ### Added
