@@ -105,20 +105,22 @@ describe("PlayerBar volume control and keyboard shortcuts", () => {
     const muteButton = within(player).getByRole("button", { name: "Mute" });
     const volumeSlider = within(player).getByRole("slider", { name: "Volume" }) as HTMLInputElement;
 
+    expect(muteButton).toHaveAttribute("aria-pressed", "false");
     expect(volumeSlider.value).toBe("70");
     expect(audio.volume).toBeCloseTo(0.7, 5);
     expect(audio.muted).toBe(false);
 
     fireEvent.click(muteButton);
 
-    expect(within(player).getByRole("button", { name: "Unmute" })).toBeInTheDocument();
+    expect(within(player).getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(player).queryByRole("button", { name: "Unmute" })).toBeNull();
     expect(volumeSlider.value).toBe("0");
     expect(audio.volume).toBe(0);
     expect(audio.muted).toBe(true);
 
-    fireEvent.click(within(player).getByRole("button", { name: "Unmute" }));
+    fireEvent.click(within(player).getByRole("button", { name: "Mute" }));
 
-    expect(within(player).getByRole("button", { name: "Mute" })).toBeInTheDocument();
+    expect(within(player).getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "false");
     expect(volumeSlider.value).toBe("70");
     expect(audio.volume).toBeCloseTo(0.7, 5);
     expect(audio.muted).toBe(false);
@@ -131,12 +133,31 @@ describe("PlayerBar volume control and keyboard shortcuts", () => {
     fireEvent.change(volumeSlider, { target: { value: "0" } });
     expect(audio.volume).toBe(0);
     expect(audio.muted).toBe(true);
-    expect(within(player).getByRole("button", { name: "Unmute" })).toBeInTheDocument();
+    expect(within(player).getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(within(player).getByRole("button", { name: "Unmute" }));
+    fireEvent.click(within(player).getByRole("button", { name: "Mute" }));
     expect(audio.volume).toBeCloseTo(0.3, 5);
     expect(audio.muted).toBe(false);
+    expect(within(player).getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "false");
     expect(volumeSlider.value).toBe("30");
+  });
+
+  it("shows dynamic Mute/Unmute tooltip while keeping static aria-label=\"Mute\" and toggling aria-pressed", async () => {
+    localStorage.setItem("discogenius-volume", "0.7");
+    renderPlayerBar();
+    const player = screen.getByRole("region", { name: "Player" });
+    const muteButton = within(player).getByRole("button", { name: "Mute" });
+
+    expect(muteButton).toHaveAttribute("aria-label", "Mute");
+    expect(muteButton).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.focus(muteButton);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Mute");
+
+    fireEvent.click(muteButton);
+    expect(muteButton).toHaveAttribute("aria-label", "Mute");
+    expect(muteButton).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Unmute");
   });
 
   it("removes global keyboard listeners when PlayerBar unmounts", () => {
@@ -163,7 +184,7 @@ describe("PlayerBar volume control and keyboard shortcuts", () => {
     const firstPlayer = screen.getByRole("region", { name: "Player" });
 
     fireEvent.click(within(firstPlayer).getByRole("button", { name: "Mute" }));
-    expect(within(firstPlayer).getByRole("button", { name: "Unmute" })).toBeInTheDocument();
+    expect(within(firstPlayer).getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "true");
     first.unmount();
 
     const second = renderPlayerBar();
@@ -174,11 +195,13 @@ describe("PlayerBar volume control and keyboard shortcuts", () => {
     expect(slider.value).toBe("0");
     expect(audio.volume).toBe(0);
     expect(audio.muted).toBe(true);
+    expect(within(secondPlayer).getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(within(secondPlayer).getByRole("button", { name: "Unmute" }));
+    fireEvent.click(within(secondPlayer).getByRole("button", { name: "Mute" }));
     expect(slider.value).toBe("45");
     expect(audio.volume).toBeCloseTo(0.45, 5);
     expect(audio.muted).toBe(false);
+    expect(within(secondPlayer).getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "false");
   });
 
   it("controls playback via Space, M, ArrowLeft/ArrowRight, Shift+N, and Shift+P when focus is on body", () => {
@@ -201,11 +224,11 @@ describe("PlayerBar volume control and keyboard shortcuts", () => {
     // m / M toggles mute and restores prior volume
     fireEvent.keyDown(document.body, { key: "m" });
     expect(audio.volume).toBe(0);
-    expect(within(player).getByRole("button", { name: "Unmute" })).toBeInTheDocument();
+    expect(within(player).getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.keyDown(document.body, { key: "M", shiftKey: true });
     expect(audio.volume).toBeCloseTo(0.6, 5);
-    expect(within(player).getByRole("button", { name: "Mute" })).toBeInTheDocument();
+    expect(within(player).getByRole("button", { name: "Mute" })).toHaveAttribute("aria-pressed", "false");
 
     // ArrowRight / ArrowLeft seek +/- 5s
     audio.currentTime = 30;
@@ -315,19 +338,21 @@ describe("PlayerBar volume control and keyboard shortcuts", () => {
 
     const fullMute = within(full).getByRole("button", { hidden: true, name: "Mute" });
     const fullSlider = within(full).getByRole("slider", { hidden: true, name: "Volume" }) as HTMLInputElement;
+    expect(fullMute).toHaveAttribute("aria-pressed", "false");
     expect(fullSlider.value).toBe("75");
 
     fireEvent.click(fullMute);
 
     expect(audio.volume).toBe(0);
     expect(fullSlider.value).toBe("0");
-    expect(within(full).getByRole("button", { hidden: true, name: "Unmute" })).toBeInTheDocument();
-    expect(within(player).getByRole("button", { hidden: true, name: "Unmute" })).toBeInTheDocument();
+    expect(within(full).getByRole("button", { hidden: true, name: "Mute" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(player).getByRole("button", { hidden: true, name: "Mute" })).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(within(full).getByRole("button", { hidden: true, name: "Unmute" }));
+    fireEvent.click(within(full).getByRole("button", { hidden: true, name: "Mute" }));
 
     expect(audio.volume).toBeCloseTo(0.75, 5);
     expect(fullSlider.value).toBe("75");
-    expect(within(player).getByRole("button", { hidden: true, name: "Mute" })).toBeInTheDocument();
+    expect(within(full).getByRole("button", { hidden: true, name: "Mute" })).toHaveAttribute("aria-pressed", "false");
+    expect(within(player).getByRole("button", { hidden: true, name: "Mute" })).toHaveAttribute("aria-pressed", "false");
   });
 });

@@ -127,7 +127,7 @@ export function VolumeControl({ playback: { volume, muted, setVolume, toggleMute
   const styles = useStyles();
   const volumePercent = muted ? 0 : Math.round(volume * 100);
   const isMuted = muted || volumePercent === 0;
-  const label = isMuted ? "Unmute" : "Mute";
+  const tooltip = isMuted ? "Unmute" : "Mute";
   const icon = isMuted
     ? <SpeakerMute20Regular />
     : volumePercent < 50
@@ -136,12 +136,12 @@ export function VolumeControl({ playback: { volume, muted, setVolume, toggleMute
 
   return (
     <div className={mergeClasses(styles.volume, className)}>
-      <AppTooltip content={label} relationship="label">
+      <AppTooltip content={tooltip} relationship="label">
         <Button
           appearance="subtle"
           className={styles.button}
           icon={icon}
-          aria-label={label}
+          aria-label="Mute"
           aria-pressed={isMuted}
           aria-keyshortcuts="M"
           onClick={toggleMute}
