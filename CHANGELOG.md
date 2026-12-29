@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.61.0] - 2026-12-29
+
+### Added
+
+- Added structured Plex/Jellyfin `comparisonReport` persistence (capped at 200 entries per bucket with exact totals) on `ReconcileMediaServers` and a collapsible pure Fluent UI v9 `Accordion` (`ComparisonDetailsAccordion`) in `MediaServersSettingsSection.tsx` grouping `split`, `misidentified`, `mixed` (with manual-split callout), and `errors`.
+- Added global `/` (unmodified, outside editable inputs) and `Ctrl+K`/`Cmd+K` keyboard shortcuts, `Escape` dialog dismissal, and `aria-keyshortcuts="/ Control+k"` on `GlobalSearch`.
+- Added `{ kind: "mediaServerChange" }` IPC bridge from command worker threads to the main thread (`command-worker-protocol.ts` + `command-worker-pool.ts`), ancestor-folder collapsing, serialized non-overlapping `tellMediaServers()` flushes with mid-flush follow-up rescheduling, and `flushMediaServerNotifications()` on graceful shutdown in `server.ts`.
+
+### Changed
+
+- Eliminated the remaining multi-second SQLite write-lock holds across curation, import commit, and unmonitored-file settlement: split `curateArtistVideos` into read-only `planArtistVideoCuration` + diff-only `applyArtistVideoCuration` (0 write-gate grants on no-op), removed the `decide()` fallback inside `"curation:audio-library"`, upgraded `LibraryFilesService.prepareLibraryFileUpsertAsync()` and `OrganizerService.releaseReplacedTrackExtrasAsync()` so `"import:media-commit"` and `"import:replaced-track-extras"` execute zero `fs.*Sync` inside `sqliteWriteGate`, and preloaded destination/sidecar state outside `"unmonitored-files:move"` with single `UPDATE TrackFiles` and chunk size `10`.
+- Upgraded `buildTrackFileCompletionExistsPredicate()` (`track-file-completion.ts`) to covering partial index `idx_track_files_audio_completion` (zero `TrackFiles` heap reads) and upgraded `getAlbumLocalQualitiesMap()` to query by integer `tf.release_group_id` (`idx_track_files_release_group_id`) + `tf.file_class = 'audio'`.
+
+### Removed
+
+- Deleted dead `updateAlbumDownloadStatus`, `updateArtistDownloadStatus`, `updateArtistDownloadStatusFromAlbum`, and `updateArtistDownloadStatusFromMedia` (4-way `UNION`) and all call sites including wasted `download:album-status` and `manual-import:status` write-gate locks.
+
 ## [2.60.0] - 2026-12-29
 
 ### Added
