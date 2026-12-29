@@ -534,3 +534,50 @@ test("on a compilation only the artist's own songs count", () => {
   assert.deepEqual(curatedWith({ secondary: compilation, onTheCover: true, guestSongs: [], otherSongs: [1, 2, 3], album: [4] }), [10, 20], "an orchestra named on the cover only");
   assert.deepEqual(curatedWith({ secondary: '["DJ-mix"]', mixer: "guest", guestSongs: [1], album: [1] }), [10, 20], "their own mix");
 });
+
+test("isCurrent skips staleFileEditions when evaluatedEditionIds is empty and detects newly stale monitored editions", async () => {
+  const { LibraryCurationService } = await import("./library-curation-service.js");
+  const artistWithStale = seedArtist("artist-stale-check", "Stale Artist");
+  seedAlbum({ id: 901, mbid: "rg-stale-check", artistId: artistWithStale, artistMbid: "artist-stale-check", title: "Stale Album" });
+  seedEdition({
+    id: 9011, mbid: "ed-stale-check", albumId: 901, albumMbid: "rg-stale-check",
+    artistMbid: "artist-stale-check", title: "Stale Edition", monitored: true, representative: true,
+  });
+  seedTrack(9011, 90111, 9501, "Stale Track");
+  seedMatch(9011, 90111, 9501, PROVIDER_TRACK_MATCHER_VERSION - 1);
+
+  const emptyArtistId = seedArtist("artist-empty-scope", "Empty Artist");
+  const emptyLibArtistId = db.prepare(`
+    SELECT id FROM LibraryArtists WHERE library_id = ? AND artist_metadata_id = ?
+  `).pluck().get(libraryId(), emptyArtistId) as number;
+  const staleLibArtistId = db.prepare(`
+    SELECT id FROM LibraryArtists WHERE library_id = ? AND artist_metadata_id = ?
+  `).pluck().get(libraryId(), artistWithStale) as number;
+
+  const curation = new LibraryCurationService(db);
+  // Empty artist scope has evaluatedEditionIds = [].
+  const emptyPass = curation.decideCuration({
+    libraryId: libraryId(),
+    curationVersion: 1,
+    providerPriority: ["tidal"],
+    scope: { libraryArtistIds: [emptyLibArtistId] },
+  });
+  assert.ok(emptyPass);
+  assert.deepEqual(emptyPass.evaluatedEditionIds, []);
+  assert.equal(curation.isCurrent(emptyPass), true);
+
+  // Scoped artist without a TrackFile yet: pass is current before file lands, invalid once stale file lands.
+  const stalePass = curation.decideCuration({
+    libraryId: libraryId(),
+    curationVersion: 1,
+    providerPriority: ["tidal"],
+    scope: { libraryArtistIds: [staleLibArtistId] },
+  });
+  assert.ok(stalePass);
+  assert.equal(stalePass.staleFileEditionIds.size, 0);
+  assert.equal(curation.isCurrent(stalePass), true);
+
+  seedFile({ artistId: artistWithStale, albumId: 901, editionId: 9011, recordingId: 9501, name: "stale-arrived" });
+  assert.equal(curation.isCurrent(stalePass), false, "newly landed TrackFile on stale edition invalidates pass");
+  assert.equal(curation.isCurrent(emptyPass), true, "unrelated empty scope remains current without scanning stale files");
+});
