@@ -766,14 +766,14 @@ export async function deleteReleaseGroupLibraryFiles(
   if (options.unmonitor) {
     // Unmonitor exactly the Library whose files were just deleted. Deleting
     // Stereo's files says nothing about whether Spatial still wants the Album.
-    await withSqliteWriteGate(() => AlbumCommandService.updateAlbum(
+    await AlbumCommandService.updateAlbum(
       releaseGroupMbid,
       false,
       undefined,
       scope.kind === "library"
         ? { kind: "library", libraryId: scope.libraryId }
         : { kind: "all-audio-libraries" },
-    ), "library-delete:unmonitor");
+    );
     unmonitored = true;
   }
 

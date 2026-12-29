@@ -1,3 +1,4 @@
+import { failedInPlaceTagUndos } from "../mediafiles/in-place-tag-undo.js";
 import fs from "node:fs";
 import path from "node:path";
 import { db } from "../../database.js";
@@ -1159,6 +1160,7 @@ export function collectHealthDiagnosticsSnapshot(
         (SELECT COUNT(*) FROM FileMutationJournal WHERE recovery_error IS NOT NULL) +
         (SELECT COUNT(*) FROM LibraryCleanupJournal WHERE recovery_error IS NOT NULL) AS count,
         (SELECT COUNT(*) FROM ArtworkMutationJournal WHERE recovery_error IS NOT NULL) AS images`).get() as { count: number; images: number };
+      failures.count += failedInPlaceTagUndos().length;
       if (failures.count === 0 && failures.images > 0) {
         return {
           scope: "files.recovery", status: "warning",

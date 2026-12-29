@@ -37,64 +37,38 @@ beforeEach(() => {
 });
 afterEach(reset);
 
-test("remove-unmonitored wipes leftover Title (year) folders after a {mbid} rename", () => {
-  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)")
-    .run("7808accb-6395-4b25-858c-678bbb73896b", "Bastille");
-  seedLibraryArtistMonitoring(db, "7808accb-6395-4b25-858c-678bbb73896b");
-  const artistId = (db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?")
-    .get("7808accb-6395-4b25-858c-678bbb73896b") as { id: number }).id;
+test("music the app does not know stays, whatever its folder is called", async () => {
+  const artistMbid = "7808accb-6395-4b25-858c-678bbb73896b";
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Weezer')").run(artistMbid);
+  seedLibraryArtistMonitoring(db, artistMbid);
+  const artistId = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?").pluck().get(artistMbid) as number;
 
   const musicRoot = configModule.Config.getMusicPath();
-  const artistDir = path.join(musicRoot, "Bastille {mbid-7808accb-6395-4b25-858c-678bbb73896b}");
-  const importedDir = path.join(artistDir, "Bad Blood (2012) {mbid-5bca186e-3dfb-4191-a3b1-8876d454c53c}");
-  const leftoverDir = path.join(artistDir, "Bad Blood (2012)");
-  fs.mkdirSync(importedDir, { recursive: true });
-  fs.mkdirSync(leftoverDir, { recursive: true });
-  const importedPath = path.join(importedDir, "01 - Pompeii.flac");
-  const leftoverPath = path.join(leftoverDir, "01 - Pompeii.flac");
-  fs.writeFileSync(importedPath, "imported");
-  fs.writeFileSync(leftoverPath, "leftover");
-
+  const artistDir = path.join(musicRoot, `Weezer {mbid-${artistMbid}}`);
+  const green = path.join(artistDir, "Weezer (2001) {mbid-5bca186e-3dfb-4191-a3b1-8876d454c53c}", "01 - Don't Let Go.flac");
+  const blue = path.join(artistDir, "Weezer (1994)", "01 - My Name Is Jonas.flac");
+  for (const file of [green, blue]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "music");
+  }
   db.prepare(`
     INSERT INTO TrackFiles (
-      artist_metadata_id, library_slot, file_path, relative_path, library_root,
-      filename, extension, file_type
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    artistId,
-    "stereo",
-    importedPath,
-    path.relative(musicRoot, importedPath),
-    musicRoot,
-    "01 - Pompeii.flac",
-    "flac",
-    "track",
-  );
+      artist_metadata_id, library_slot, file_path, relative_path, library_root, filename, extension, file_type
+    ) VALUES (?, 'stereo', ?, ?, ?, ?, 'flac', 'track')
+  `).run(artistId, green, path.relative(musicRoot, green), musicRoot, path.basename(green));
   db.prepare(`
-    INSERT INTO UnmappedFiles (
-      file_path, relative_path, library_root, filename, extension, reason
-    ) VALUES (?, ?, ?, ?, ?, ?)
-  `).run(
-    leftoverPath,
-    path.relative(musicRoot, leftoverPath),
-    "music",
-    "01 - Pompeii.flac",
-    "flac",
-    "No matching release found in catalog",
-  );
+    INSERT INTO UnmappedFiles (file_path, relative_path, library_root, filename, extension, reason)
+    VALUES (?, ?, 'music', ?, 'flac', 'No matching release found in catalog')
+  `).run(blue, path.relative(musicRoot, blue), path.basename(blue));
 
-  const result = LibraryFilesService.pruneUnmonitoredFiles("7808accb-6395-4b25-858c-678bbb73896b");
-  assert.equal(fs.existsSync(importedPath), true, "imported {mbid} copy stays");
-  assert.equal(fs.existsSync(leftoverPath), false, "leftover Title (year) copy is deleted");
-  assert.equal(fs.existsSync(leftoverDir), false, "empty leftover folder is removed");
-  assert.equal(
-    (db.prepare("SELECT COUNT(*) AS n FROM UnmappedFiles").get() as { n: number }).n,
-    0,
-  );
-  assert.ok(result.deleted >= 1);
+  await LibraryFilesService.pruneUnmonitoredFiles(artistMbid);
+
+  assert.ok(fs.existsSync(green));
+  assert.ok(fs.existsSync(blue), "the blue album is not a leftover of the green one");
+  assert.equal(db.prepare("SELECT COUNT(*) FROM UnmappedFiles").pluck().get(), 1);
 });
 
-test("remove-unmonitored never wipes a non-MBID album folder that still contains tracked TrackFiles", () => {
+test("remove-unmonitored never wipes a non-MBID album folder that still contains tracked TrackFiles", async () => {
   db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)")
     .run("7808accb-6395-4b25-858c-678bbb73896b", "Bastille");
   seedLibraryArtistMonitoring(db, "7808accb-6395-4b25-858c-678bbb73896b");
@@ -121,7 +95,7 @@ test("remove-unmonitored never wipes a non-MBID album folder that still contains
     `).run(artistId, filePath, path.relative(musicRoot, filePath), musicRoot);
   }
 
-  LibraryFilesService.pruneUnmonitoredFiles("7808accb-6395-4b25-858c-678bbb73896b");
+  await LibraryFilesService.pruneUnmonitoredFiles("7808accb-6395-4b25-858c-678bbb73896b");
   assert.equal(fs.existsSync(withMbidTrack), true);
   assert.equal(fs.existsSync(plainTrack), true, "tracked non-MBID folder must never be wiped");
 });
@@ -221,7 +195,7 @@ test("case-insensitive Linux mount preserves monitored and retained tracks in mi
     insertRow(rgUnmonId, edUnmonId, sharedRecId, "rg-unmon", "ed-unmon", "rec-shared", unmonitoredRedundant);
     insertRow(rgUnmonId, edUnmonId, uniqueRecId, "rg-unmon", "ed-unmon", "rec-unique", unmonitoredRetained);
 
-    const res = LibraryFilesService.pruneUnmonitoredFiles("case-artist-mbid", { mode: "immediate", releaseGroupIds: [rgUnmonId] });
+    const res = await LibraryFilesService.pruneUnmonitoredFiles("case-artist-mbid", { mode: "immediate", releaseGroupIds: [rgUnmonId] });
     assert.ok(res.deleted >= 1);
     assert.equal(fs.existsSync(unmonitoredRedundant), false, "explicitly unmonitored file should be removed");
     assert.equal(fs.existsSync(monitoredTrack), true, "monitored track in mixed-case folder must survive on case-insensitive ZFS");
@@ -352,14 +326,14 @@ test("case-insensitive Linux mount preserves monitored and tracked files in non-
     insertRow(rgMonId, edMonId, recSharedId, "rg-unicode-mon", "ed-unicode-mon", "rec-unicode-shared", trackedPlainTrack);
     insertRow(rgIstanbulId, edIstanbulId, recUniqueId, "rg-unicode-istanbul", "ed-unicode-istanbul", "rec-unicode-unique", istanbulTracked);
 
-    const res = LibraryFilesService.pruneUnmonitoredFiles(artistMbid);
+    const res = await LibraryFilesService.pruneUnmonitoredFiles(artistMbid);
     assert.ok(res.deleted >= 1);
     assert.equal(fs.existsSync(unmonitoredRedundant), false, "redundant unmonitored track should be deleted");
     assert.equal(fs.existsSync(monitoredTrack), true, "monitored track under Édith Piaf/Österreich must survive");
     assert.equal(fs.existsSync(trackedPlainTrack), true, "tracked non-MBID Österreich folder must survive");
     assert.equal(fs.existsSync(istanbulTracked), true, "tracked file in unmonitored İstanbul folder must survive");
-    assert.equal(fs.existsSync(istanbulUntrackedMp3), false, "untracked duplicate mp3 in unmonitored İstanbul folder should be removed");
-    assert.equal(fs.existsSync(istanbulLeftoverFile), false, "genuinely untracked leftover İstanbul folder should still be cleaned up");
+    assert.equal(fs.existsSync(istanbulUntrackedMp3), true, "music without a row is not proven to be a duplicate");
+    assert.equal(fs.existsSync(istanbulLeftoverFile), true, "a folder of music the app does not know stays");
   } finally {
     clearCaseSensitivityCache();
     db.prepare("DELETE FROM Libraries WHERE name = 'ZFS Unicode Case Test'").run();

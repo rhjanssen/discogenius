@@ -404,9 +404,9 @@ test("an unlocked album stays unlocked after a restart", async () => {
     assert.deepEqual(lockedRows(), [{ locked: 0, decision: "curation" }]);
 
     const { AlbumCommandService } = await import("./album-command-service.js");
-    AlbumCommandService.updateAlbum(seeded.albumId, undefined, true, { kind: "all-audio-libraries" });
+    await AlbumCommandService.updateAlbum(seeded.albumId, undefined, true, { kind: "all-audio-libraries" });
     assert.deepEqual(lockedRows(), [{ locked: 1, decision: "user" }]);
-    AlbumCommandService.updateAlbum(seeded.albumId, undefined, false, { kind: "all-audio-libraries" });
+    await AlbumCommandService.updateAlbum(seeded.albumId, undefined, false, { kind: "all-audio-libraries" });
     dbModule.initDatabase();
     assert.deepEqual(lockedRows(), [{ locked: 0, decision: "curation" }]);
 });

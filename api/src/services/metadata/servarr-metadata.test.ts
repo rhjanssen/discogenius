@@ -1286,16 +1286,6 @@ test("reopening an album stored with an artist code replaces the code in every c
   assert.deepEqual(creditedNames(), ["Bastille", "Bastille", "Bastille", "Bastille", "Bastille"]);
 });
 
-test("upkeep replaces artist codes that earlier versions stored as credits, once", async () => {
-  const { MusicBrainzArtistCreditService } = await import("./musicbrainz-artist-credit-service.js");
-  storeCodeAsCredit(POMPEII_ALBUM.artistid);
-  const options = { isStopped: () => false, yieldToEventLoop: async () => {} };
-
-  assert.equal(await MusicBrainzArtistCreditService.nameStoredArtistCredits(options), 1);
-  assert.deepEqual(creditedNames(), ["Bastille", "Bastille", "Bastille", "Bastille", "Bastille"]);
-  assert.equal(await MusicBrainzArtistCreditService.nameStoredArtistCredits(options), 0);
-});
-
 function storeCodeAsCredit(code: string): void {
   for (const table of ["AlbumArtists", "ReleaseGroupArtistCredits", "ReleaseArtistCredits", "RecordingArtistCredits", "TrackArtistCredits"]) {
     dbModule.db.prepare(`UPDATE ${table} SET credited_name = ? WHERE credited_name = 'Bastille'`).run(code);

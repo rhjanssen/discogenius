@@ -18,13 +18,21 @@ import { queueChosenAlbumIntake } from "./artist-monitoring.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { ensureAlbumInCatalog } from "../metadata/album-hydration.js";
 
+interface AlbumUpdateResult {
+    success: boolean;
+    albumId?: string;
+    monitored?: boolean;
+    status?: number;
+    message?: string;
+}
+
 export class AlbumCommandService {
     private static releaseGroupExists(releaseGroupMbid: string): { id: number; mbid: string } | null {
         return db.prepare("SELECT id, mbid FROM Albums WHERE mbid = ?")
             .get(releaseGroupMbid) as { id: number; mbid: string } | null;
     }
 
-    static setReleaseGroupMonitored(
+    private static setReleaseGroupMonitored(
         releaseGroupMbid: string,
         monitored: boolean,
         scope: AlbumLibraryScope,
@@ -46,12 +54,7 @@ export class AlbumCommandService {
             }
         })();
 
-        if (monitored) {
-            queueChosenAlbumIntake(releaseGroupMbid);
-        } else {
-            LibraryFilesService.pruneUnmonitoredForReleaseGroup(releaseGroupMbid, { immediate: true });
-            removeArtistWithoutChosenAlbum(db, libraryIds, releaseGroup.id);
-        }
+        if (monitored) queueChosenAlbumIntake(releaseGroupMbid);
 
         ArtistStatisticsService.refreshForReleaseGroupMbids([releaseGroupMbid]);
         emitLibraryUpdated({
@@ -105,6 +108,18 @@ export class AlbumCommandService {
         }
     }
 
+    /** What follows an unmonitor on disk, so after the write gate is released. */
+    private static async removeUnmonitoredAlbumFiles(releaseGroupMbid: string, scope: AlbumLibraryScope): Promise<void> {
+        const releaseGroup = this.releaseGroupExists(releaseGroupMbid);
+        if (!releaseGroup) return;
+        const libraryIds = resolveScopedLibraryIds(db, scope);
+        await LibraryFilesService.removeFilesUserUnmonitored(releaseGroupMbid, { libraryIds });
+        await withSqliteWriteGate(() => {
+            removeArtistWithoutChosenAlbum(db, libraryIds, releaseGroup.id);
+            ArtistStatisticsService.refreshForReleaseGroupMbids([releaseGroupMbid]);
+        }, "album:unmonitored-files");
+    }
+
     /** Set release-group wanted state in the Libraries the caller named. */
     static async setAlbumMonitored(
         albumId: string,
@@ -113,6 +128,7 @@ export class AlbumCommandService {
     ): Promise<{ success: boolean; albumId: string; monitored: boolean; message?: string; status?: number }> {
         if (monitored) await this.ensureListedAlbumInCatalog(albumId);
         if (await withSqliteWriteGate(() => this.setReleaseGroupMonitored(albumId, monitored, scope), "route:v1:album")) {
+            if (!monitored) await this.removeUnmonitoredAlbumFiles(albumId, scope);
             return { success: true, albumId, monitored };
         }
 
@@ -167,12 +183,25 @@ export class AlbumCommandService {
     }
 
     /** Update album monitored and/or monitor_lock state in the named Libraries. */
-    static updateAlbum(
+    static async updateAlbum(
         albumId: string,
         monitored: boolean | undefined,
         monitoredLock: boolean | undefined,
         scope: AlbumLibraryScope,
-    ): { success: boolean; albumId?: string; monitored?: boolean; status?: number; message?: string } {
+    ): Promise<AlbumUpdateResult> {
+        const result = await withSqliteWriteGate(
+            () => this.applyAlbumUpdate(albumId, monitored, monitoredLock, scope), "route:v1:album",
+        );
+        if (monitored === false && result.status !== 404) await this.removeUnmonitoredAlbumFiles(albumId, scope);
+        return result;
+    }
+
+    private static applyAlbumUpdate(
+        albumId: string,
+        monitored: boolean | undefined,
+        monitoredLock: boolean | undefined,
+        scope: AlbumLibraryScope,
+    ): AlbumUpdateResult {
         if (monitored === undefined && monitoredLock === undefined) {
             return { success: true };
         }
@@ -196,29 +225,6 @@ export class AlbumCommandService {
             return { success: true, albumId, monitored };
         }
         return { success: false, status: 404, message: 'Release group not found' };
-    }
-
-    /**
-     * Unlock curation for every album in every library. Monitored editions and
-     * user exclusions stay as they are; only the lock and the manual selection
-     * mode go, so the next curation pass may choose again. Touches no files.
-     */
-    static unlockAllAlbums(): { before: number; after: number; unlocked: number } {
-        const count = () => (db.prepare("SELECT COUNT(*) AS n FROM LibraryAlbums WHERE locked = 1").get() as { n: number }).n;
-        const before = count();
-        const unlocked = db.transaction(() => {
-            db.prepare(`
-                UPDATE LibraryEditions
-                SET selection_mode = 'auto', decision = 'curation', updated_at = CURRENT_TIMESTAMP
-                WHERE selection_mode = 'manual' OR decision = 'user'
-            `).run();
-            return db.prepare(`
-                UPDATE LibraryAlbums
-                SET locked = 0, selection_mode = 'auto', decision = 'curation', updated_at = CURRENT_TIMESTAMP
-                WHERE locked = 1 OR selection_mode = 'manual' OR decision = 'user'
-            `).run().changes;
-        })();
-        return { before, after: count(), unlocked };
     }
 
     /**

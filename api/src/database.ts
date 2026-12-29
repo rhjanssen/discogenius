@@ -739,13 +739,9 @@ function ensureLibraryProjections(): void {
   ensureTrackLibraryProjection(db);
 }
 
-const DOWNLOAD_QUEUE_CUTOVER_KEY = "download_queue.wait_table_cutover";
-
 /**
- * Additive wait-queue objects plus a one-shot wipe of fat queued Download*
- * command rows. Schema 43 has no migration ladder; this is safe on an existing
- * catalog because it only creates a new table and deletes command backlog the
- * operator agreed to drop. DownloadMissing / manual queue refill the wait table.
+ * The wait queue. A download command that was queued but not started when the
+ * app stopped goes back to waiting.
  */
 function ensureDownloadQueueSchema(): void {
   createDownloadQueueSchema(db, { ifNotExists: true });
@@ -759,51 +755,21 @@ function ensureDownloadQueueSchema(): void {
     END;
   `);
 
-  const alreadyCutOver = db.prepare(`
-    SELECT 1 AS present FROM config WHERE key = ?
-  `).get(DOWNLOAD_QUEUE_CUTOVER_KEY) as { present?: number } | undefined;
-  if (alreadyCutOver) {
-    // The one-shot already ran; still drop queued Download* rows that are not
-    // claimed wait items (pause/cutover leftovers that would age /health).
-    db.exec(`
-      UPDATE DownloadQueue
-      SET command_id = NULL, claimed_at = NULL, updated_at = CURRENT_TIMESTAMP
-      WHERE command_id IN (
-        SELECT id FROM commands
-        WHERE name IN ('DownloadTrack', 'DownloadVideo', 'DownloadAlbum')
-          AND status = 'queued'
-      );
-      DELETE FROM commands
+  db.exec(`
+    UPDATE DownloadQueue
+    SET command_id = NULL, claimed_at = NULL, updated_at = CURRENT_TIMESTAMP
+    WHERE command_id IN (
+      SELECT id FROM commands
       WHERE name IN ('DownloadTrack', 'DownloadVideo', 'DownloadAlbum')
         AND status = 'queued'
-        AND id NOT IN (
-          SELECT command_id FROM DownloadQueue WHERE command_id IS NOT NULL
-        );
-    `);
-    return;
-  }
-
-  const wiped = db.prepare(`
+    );
     DELETE FROM commands
     WHERE name IN ('DownloadTrack', 'DownloadVideo', 'DownloadAlbum')
-      AND status IN ('queued', 'started', 'failed')
-      AND (
-        id NOT IN (
-          SELECT command_id FROM DownloadQueue WHERE command_id IS NOT NULL
-        )
-      )
-  `).run();
-  db.prepare(`
-    INSERT INTO config (key, value, description, updated_at)
-    VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-  `).run(
-    DOWNLOAD_QUEUE_CUTOVER_KEY,
-    String(wiped.changes ?? 0),
-    "One-shot replacement of fat queued Download* commands with DownloadQueue wait rows",
-  );
-  if ((wiped.changes ?? 0) > 0) {
-    console.log(`[SQLite] Wait-queue cutover removed ${wiped.changes} leftover download commands.`);
-  }
+      AND status = 'queued'
+      AND id NOT IN (
+        SELECT command_id FROM DownloadQueue WHERE command_id IS NOT NULL
+      );
+  `);
 }
 
 /**
@@ -1087,33 +1053,6 @@ function initializeDefaultData() {
   console.log("📋 Ensuring default quality profiles...");
   ensureDefaultQualityProfiles(db);
 
-  // Initialize default config
-  const configDefaults = [
-    { key: "import.allow_fingerprinting", value: "always", description: "When to use fingerprinting: never, new_files, always" },
-    { key: "import.fingerprint_cache_minutes", value: "30", description: "Minutes to cache fingerprints" },
-    { key: "quality.upgrade_automatically", value: "true", description: "Automatically download better quality versions" },
-    { key: "quality.min_bitrate", value: "320", description: "Minimum bitrate for lossy formats (kbps)" },
-    { key: "quality.min_sample_rate", value: "44100", description: "Minimum sample rate (Hz)" },
-    { key: "quality.prefer_24bit", value: "true", description: "Prefer 24-bit over 16-bit" },
-    { key: "sidecars.download_artist_images", value: "true", description: "Download artist images" },
-    { key: "sidecars.download_album_covers", value: "true", description: "Download album covers" },
-    { key: "sidecars.replace_low_res_covers", value: "true", description: "Replace low resolution covers" },
-    { key: "sidecars.min_cover_resolution", value: "1000", description: "Minimum cover resolution (px)" },
-    { key: "sidecars.download_lyrics", value: "true", description: "Download lyrics files" },
-    { key: "sidecars.download_bios", value: "true", description: "Download artist biographies" },
-    { key: "sidecars.download_reviews", value: "true", description: "Download album reviews" }
-  ];
-
-  const insertConfig = db.prepare(`
-    INSERT OR IGNORE INTO config (key, value, description)
-    VALUES (?, ?, ?)
-  `);
-
-  for (const { key, value, description } of configDefaults) {
-    insertConfig.run(key, value, description);
-  }
-
-  // Config defaults land before this so Settings → library mapping is available.
   syncLibrariesFromSettings(db);
 
   recordDatabaseVersionState();

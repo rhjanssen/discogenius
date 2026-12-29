@@ -63,6 +63,25 @@ function playlistSourceLabel(providerId: string): string {
   return streamingProviderManager.getAllStreamingProviders().find((candidate) => candidate.id === providerId)?.name ?? providerId;
 }
 
+/**
+ * The markers this installation has put on a server. Another Discogenius on the
+ * same server marks its playlists the same way, and those are not ours to delete.
+ */
+const managedPlaylistsKey = (server: MediaServer): string => `media_servers.managed_playlists.${server}`;
+
+function readManagedMarkers(server: MediaServer): Set<string> {
+  const value = db.prepare("SELECT value FROM config WHERE key = ?").pluck().get(managedPlaylistsKey(server)) as string | undefined;
+  return new Set(value ? JSON.parse(value) as string[] : []);
+}
+
+async function writeManagedMarkers(server: MediaServer, markers: Iterable<string>): Promise<void> {
+  const value = JSON.stringify([...new Set(markers)].sort());
+  await withSqliteWriteGate(() => db.prepare(`
+    INSERT INTO config (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value
+  `).run(managedPlaylistsKey(server), value), "playlists:managed-markers");
+}
+
 const formatPlaylistTitle = (playlist: Pick<FollowedPlaylistForSync, "title" | "provider">): string =>
   `${playlist.title} (${playlistSourceLabel(playlist.provider)})`;
 
@@ -150,15 +169,17 @@ function indexPlaylists<T>(
   return { managedByMarker, unmarkedByTitle };
 }
 
-function claimExistingPlaylist<T>(
+async function claimExistingPlaylist<T>(
   marker: string,
   title: string,
-  state: { hasLocalFiles: boolean; hasIndexedItems: boolean },
+  state: { hasLocalFiles: boolean; wantedItems: readonly string[] },
   index: { managedByMarker: Map<string, T[]>; unmarkedByTitle: Map<string, T[]> },
-): { existing: T | undefined; duplicates: T[] } {
+  itemsOf: (playlist: T) => Promise<string[]>,
+): Promise<{ existing: T | undefined; duplicates: T[] }> {
+  const hasIndexedItems = state.wantedItems.length > 0;
   const marked = index.managedByMarker.get(marker) ?? [];
   if (marked.length > 0) {
-    if (state.hasIndexedItems) {
+    if (hasIndexedItems) {
       const [existing, ...duplicates] = marked;
       return { existing, duplicates };
     }
@@ -168,9 +189,15 @@ function claimExistingPlaylist<T>(
     }
     return { existing: undefined, duplicates: marked };
   }
-  if (!state.hasIndexedItems) return { existing: undefined, duplicates: [] };
-  const unmarked = index.unmarkedByTitle.get(title);
-  return { existing: unmarked?.shift(), duplicates: [] };
+  // One whose marker could not be written after it was made holds exactly these
+  // tracks. Any other list of that name is somebody's own.
+  const unmarked = hasIndexedItems ? index.unmarkedByTitle.get(title) ?? [] : [];
+  for (const candidate of unmarked) {
+    if (!arraysEqual(await itemsOf(candidate), state.wantedItems)) continue;
+    index.unmarkedByTitle.set(title, unmarked.filter((other) => other !== candidate));
+    return { existing: candidate, duplicates: [] };
+  }
+  return { existing: undefined, duplicates: [] };
 }
 
 async function attemptPlaylist(
@@ -274,14 +301,15 @@ async function syncPlexPlaylists(
     eligible: !playlist.smart,
   }));
 
-  const seenMarkers = new Set<string>();
+  const followedMarkers = new Set(playlists.map(playlistSyncMarker));
+  const managedMarkers = readManagedMarkers("plex");
+  await writeManagedMarkers("plex", [...managedMarkers, ...followedMarkers]);
   const missingFolders = new Set<string>();
 
   for (let index = 0; index < playlists.length; index++) {
     checkSyncCancelled(options);
     const playlist = playlists[index];
     const marker = playlistSyncMarker(playlist);
-    seenMarkers.add(marker);
     const title = formatPlaylistTitle(playlist);
     reportProgress(
       55 + 35 * ((index + 1) / Math.max(1, playlists.length)),
@@ -296,12 +324,18 @@ async function syncPlexPlaylists(
         missingFolders.add(path.dirname(filePath));
       }
     }
-    const { existing, duplicates } = claimExistingPlaylist(
-      marker,
-      title,
-      { hasLocalFiles: playlist.filePaths.length > 0, hasIndexedItems: ratingKeys.length > 0 },
-      indexed,
-    );
+    let claim: Awaited<ReturnType<typeof claimExistingPlaylist<PlexPlaylist>>> | undefined;
+    await attemptPlaylist(report, title, async () => {
+      claim = await claimExistingPlaylist(
+        marker,
+        title,
+        { hasLocalFiles: playlist.filePaths.length > 0, wantedItems: ratingKeys },
+        indexed,
+        (candidate) => plex.getPlaylistItems(candidate.ratingKey),
+      );
+    }, options);
+    if (!claim) continue;
+    const { existing, duplicates } = claim;
     for (const duplicate of duplicates) {
       await attemptPlaylist(report, duplicate.title, async () => {
         await plex.deletePlaylist(duplicate.ratingKey);
@@ -339,15 +373,19 @@ async function syncPlexPlaylists(
     if (options?.yieldToEventLoop) await options.yieldToEventLoop();
   }
 
+  const stillThere: string[] = [];
   for (const [marker, staleList] of indexed.managedByMarker) {
-    if (seenMarkers.has(marker)) continue;
+    if (followedMarkers.has(marker) || !managedMarkers.has(marker)) continue;
     for (const stale of staleList) {
+      const errorsBefore = report.errors.length;
       await attemptPlaylist(report, stale.title, async () => {
         await plex.deletePlaylist(stale.ratingKey);
         report.deleted += 1;
       }, options);
+      if (report.errors.length > errorsBefore) stillThere.push(marker);
     }
   }
+  await writeManagedMarkers("plex", [...followedMarkers, ...stillThere]);
 
   if (missingFolders.size > 0) {
     reportProgress(95, `Requesting Plex scan for ${missingFolders.size} unindexed folder(s)`);
@@ -407,14 +445,15 @@ async function syncJellyfinPlaylists(
     eligible: true,
   }));
 
-  const seenMarkers = new Set<string>();
+  const followedMarkers = new Set(playlists.map(playlistSyncMarker));
+  const managedMarkers = readManagedMarkers("jellyfin");
+  await writeManagedMarkers("jellyfin", [...managedMarkers, ...followedMarkers]);
   const missingFolders = new Set<string>();
 
   for (let index = 0; index < playlists.length; index++) {
     checkSyncCancelled(options);
     const playlist = playlists[index];
     const marker = playlistSyncMarker(playlist);
-    seenMarkers.add(marker);
     const title = formatPlaylistTitle(playlist);
     reportProgress(
       55 + 35 * ((index + 1) / Math.max(1, playlists.length)),
@@ -429,12 +468,18 @@ async function syncJellyfinPlaylists(
         missingFolders.add(path.dirname(filePath));
       }
     }
-    const { existing, duplicates } = claimExistingPlaylist(
-      marker,
-      title,
-      { hasLocalFiles: playlist.filePaths.length > 0, hasIndexedItems: itemIds.length > 0 },
-      indexed,
-    );
+    let claim: Awaited<ReturnType<typeof claimExistingPlaylist<JellyfinPlaylist>>> | undefined;
+    await attemptPlaylist(report, title, async () => {
+      claim = await claimExistingPlaylist(
+        marker,
+        title,
+        { hasLocalFiles: playlist.filePaths.length > 0, wantedItems: itemIds },
+        indexed,
+        async (candidate) => (await jellyfin.getPlaylistItems(candidate.id, userId)).map((item) => item.id),
+      );
+    }, options);
+    if (!claim) continue;
+    const { existing, duplicates } = claim;
     for (const duplicate of duplicates) {
       await attemptPlaylist(report, duplicate.name, async () => {
         await jellyfin.deleteItem(duplicate.id);
@@ -477,15 +522,19 @@ async function syncJellyfinPlaylists(
     if (options?.yieldToEventLoop) await options.yieldToEventLoop();
   }
 
+  const stillThere: string[] = [];
   for (const [marker, staleList] of indexed.managedByMarker) {
-    if (seenMarkers.has(marker)) continue;
+    if (followedMarkers.has(marker) || !managedMarkers.has(marker)) continue;
     for (const stale of staleList) {
+      const errorsBefore = report.errors.length;
       await attemptPlaylist(report, stale.name, async () => {
         await jellyfin.deleteItem(stale.id);
         report.deleted += 1;
       }, options);
+      if (report.errors.length > errorsBefore) stillThere.push(marker);
     }
   }
+  await writeManagedMarkers("jellyfin", [...followedMarkers, ...stillThere]);
 
   const remoteMissing = Array.from(missingFolders)
     .map((folder) => toRemoteFolder(folder, folders))

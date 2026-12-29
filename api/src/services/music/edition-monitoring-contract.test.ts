@@ -592,7 +592,7 @@ test("switching a plan beneath one of several editions leaves the others alone",
 // Removing editions
 // ---------------------------------------------------------------------------
 
-test("removing one edition keeps the others; removing the Primary promotes deterministically", () => {
+test("removing one edition keeps the others; removing the Primary promotes deterministically", async () => {
   seedCatalog();
   ingestProviders();
   planEverything();
@@ -605,7 +605,7 @@ test("removing one edition keeps the others; removing the Primary promotes deter
     mode: "additive",
   });
 
-  const afterRemoval = service.removeEdition({
+  const afterRemoval = await service.removeEdition({
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID,
   });
   assert.deepEqual(monitoredEditionIds(), [STANDARD_EDITION_ID]);
@@ -629,7 +629,7 @@ test("an edition that leaves the library takes its waiting download along, and o
   const waiting = () => db.prepare("SELECT edition_id FROM DownloadQueue ORDER BY edition_id").pluck().all();
   assert.deepEqual(waiting(), [STANDARD_EDITION_ID, DELUXE_EDITION_ID]);
 
-  service.removeEdition({ releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID });
+  await service.removeEdition({ releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID });
   assert.deepEqual(waiting(), [STANDARD_EDITION_ID]);
 });
 
@@ -659,7 +659,7 @@ test("the most played missing album waits first, and one that just came out goes
   assert.deepEqual(waiting(), [STANDARD_EDITION_ID, DELUXE_EDITION_ID]);
 });
 
-test("removing the last edition unmonitors the album but keeps its plans and files", () => {
+test("removing the last edition unmonitors the album but keeps its plans and files", async () => {
   seedCatalog();
   ingestProviders();
   planEverything();
@@ -668,7 +668,7 @@ test("removing the last edition unmonitors the album but keeps its plans and fil
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID,
   });
 
-  service.removeEdition({
+  await service.removeEdition({
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID,
   });
 
@@ -698,8 +698,8 @@ function albumLocked(): boolean {
   `).get(LIBRARY_ID) as { locked: number } | undefined)?.locked);
 }
 
-function lockAlbum(locked: boolean): void {
-  AlbumCommandService.updateAlbum(
+async function lockAlbum(locked: boolean): Promise<void> {
+  await AlbumCommandService.updateAlbum(
     ALBUM_MBID, undefined, locked, { kind: "library", libraryId: LIBRARY_ID },
   );
 }
@@ -716,7 +716,7 @@ function deluxeSelection(
  * on LibraryReleaseSelectionService is a user action, so all of them work while
  * locked — and none of them clears the lock.
  */
-test("a locked album still answers to its owner, and stays locked", () => {
+test("a locked album still answers to its owner, and stays locked", async () => {
   seedCatalog();
   ingestProviders();
   planEverything();
@@ -724,7 +724,7 @@ test("a locked album still answers to its owner, and stays locked", () => {
   service.selectRelease({
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID,
   });
-  lockAlbum(true);
+  await lockAlbum(true);
 
   const standardPlanKey = service.getAvailability(ALBUM_MBID).libraries[0].selections
     .find((selection) => selection.editionId === STANDARD_EDITION_ID)!.plans[0].planKey;
@@ -744,7 +744,7 @@ test("a locked album still answers to its owner, and stays locked", () => {
   assert.equal(albumLocked(), true, "promoting preserves the lock");
 
   // Remove one of them.
-  service.removeEdition({
+  await service.removeEdition({
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID,
   });
   assert.deepEqual(monitoredEditionIds(), [STANDARD_EDITION_ID]);
@@ -759,7 +759,7 @@ test("a locked album still answers to its owner, and stays locked", () => {
   assert.equal(albumLocked(), true, "replacing the Edition preserves the lock");
 });
 
-test("unmonitoring a locked album takes the lock with the row", () => {
+test("unmonitoring a locked album takes the lock with the row", async () => {
   seedCatalog();
   ingestProviders();
   planEverything();
@@ -767,9 +767,9 @@ test("unmonitoring a locked album takes the lock with the row", () => {
   service.selectRelease({
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID,
   });
-  lockAlbum(true);
+  await lockAlbum(true);
 
-  service.removeEdition({
+  await service.removeEdition({
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID,
   });
 
@@ -784,7 +784,7 @@ test("unmonitoring a locked album takes the lock with the row", () => {
   assert.equal(albumLocked(), false);
 });
 
-test("a user may choose another plan while locked, and the lock survives", () => {
+test("a user may choose another plan while locked, and the lock survives", async () => {
   seedCatalog();
   ingestProviders();
   planEverything();
@@ -792,7 +792,7 @@ test("a user may choose another plan while locked, and the lock survives", () =>
   service.selectRelease({
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID,
   });
-  lockAlbum(true);
+  await lockAlbum(true);
 
   const alternatives = deluxeSelection(service).plans.filter((plan) => !plan.chosen);
   assert.ok(alternatives.length > 0, "the scenario needs a second plan to switch to");
@@ -806,7 +806,7 @@ test("a user may choose another plan while locked, and the lock survives", () =>
   assert.equal(albumLocked(), true);
 });
 
-test("automated planning may not replace a locked album's selected plan", () => {
+test("automated planning may not replace a locked album's selected plan", async () => {
   seedCatalog();
   ingestProviders();
   planEverything();
@@ -820,7 +820,7 @@ test("automated planning may not replace a locked album's selected plan", () => 
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID,
     planKey: alternatives[0].planKey,
   });
-  lockAlbum(true);
+  await lockAlbum(true);
   const pinned = deluxeSelection(service).plan!.planKey;
 
   planEverything();
@@ -829,7 +829,7 @@ test("automated planning may not replace a locked album's selected plan", () => 
     "replanning re-ranks the alternatives but does not reclaim the choice");
 });
 
-test("a locked plan the provider withdrew stays selected, marked unavailable", () => {
+test("a locked plan the provider withdrew stays selected, marked unavailable", async () => {
   seedCatalog();
   ingestProviders();
   planEverything();
@@ -842,7 +842,7 @@ test("a locked plan the provider withdrew stays selected, marked unavailable", (
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: DELUXE_EDITION_ID,
     planKey: tidalPlan.planKey,
   });
-  lockAlbum(true);
+  await lockAlbum(true);
 
   // TIDAL stops offering the deluxe edition entirely.
   db.prepare(`
@@ -860,14 +860,14 @@ test("a locked plan the provider withdrew stays selected, marked unavailable", (
     "it says it cannot be delivered rather than pretending it can");
 });
 
-test("curation may not drop a locked album's editions", () => {
+test("curation may not drop a locked album's editions", async () => {
   seedCatalog();
   ingestProviders();
   planEverything();
   new LibraryReleaseSelectionService(db).selectRelease({
     releaseGroupMbid: ALBUM_MBID, libraryId: LIBRARY_ID, editionId: STANDARD_EDITION_ID,
   });
-  AlbumCommandService.updateAlbum(ALBUM_MBID, true, true, { kind: "library", libraryId: LIBRARY_ID });
+  await AlbumCommandService.updateAlbum(ALBUM_MBID, true, true, { kind: "library", libraryId: LIBRARY_ID });
 
   curate();
 

@@ -1,7 +1,5 @@
 import type Database from "better-sqlite3";
 
-const REPAIRED_KEY = "schema.migration.library-user-decisions";
-
 /**
  * User-decision provenance and curation reasons.
  *
@@ -61,50 +59,5 @@ export function migrateLibraryUserDecisions(db: Database.Database): void {
       FOREIGN KEY(library_id) REFERENCES Libraries(id) ON DELETE CASCADE,
       FOREIGN KEY(release_group_id) REFERENCES Albums(id) ON DELETE CASCADE
     );
-  `);
-
-  if (!tableExists("LibraryAlbums")) return;
-  if (db.prepare("SELECT 1 FROM config WHERE key = ?").get(REPAIRED_KEY)) return;
-  db.transaction(() => {
-    repairRecordedDecisions(db);
-    db.prepare("INSERT INTO config (key, value, description) VALUES (?, 'applied', ?)")
-      .run(REPAIRED_KEY, "Album locks and manual edition choices from older releases are recorded as user decisions");
-  })();
-}
-
-function repairRecordedDecisions(db: Database.Database): void {
-  // An import is not an edition choice. Rows that only an import marked
-  // 'manual' go back to automatic before the lock pass below.
-  db.exec(`
-    UPDATE LibraryAlbums SET selection_mode = 'auto'
-    WHERE selection_mode = 'manual' AND locked = 0 AND reason = 'canonical_manual_import';
-  `);
-  db.exec(`
-    UPDATE LibraryEditions SET selection_mode = 'auto'
-    WHERE selection_mode = 'manual' AND reason = 'canonical_manual_import';
-  `);
-  // A manual choice is a user decision. Locked rows already are.
-  db.exec(`
-    UPDATE LibraryAlbums
-    SET locked = 1
-    WHERE locked = 0
-      AND (
-        selection_mode = 'manual'
-        -- Uncorrelated row-value IN: SQLite materialises the manual editions
-        -- once. The correlated EXISTS rescanned every edition of the library
-        -- per album row (22.9 s at boot on the 168k fixture; now ~8 ms).
-        OR (library_id, release_group_id) IN (
-          SELECT monitored.library_id, edition.release_group_id
-          FROM LibraryEditions monitored
-          JOIN AlbumEditions edition ON edition.id = monitored.edition_id
-          WHERE monitored.selection_mode = 'manual'
-        )
-      );
-    UPDATE LibraryAlbums
-    SET decision = 'user'
-    WHERE locked = 1 AND decision != 'user';
-    UPDATE LibraryEditions
-    SET decision = 'user'
-    WHERE selection_mode = 'manual' AND decision != 'user';
   `);
 }

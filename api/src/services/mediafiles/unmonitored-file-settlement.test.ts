@@ -536,8 +536,8 @@ test("unmonitored-files:move updates only populated sidecar tables and preserves
   let extraStateAfterMove: Array<{ track_file_id: number; canonical_release_group_mbid: string | null; canonical_release_mbid: string | null; canonical_track_mbid: string | null; canonical_recording_mbid: string | null }> | undefined;
 
   const { LibraryFilesService } = await import("./library-files.js");
-  const origPrune = LibraryFilesService.pruneUnmonitoredFilesAsync.bind(LibraryFilesService);
-  t.mock.method(LibraryFilesService, "pruneUnmonitoredFilesAsync", async (...args: Parameters<typeof LibraryFilesService.pruneUnmonitoredFilesAsync>) => {
+  const origPrune = LibraryFilesService.pruneUnmonitoredFiles.bind(LibraryFilesService);
+  t.mock.method(LibraryFilesService, "pruneUnmonitoredFiles", async (...args: Parameters<typeof LibraryFilesService.pruneUnmonitoredFiles>) => {
     if (!loserStateAfterMove) {
       loserStateAfterMove = db.prepare(
         "SELECT track_id, album_edition_id, recording_id, canonical_recording_mbid FROM TrackFiles WHERE id = ?",

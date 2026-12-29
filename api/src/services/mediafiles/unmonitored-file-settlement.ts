@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import type { UnmonitoredFilesPreviewContract } from "../../contracts/config.js";
 import { db, withSqliteWriteGate } from "../../database.js";
@@ -80,7 +79,7 @@ export async function settleArtistFiles(artistId: string, options: {
   for (const [reason, count] of kept) console.log(`[unmonitored-files] ${artistId}: ${count} kept, ${reason}`);
 
   const moved = moves.length > 0 ? await renameMovedFiles(artistId, moves, oldFolders) : 0;
-  const pruned = await LibraryFilesService.pruneUnmonitoredFilesAsync(artistId, options);
+  const pruned = await LibraryFilesService.pruneUnmonitoredFiles(artistId, options);
   return { moved, ...pruned };
 }
 
@@ -218,10 +217,10 @@ async function renameMovedFiles(
   const ids = moves.map((move) => move.id).reverse();
   const replaced = moves.flatMap((move) => move.replacesFileId ?? []);
   if (replaced.length > 0) {
-    await LibraryFilesService.pruneUnmonitoredFilesAsync(artistId, { fileIds: replaced, filesOnly: true });
+    await LibraryFilesService.pruneUnmonitoredFiles(artistId, { fileIds: replaced, filesOnly: true });
   }
   const { renamed } = await RenameTrackFileService.executeRenameFiles(ids);
-  await LibraryFilesService.pruneLeftoversInEditionDirectoriesAsync(oldFolders);
+  await LibraryFilesService.pruneLeftoversInEditionDirectories(oldFolders);
   await withSqliteWriteGate(
     () => CommandQueueManager.enqueueOrCoalesceRetagFiles(ids, `retag-files:moved:${ids.join(",")}`), "unmonitored-files:retag",
   );
@@ -284,9 +283,6 @@ export async function previewUnmonitoredFiles(folderLimit = 500): Promise<Unmoni
     total.movedFiles += movesIn(decisions).length;
     for (const { id, filePath, action } of decisions) {
       if (action === "delete") count(filePath, Number(sizeOf.get(id) ?? 0));
-    }
-    for (const filePath of LibraryFilesService.leftoverMedia(artistId)) {
-      count(filePath, fs.statSync(filePath, { throwIfNoEntry: false })?.size ?? 0);
     }
   }
   const byPath = [...folders.values()].sort((left, right) => left.path.localeCompare(right.path));

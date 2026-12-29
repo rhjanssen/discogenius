@@ -6,17 +6,15 @@ import { db, withSqliteWriteGate } from "../../database.js";
 import { listAllowedStagingRoots, LIBRARY_STAGING_DIR_NAME } from "../download/download-routing.js";
 import { pruneReservedUnmappedFiles } from "../mediafiles/library-scan-root-review.js";
 import { emptyExpiredRecycleBins } from "../mediafiles/recycle-bin.js";
-import { releaseUnconfirmedDownloadUnavailability, pruneStaleOfferBugs } from "../download/offer-availability.js";
+import { pruneStaleOfferBugs } from "../download/offer-availability.js";
 import { DownloadWaitQueue } from "../download/download-wait-queue.js";
 import { LibraryFilesService, removeEmptyParents } from "../mediafiles/library-files.js";
 import { ArtistStatisticsService } from "../music/artist-statistics-service.js";
 import { buildLibraryArtistMonitoredExistsSql } from "../music/managed-artists.js";
-import { MusicBrainzArtistCreditService } from "../metadata/musicbrainz-artist-credit-service.js";
 import { pruneUnreferencedCatalog } from "../catalog/catalog-pruning-service.js";
 import { reconcilePendingVideoMediaCoverFolders } from "../metadata/media-cover-cache-retirement.js";
 
 export interface RuntimeMaintenanceSummary {
-  duplicateLibraryFilesRemoved: number;
   duplicateTrackedAssetsRemoved: number;
   staleTrackedAssetsRemoved: number;
   /** Finished commands rows pruned (completed > 1 day) */
@@ -270,7 +268,6 @@ export function pruneStaleTempDirectories(maxAgeMs = 6 * 60 * 60 * 1000): number
 
 export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions): Promise<RuntimeMaintenanceSummary> {
   const summary: RuntimeMaintenanceSummary = {
-    duplicateLibraryFilesRemoved: 0,
     duplicateTrackedAssetsRemoved: 0,
     staleTrackedAssetsRemoved: 0,
     historyJobsPruned: 0,
@@ -379,21 +376,6 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   reportProgress(52, "Emptying expired recycle bins");
   await emptyExpiredRecycleBins(Date.now(), loopOptions);
 
-  // Step 6: Prune unmonitored files
-  if (isTimedOut()) { summary.timedOut = true; return summary; }
-  checkCancelled();
-  await yieldFn();
-  reportProgress(60, "Pruning unmonitored files");
-  summary.unmonitoredFilesRemoved = (await settleFollowedArtists({
-    ...loopOptions,
-    onProgress: (completed, total) => {
-      reportProgress(
-        60 + Math.floor((completed / total) * 7),
-        `Pruning unmonitored files (${completed}/${total})`,
-      );
-    },
-  })).deleted;
-
   // Distinct physical paths remain distinct TrackFiles. Deleting only their
   // rows makes the next scan mint new IDs for the same files and breaks linked
   // extras and durable file plans. Acquisition/import owns quality replacement.
@@ -418,31 +400,11 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
   summary.catalogRecordingsPruned = catalogPruned.recordingsPruned;
   summary.catalogArtistsPruned = catalogPruned.artistsPruned;
 
-  if (isTimedOut()) { summary.timedOut = true; return summary; }
-  checkCancelled();
-  reportProgress(72, "Naming artist credits");
-  const namedArtists = await MusicBrainzArtistCreditService.nameStoredArtistCredits({
-    isStopped: () => isTimedOut() || Boolean(options?.isCancelled?.()),
-    yieldToEventLoop: yieldFn,
-  });
-  if (namedArtists > 0) console.log(`[Maintenance] Named the credits of ${namedArtists} artist(s) that held a MusicBrainz ID.`);
-
-  // Step 7: Unconfirmed unavailable offers
+  // Step 7: Download bug warnings nobody saw again
   if (isTimedOut()) { summary.timedOut = true; return summary; }
   checkCancelled();
   await yieldFn();
-  reportProgress(75, "Clearing unconfirmed unavailable offers");
-  const released = await releaseUnconfirmedDownloadUnavailability(db, yieldFn, {
-    isCancelled: options?.isCancelled,
-    isTimedOut,
-  });
-  if (isTimedOut()) { summary.timedOut = true; return summary; }
-  if (released.items || released.streaks) {
-    console.warn(
-      `[HOUSEKEEPING] Cleared ${released.items} unconfirmed unavailable offer(s) `
-      + `and ${released.streaks} failure streak(s)`,
-    );
-  }
+  reportProgress(75, "Clearing old download warnings");
   const prunedBugs = await pruneStaleOfferBugs(db, yieldFn, {
     isCancelled: options?.isCancelled,
     isTimedOut,
@@ -495,12 +457,26 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
     console.warn("[Maintenance] Failed to recover orphan wait queue claims:", orphanErr);
   }
 
+  // Last, because it walks every followed artist: whatever time it takes, the steps above are done.
+  if (isTimedOut()) { summary.timedOut = true; return summary; }
+  checkCancelled();
+  await yieldFn();
+  reportProgress(92, "Pruning unmonitored files");
+  summary.unmonitoredFilesRemoved = (await settleFollowedArtists({
+    ...loopOptions,
+    onProgress: (completed, total) => {
+      reportProgress(
+        92 + Math.floor((completed / total) * 7),
+        `Pruning unmonitored files (${completed}/${total})`,
+      );
+    },
+  })).deleted;
+
   reportProgress(100, "Housekeeping completed");
 
   if (
     summary.duplicateTrackedAssetsRemoved > 0 ||
     summary.staleTrackedAssetsRemoved > 0 ||
-    summary.duplicateLibraryFilesRemoved > 0 ||
     summary.orphanDownloadFoldersRemoved > 0 ||
     summary.staleTempDirsRemoved > 0 ||
     summary.videoCoverFoldersRelocated > 0 ||
@@ -512,8 +488,7 @@ export async function runRuntimeMaintenance(options?: RuntimeMaintenanceOptions)
     summary.catalogArtistsPruned > 0
   ) {
     console.log(
-      `[Maintenance] Removed ${summary.duplicateLibraryFilesRemoved} duplicate media file row(s), ` +
-      `${summary.duplicateTrackedAssetsRemoved} duplicate tracked asset(s), ` +
+      `[Maintenance] Removed ${summary.duplicateTrackedAssetsRemoved} duplicate tracked asset(s), ` +
       `${summary.staleTrackedAssetsRemoved} stale tracked asset row(s), ` +
       `${summary.orphanDownloadFoldersRemoved} orphan download folder(s), ` +
       `${summary.staleTempDirsRemoved} temp dir(s), ` +

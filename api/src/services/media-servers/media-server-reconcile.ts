@@ -194,7 +194,9 @@ async function comparePlex(fix: boolean, options?: ReconcileOptions): Promise<Se
 
     reportProgress(sectionBase + sectionSpan * 0.5, `Loading Plex artists in ${section.title}`);
     const plexArtists = await plex.listArtists(section.key, { isCancelled: options?.isCancelled });
-    await check("artist", artists, plexArtists, sectionBase + sectionSpan * 0.5, sectionSpan * 0.2);
+    // With the full credit as album artist, "A & B" is an artist of its own in Plex
+    // and not a second A.
+    if (getConfigSection("metadata").album_artist_mode !== "picard") await check("artist", artists, plexArtists, sectionBase + sectionSpan * 0.5, sectionSpan * 0.2);
 
     reportProgress(sectionBase + sectionSpan * 0.7, `Loading Plex albums in ${section.title}`);
     const plexAlbums = await plex.listAlbums(section.key, { isCancelled: options?.isCancelled });

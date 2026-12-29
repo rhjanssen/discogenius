@@ -567,8 +567,8 @@ test("restore and rename preview keep a 1987 edition file off a selected 1985 si
   `);
   insert.run(library.id, edition1985.id, track1985.id, path.join(tempDir, "stereo"), filePath, single1985, "t-wol-1985");
 
-  const restored = libraryFilesModule.LibraryFilesService.restoreMismatchedEditionLinkageFromPath();
-  assert.equal(restored.restored, 1);
+  const restored = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  assert.equal(restored.rebound, 1);
   const row = db.prepare(`
     SELECT album_edition_id, track_id, canonical_release_mbid, canonical_track_mbid
     FROM TrackFiles WHERE file_path = ?

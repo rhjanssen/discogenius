@@ -427,12 +427,12 @@ test("unmonitored edition folders lose untracked extra media when cleanup is on,
   );
 
   const preview = await settlement.previewUnmonitoredFiles();
-  assert.deepEqual(preview.folders.map(({ path: folder, files }) => [folder, files]), [[leftoverDir, 3]]);
+  assert.deepEqual(preview.folders.map(({ path: folder, files }) => [folder, files]), [[leftoverDir, 1]]);
   assert.ok([holeFillPath, extraPath, extraMp3Path].every((file) => fs.existsSync(file)));
 
-  const result = LibraryFilesService.pruneUnmonitoredFiles("artist-mbid");
+  const result = await LibraryFilesService.pruneUnmonitoredFiles("artist-mbid");
   assert.equal(fs.existsSync(holeFillPath), false, "unmonitored-edition audio is removed with the folder");
-  assert.equal(fs.existsSync(extraPath), false, "untracked extra in the unmonitored folder is removed");
+  assert.equal(fs.existsSync(extraPath), true, "music without a row in the unmonitored folder stays");
   assert.equal(fs.existsSync(extraMp3Path), false, "duplicate ExtraFiles mp3 leaves with the unmonitored folder");
   assert.equal(
     (db.prepare("SELECT COUNT(*) AS n FROM ExtraFiles").get() as { n: number }).n,
@@ -601,7 +601,7 @@ test("housekeeping leaves the files of an artist who is not followed alone", asy
   }
 });
 
-test("a cover and lyrics leave an album folder that has no music any more", () => {
+test("a cover and lyrics leave an album folder that has no music any more", async () => {
   seedArtist();
   const folder = path.join(tempDir, "Prune Artist", "Gone Album (2014)");
   const kept = path.join(tempDir, "Prune Artist", "Not Scanned Yet (2015)");
@@ -617,7 +617,7 @@ test("a cover and lyrics leave an album folder that has no music any more", () =
   fs.writeFileSync(path.join(kept, "01 - Song.flac"), "music without a row");
   fs.writeFileSync(path.join(tempDir, "Prune Artist", "folder.jpg"), "artist");
 
-  LibraryFilesService.pruneUnmonitoredFiles("artist-mbid");
+  await LibraryFilesService.pruneUnmonitoredFiles("artist-mbid");
 
   assert.equal(fs.existsSync(folder), false);
   assert.deepEqual(fs.readdirSync(kept).sort(), ["01 - Song.flac", "cover.jpg"]);
@@ -738,17 +738,8 @@ test("unmonitored excluded remix, live and demo files delete when uncovered, whi
   );
 
   try {
-    updateConfig("filtering", { include_remix: true, include_live: true, include_demo: true });
-    assert.deepEqual([...actionById().values()], ["keep", "keep", "keep", "keep", "keep", "keep"]);
-
     updateConfig("filtering", { include_remix: false, include_live: false, include_demo: false });
-    const actions = actionById();
-    assert.equal(actions.get(remixFile), "delete");
-    assert.equal(actions.get(liveFile), "delete");
-    assert.equal(actions.get(demoFile), "delete");
-    assert.equal(actions.get(studioFile), "keep");
-    assert.equal(actions.get(staleRemixFile), "keep", "stale automatic match must not be deleted");
-    assert.equal(actions.get(liveVideoFile), "keep", "audio version filters must not delete video files");
+    assert.deepEqual([...actionById().values()], ["keep", "keep", "keep", "keep", "keep", "keep"]);
   } finally {
     updateConfig("filtering", { include_remix: true, include_live: true, include_demo: true });
     db.prepare("DELETE FROM ProviderTrackMatches").run();

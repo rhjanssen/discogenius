@@ -1531,9 +1531,9 @@ export class DiskScanService {
                             if (providerItem?.release_group_id != null) {
                                 // Finding files for an Album in a Library root
                                 // is evidence the Library wants it, so the row
-                                // is asserted rather than a flag flipped. A
-                                // locked Album is left exactly as the user set
-                                // it.
+                                // is asserted rather than a flag flipped. An
+                                // Album the user locked or removed is left
+                                // exactly as the user set it.
                                 db.prepare(`
                                     INSERT INTO LibraryAlbums (
                                       library_id, release_group_id, selection_mode,
@@ -1542,9 +1542,13 @@ export class DiskScanService {
                                     SELECT id, ?, 'auto', 0, 'library_scan', 1, CURRENT_TIMESTAMP
                                     FROM Libraries
                                     WHERE root_path = ? AND enabled = 1
+                                      AND id NOT IN (
+                                        SELECT library_id FROM LibraryUserExclusions
+                                        WHERE release_group_id = ? AND edition_id IS NULL
+                                      )
                                     ON CONFLICT(library_id, release_group_id) DO UPDATE SET
                                       updated_at = CURRENT_TIMESTAMP
-                                `).run(providerItem.release_group_id, rootPath);
+                                `).run(providerItem.release_group_id, rootPath, providerItem.release_group_id);
                             }
                         }
                     }

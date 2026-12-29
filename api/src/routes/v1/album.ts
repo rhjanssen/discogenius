@@ -276,11 +276,11 @@ router.patch("/:albumId/libraries/:libraryId/selection", async (req, res) => {
  */
 router.delete("/:albumId/libraries/:libraryId/selection/:editionId", async (req, res) => {
   try {
-    res.json(await runAlbumUserWrite(() => new LibraryReleaseSelectionService(db).removeEdition({
+    res.json(await new LibraryReleaseSelectionService(db).removeEdition({
       releaseGroupMbid: req.params.albumId,
       libraryId: Number.parseInt(req.params.libraryId, 10),
       editionId: Number.parseInt(req.params.editionId, 10),
-    })));
+    }));
   } catch (error: any) {
     res.status(albumMutationHttpStatus(error)).json({ detail: error.message });
   }
@@ -328,15 +328,6 @@ router.post("/", async (req, res) => {
   }
 });
 
-router.post("/decision/unlock-all", async (_req, res) => {
-  try {
-    const result = await runAlbumUserWrite(() => AlbumCommandService.unlockAllAlbums());
-    res.status(200).json(result);
-  } catch (error: any) {
-    res.status(albumMutationHttpStatus(error)).json({ detail: error.message });
-  }
-});
-
 router.post("/:albumId/decision/automatic", async (req, res) => {
   try {
     const result = await AlbumCommandService.revertAlbumToAutomatic(req.params.albumId);
@@ -365,9 +356,7 @@ router.patch("/:albumId", async (req, res) => {
     }
     const scope = parseAlbumLibraryScope(body);
 
-    const result = await runAlbumUserWrite(() =>
-      AlbumCommandService.updateAlbum(albumId, monitored, monitoredLock, scope),
-    );
+    const result = await AlbumCommandService.updateAlbum(albumId, monitored, monitoredLock, scope);
 
     if (result.status === 404 || result.status === 409) {
       return res.status(result.status).json({ detail: result.message || "Album not found" });

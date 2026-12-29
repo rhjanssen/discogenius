@@ -1,8 +1,6 @@
 import type Database from "better-sqlite3";
 import { withSqliteWriteGate } from "../../database.js";
 import { readIntEnv } from "../../utils/env.js";
-import { readIdWindows } from "../../utils/id-windows.js";
-import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { presentFailure } from "../commands/failure-presentation.js";
 import { markAcquisitionPlanningStale } from "../music/acquisition-planning-control.js";
 import { getYouTubeMusicCredentialState } from "../providers/youtube-music/youtube-music-auth.js";
@@ -421,58 +419,6 @@ export async function assessOfferDownloadFailure(
     markAcquisitionPlanningStale();
   }
   return committed;
-}
-
-const RETRYABLE_UNAVAILABLE_SQL = `
-  availability = 'unavailable'
-  AND availability_reason NOT LIKE '${CONFIRMED_UNAVAILABLE_PREFIX}%'
-  AND availability_reason NOT IN ('drm-only', 'empty', 'missing', 'coverage-changed')
-  AND (
-    availability_reason LIKE 'Repeated failure (%'
-    OR availability_reason LIKE '%Failed to dl%'
-    OR availability_reason LIKE '%Unavailable%'
-    OR availability_reason LIKE '%not available%'
-    OR availability_reason LIKE '%no longer available%'
-    OR availability_reason LIKE '%not streamable%'
-    OR availability_reason LIKE '%NonStreamable%'
-    OR availability_reason LIKE '%no data%'
-    OR availability_reason LIKE '%no downloadable%'
-  )
-`;
-
-/**
- * Drop download-written `unavailable` marks that were not confirmed by a
- * preview check, and the in-progress streaks that would re-apply them.
- * Catalog policy reasons (drm-only and the like) stay.
- */
-export async function releaseUnconfirmedDownloadUnavailability(
-  database: Database.Database,
-  yieldToEventLoop: () => Promise<void>,
-  options?: { isCancelled?: () => boolean; isTimedOut?: () => boolean },
-): Promise<{ items: number; streaks: number }> {
-  const ids: number[] = [];
-  for (const rows of readIdWindows<{ id: number }>(database, "ProviderItems", 10_000, `
-    SELECT id FROM ProviderItems WHERE id > ? AND id <= ? AND ${RETRYABLE_UNAVAILABLE_SQL}
-  `)) {
-    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
-    if (options?.isTimedOut?.()) return { items: 0, streaks: 0 };
-    for (const row of rows) ids.push(row.id);
-    await yieldToEventLoop();
-  }
-  if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
-  if (options?.isTimedOut?.()) return { items: 0, streaks: 0 };
-  return withSqliteWriteGate(() => {
-    const items = database.prepare(`
-      UPDATE ProviderItems
-      SET availability = 'available', availability_reason = NULL, checked_at = ?
-      WHERE id IN ${SQL_JSON_LIST} AND ${RETRYABLE_UNAVAILABLE_SQL}
-    `).run(new Date().toISOString(), jsonList(ids)).changes;
-    const streaks = database.prepare(
-      "DELETE FROM config WHERE key >= 'download.offer_failure.' AND key < 'download.offer_failure/'",
-    ).run().changes;
-    if (items > 0) markAcquisitionPlanningStale();
-    return { items, streaks };
-  }, "housekeeping:release-unavailable");
 }
 
 const OFFER_BUG_RANGE_END = "download.offer_bug/";

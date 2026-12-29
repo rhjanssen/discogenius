@@ -10,6 +10,7 @@ import {
 } from "./acoustid-identification-service.js";
 import { addArtistOfChosenAlbum } from "../music/library-album-monitoring.js";
 import { DAMAGED_FILE_REASON, ensurePlayableAudio } from "./audio-damage.js";
+import { clearUserExclusions } from "../music/library-user-decisions.js";
 import { removeLibraryFile } from "./recycle-bin.js";
 
 export interface CanonicalManualImportMapping {
@@ -258,6 +259,7 @@ export class CanonicalManualImportService {
             reason = excluded.reason,
             updated_at = CURRENT_TIMESTAMP
         `).run(request.libraryId, release.release_group_id);
+        clearUserExclusions(this.db, request.libraryId, release.release_group_id);
         addArtistOfChosenAlbum(this.db, request.libraryId, release.release_group_id);
         // Importing files for an Edition monitors it. Whether it becomes the
         // Album's representative is left to whatever already holds that role:

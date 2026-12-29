@@ -71,7 +71,6 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
         + summary.catalogRecordingsPruned
         + summary.catalogArtistsPruned;
     const parts = [
-        `Removed ${summary.duplicateLibraryFilesRemoved} duplicate media file row(s)`,
         `${summary.staleTrackedAssetsRemoved} stale tracked asset row(s)`,
         `pruned ${summary.historyJobsPruned} old job(s)`,
         `${summary.orphanDownloadFoldersRemoved} orphan download folder(s)`,

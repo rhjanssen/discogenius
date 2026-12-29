@@ -236,24 +236,6 @@ export class CommandExecutor {
                     `[CommandExecutor] Restart recovery re-queued ${recovered.requeued} and poison-failed ${recovered.failed} interrupted non-download job(s)`,
                 );
             }
-            const coalesced = await withSqliteWriteGate(
-                () => CommandQueueManager.coalesceQueuedRetagFiles(),
-                "commands:coalesce-retag",
-            );
-            if (coalesced.collapsed > 0) {
-                console.log(
-                    `[CommandExecutor] Coalesced ${coalesced.collapsed} queued RetagFiles job(s) into ${coalesced.survivors} survivor row(s)`,
-                );
-            }
-            const coalescedEnrich = await withSqliteWriteGate(
-                () => CommandQueueManager.coalesceQueuedEnrichImportedFiles(),
-                "commands:coalesce-enrich",
-            );
-            if (coalescedEnrich.collapsed > 0) {
-                console.log(
-                    `[CommandExecutor] Coalesced ${coalescedEnrich.collapsed} queued EnrichImportedFiles job(s) into ${coalescedEnrich.survivors} survivor row(s)`,
-                );
-            }
         } catch (error) {
             // A failed recovery must not leave the executor marked running
             // without a polling loop. The in-loop watchdog still reclaims

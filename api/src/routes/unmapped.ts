@@ -208,7 +208,7 @@ router.post("/:id/action", async (req, res) => {
                 break;
 
             case "delete":
-                await withSqliteWriteGate(() => unmappedFilesService.deleteFile(id), "route:unmapped");
+                await unmappedFilesService.deleteFile(id);
                 res.json({ success: true, message: "File deleted" });
                 break;
 
@@ -326,8 +326,7 @@ router.post("/delete/apply", async (req, res) => {
         let deleted = 0;
         for (let index = 0; index < ids.length; index += 25) {
             const chunk = ids.slice(index, index + 25);
-            deleted += await withSqliteWriteGate(() => unmappedFilesService.deleteFiles(chunk), "route:unmapped");
-            await new Promise<void>((resolve) => setImmediate(resolve));
+            deleted += await unmappedFilesService.deleteFiles(chunk);
         }
         res.json({ deleted });
     } catch (error: any) {
@@ -356,7 +355,7 @@ router.post("/bulk-action", async (req, res) => {
                 return;
             }
             case "delete": {
-                const affected = await withSqliteWriteGate(() => unmappedFilesService.deleteFiles(ids), "route:unmapped");
+                const affected = await unmappedFilesService.deleteFiles(ids);
                 res.json({ success: true, message: `Deleted ${affected} file${affected === 1 ? "" : "s"}` });
                 return;
             }

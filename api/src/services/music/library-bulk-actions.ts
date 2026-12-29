@@ -1,5 +1,5 @@
 import { CommandTrigger } from "../commands/command-trigger.js";
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db } from "../../database.js";
 import { applyArtistMonitoringState, queueArtistMonitoringIntake } from "./artist-monitoring.js";
 import {CommandNames} from "../commands/command-names.js";
 import {CommandQueueManager} from "../commands/command-queue-manager.js";
@@ -499,9 +499,7 @@ export class LibraryBulkActionService {
 
         if (action === "monitor" || action === "unmonitor") {
             for (const id of foundIds) {
-                await withSqliteWriteGate(() => AlbumCommandService.setReleaseGroupMonitored(
-                    id, action === "monitor", { kind: "all-audio-libraries" },
-                ), "bulk:album-monitor");
+                await AlbumCommandService.setAlbumMonitored(id, action === "monitor", { kind: "all-audio-libraries" });
             }
             for (const id of foundIds) {
                 result.items.push({
