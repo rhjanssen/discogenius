@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1496,4 +1497,404 @@ test("importing a downloaded video reports which library file it became", async 
   assert.equal(files.length, 1);
   assert.equal(fs.existsSync(files[0].file_path), true);
   assert.deepEqual(result.importedTrackFileIds, { v1: files[0].id });
+});
+
+function withFsSyncSpyInWriteGate<T>(
+  labels: ReadonlySet<string>,
+  fn: (calls: string[]) => Promise<T>,
+  holdsSqliteWriteMutex: () => boolean,
+  getHeldLabel: () => string | null,
+): Promise<T> {
+  const watched = [
+    "existsSync",
+    "statSync",
+    "lstatSync",
+    "readdirSync",
+    "readFileSync",
+    "unlinkSync",
+    "rmSync",
+    "renameSync",
+    "copyFileSync",
+    "mkdirSync",
+    "rmdirSync",
+  ] as const;
+  const originals = Object.fromEntries(watched.map((name) => [name, fs[name]])) as Record<(typeof watched)[number], any>;
+  const calls: string[] = [];
+  for (const name of watched) {
+    (fs as any)[name] = (...args: any[]) => {
+      if (holdsSqliteWriteMutex()) {
+        const heldLabel = getHeldLabel();
+        if (heldLabel && labels.has(heldLabel)) {
+          calls.push(`${heldLabel}:${name}(${String(args[0])})`);
+        }
+      }
+      return originals[name].apply(fs, args);
+    };
+  }
+  return fn(calls).finally(() => {
+    for (const name of watched) {
+      (fs as any)[name] = originals[name];
+    }
+  });
+}
+
+test("prepareMediaFileWrite and prepareLibraryFileUpsert pre-stat sibling tracked-asset rows and precompute expectedPaths so import:media-commit executes zero fs.*Sync calls", async () => {
+  const { LibraryFilesService, readLibraryFileStat } = await import("./library-files.js");
+  const { holdsSqliteWriteMutex, resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+
+  const musicRoot = path.join(tempDir, "wave26-media-commit-music");
+  fs.mkdirSync(musicRoot, { recursive: true });
+  const config = configModule.readConfig();
+  Object.assign(config.path, {
+    music_path: musicRoot,
+    spatial_path: path.join(tempDir, "wave26-media-commit-spatial"),
+    video_path: path.join(tempDir, "wave26-media-commit-videos"),
+  });
+  configModule.writeConfig(config);
+  const libraryId = seedTestLibrary(dbModule.db, { name: "Wave26 Stereo", rootPath: musicRoot });
+
+  const artistMbid = "26262626-1111-4111-8111-111111111111";
+  const rgMbid = "26262626-2222-4222-8222-222222222222";
+  const releaseMbid = "26262626-3333-4333-8333-333333333333";
+  const trackMbid = "26262626-4444-4444-8444-444444444444";
+  const recordingMbid = "26262626-5555-4555-8555-555555555555";
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run(artistMbid, "Bastille");
+  dbModule.db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, ?)").run(rgMbid, artistMbid, "Bad Blood");
+  dbModule.db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_mbid, artist_mbid, title, media_count, track_count)
+    VALUES (?, ?, ?, ?, 1, 1)
+  `).run(releaseMbid, rgMbid, artistMbid, "Bad Blood");
+  dbModule.db.prepare("INSERT INTO Recordings (mbid, title, artist_mbid, is_video) VALUES (?, ?, ?, 0)")
+    .run(recordingMbid, "Pompeii", artistMbid);
+  dbModule.db.prepare(`
+    INSERT INTO Tracks (mbid, release_mbid, recording_mbid, title, medium_position, position)
+    VALUES (?, ?, ?, ?, 1, 1)
+  `).run(trackMbid, releaseMbid, recordingMbid, "Pompeii");
+
+  const albumDir = path.join(musicRoot, "Bastille", "Bad Blood");
+  fs.mkdirSync(albumDir, { recursive: true });
+  const coverPath = path.join(albumDir, "cover.jpg");
+  const coverAliasPath = `${albumDir}${path.sep}.${path.sep}cover.jpg`;
+  fs.writeFileSync(coverPath, "cover-bytes");
+
+  // Seed an existing duplicate alias row with expected_path = NULL so compareTrackedAssets
+  // must resolve both the alias path and its expected path.
+  const dupCoverRow = dbModule.db.prepare(`
+    INSERT INTO MetadataFiles (
+      artist_id, canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid,
+      type, file_type, library_root, library_slot, file_path, relative_path, extension, expected_path
+    ) VALUES (?, ?, ?, ?, 'AlbumImage', 'cover', ?, 'stereo', ?, ?, 'jpg', NULL)
+    RETURNING id
+  `).get(
+    artistMbid,
+    artistMbid,
+    rgMbid,
+    releaseMbid,
+    musicRoot,
+    coverAliasPath,
+    path.relative(musicRoot, coverPath),
+  ) as { id: number };
+  dbModule.db.prepare("INSERT INTO MetadataFileLibraries (metadata_file_id, library_id) VALUES (?, ?)").run(dupCoverRow.id, libraryId);
+
+  const coverWriteParams = {
+    artistId: artistMbid,
+    libraryId,
+    albumId: rgMbid,
+    filePath: coverPath,
+    libraryRoot: musicRoot,
+    fileType: "cover" as const,
+    expectedPath: coverPath,
+    librarySlot: "stereo" as const,
+    canonicalArtistMbid: artistMbid,
+    canonicalReleaseGroupMbid: rgMbid,
+    canonicalReleaseMbid: releaseMbid,
+  };
+
+  // (a) OrganizerService.prepareMediaFileWrite -> import:media-commit with existing duplicate row
+  await withFsSyncSpyInWriteGate(
+    new Set(["import:media-commit"]),
+    async (syncCalls) => {
+      resetSqliteWriteMutexStatsForTests();
+      const prepared = await (organizerModule.OrganizerService as any).prepareMediaFileWrite(coverWriteParams);
+      const fileStat = prepared?.fileStat !== undefined ? prepared.fileStat : await readLibraryFileStat(coverPath);
+      const persistInput = prepared && "preResolved" in prepared
+        ? { ...coverWriteParams, ...prepared }
+        : { ...coverWriteParams, fileStat, preResolved: prepared };
+      await dbModule.withSqliteWriteGate(() => dbModule.db.transaction(() => {
+        (organizerModule.OrganizerService as any).persistLibraryFile(persistInput);
+      })(), "import:media-commit");
+      assert.deepEqual(syncCalls, [], `Unexpected fs.*Sync inside import:media-commit (prepareMediaFileWrite): ${syncCalls.join(", ")}`);
+    },
+    holdsSqliteWriteMutex,
+    () => sqliteWriteMutexDiagnostics().heldByLabel,
+  );
+
+  const remainingCovers = dbModule.db.prepare("SELECT file_path FROM MetadataFiles WHERE artist_id = ? AND file_type = 'cover'")
+    .all(artistMbid) as Array<{ file_path: string }>;
+  assert.equal(remainingCovers.length, 1, "duplicate alias cover row must be collapsed");
+  assert.equal(remainingCovers[0].file_path, coverPath);
+
+  // (b) Sync LibraryFilesService.prepareLibraryFileUpsert -> import:media-commit with a fresh duplicate alias row
+  const secondAliasPath = `${albumDir}${path.sep}.${path.sep}.${path.sep}cover.jpg`;
+  const secondDupRow = dbModule.db.prepare(`
+    INSERT INTO MetadataFiles (
+      artist_id, canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid,
+      type, file_type, library_root, library_slot, file_path, relative_path, extension, expected_path
+    ) VALUES (?, ?, ?, ?, 'AlbumImage', 'cover', ?, 'stereo', ?, ?, 'jpg', NULL)
+    RETURNING id
+  `).get(
+    artistMbid,
+    artistMbid,
+    rgMbid,
+    releaseMbid,
+    musicRoot,
+    secondAliasPath,
+    path.relative(musicRoot, coverPath),
+  ) as { id: number };
+  dbModule.db.prepare("INSERT INTO MetadataFileLibraries (metadata_file_id, library_id) VALUES (?, ?)").run(secondDupRow.id, libraryId);
+
+  const coverStat = await readLibraryFileStat(coverPath);
+  await withFsSyncSpyInWriteGate(
+    new Set(["import:media-commit"]),
+    async (syncCalls) => {
+      const preResolved = LibraryFilesService.prepareLibraryFileUpsert({ ...coverWriteParams, removeFromUnmapped: true });
+      await dbModule.withSqliteWriteGate(() => dbModule.db.transaction(() => {
+        LibraryFilesService.upsertLibraryFile({
+          ...coverWriteParams,
+          removeFromUnmapped: true,
+          fileStat: coverStat,
+          preResolved,
+        });
+      })(), "import:media-commit");
+      assert.deepEqual(syncCalls, [], `Unexpected fs.*Sync inside import:media-commit (sync prepareLibraryFileUpsert): ${syncCalls.join(", ")}`);
+    },
+    holdsSqliteWriteMutex,
+    () => sqliteWriteMutexDiagnostics().heldByLabel,
+  );
+  assert.equal(
+    (dbModule.db.prepare("SELECT COUNT(*) AS n FROM MetadataFiles WHERE artist_id = ? AND file_type = 'cover'").get(artistMbid) as { n: number }).n,
+    1,
+  );
+});
+
+test("album track upgrade releases replaced-track extras outside SQLite write gate with zero fs.*Sync inside import:media-commit and import:replaced-track-extras", async () => {
+  const { streamingProviderManager } = await import("../providers/index.js");
+  const { getDownloadWorkspacePath } = await import("../download/download-routing.js");
+  const { RefreshAlbumService } = await import("../music/refresh-album-service.js");
+  const { holdsSqliteWriteMutex, resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
+  const { ioPermitIsHeld } = await import("../commands/disk-admission.js");
+
+  const musicRoot = path.join(tempDir, "wave26-replaced-extras-music");
+  const spatialRoot = path.join(tempDir, "wave26-replaced-extras-spatial");
+  const videoRoot = path.join(tempDir, "wave26-replaced-extras-videos");
+  fs.mkdirSync(musicRoot, { recursive: true });
+  fs.mkdirSync(spatialRoot, { recursive: true });
+  fs.mkdirSync(videoRoot, { recursive: true });
+
+  const config = configModule.readConfig();
+  Object.assign(config.path, {
+    music_path: musicRoot,
+    spatial_path: spatialRoot,
+    video_path: videoRoot,
+  });
+  Object.assign(config.metadata, {
+    save_album_cover: false,
+    save_artist_picture: false,
+    save_video_thumbnail: false,
+    save_nfo: false,
+    save_lyrics: false,
+    write_audio_tags_policy: "no",
+    embed_replaygain: false,
+  });
+  Object.assign(config.quality, {
+    embed_lyrics: false,
+    embed_cover: false,
+  });
+  configModule.writeConfig(config);
+
+  const stereoLibraryId = seedTestLibrary(dbModule.db, { name: "Wave26 Stereo Upgrade", rootPath: musicRoot });
+  const spatialLibraryId = seedTestLibrary(dbModule.db, { name: "Wave26 Spatial Upgrade", rootPath: spatialRoot });
+
+  const artistMbid = "26262626-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const rgMbid = "26262626-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const releaseMbid = "26262626-cccc-4ccc-8ccc-cccccccccccc";
+  const trackMbid = "26262626-dddd-4ddd-8ddd-dddddddddddd";
+  const recordingMbid = "26262626-eeee-4eee-8eee-eeeeeeeeeeee";
+
+  const artistMetaId = Number(dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)")
+    .run(artistMbid, "Bakermat").lastInsertRowid);
+  const albumDbId = Number(dbModule.db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, ?)")
+    .run(rgMbid, artistMbid, "The Ringmaster").lastInsertRowid);
+  const editionDbId = Number(dbModule.db.prepare(`
+    INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title, media_count, track_count)
+    VALUES (?, ?, ?, ?, ?, 1, 1)
+  `).run(releaseMbid, albumDbId, rgMbid, artistMbid, "The Ringmaster").lastInsertRowid);
+  const recordingDbId = Number(dbModule.db.prepare("INSERT INTO Recordings (mbid, title, artist_mbid, is_video) VALUES (?, ?, ?, 0)")
+    .run(recordingMbid, "Baiana", artistMbid).lastInsertRowid);
+  const trackDbId = Number(dbModule.db.prepare(`
+    INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position)
+    VALUES (?, ?, ?, ?, ?, ?, 1, 1)
+  `).run(trackMbid, editionDbId, releaseMbid, recordingDbId, recordingMbid, "Baiana").lastInsertRowid);
+
+  const providerAlbumId = "wave26-alb-1";
+  const providerTrackId = "wave26-trk-1";
+  seedAcceptedProviderTrackMatch(dbModule.db, {
+    provider: "deezer",
+    providerEditionId: providerAlbumId,
+    providerTrackId,
+    releaseMbid,
+    trackMbid,
+    quality: "LOSSLESS",
+  });
+
+  // Seed an older lower-quality track file for the same canonical release track,
+  // plus two linked LyricFiles: one exclusively owned by Stereo (different stem -> must be deleted)
+  // and one shared with Spatial (different stem -> must release Stereo association only and survive on disk).
+  const albumFolder = path.join(musicRoot, "Bakermat", "The Ringmaster");
+  fs.mkdirSync(albumFolder, { recursive: true });
+  const oldTrackPath = path.join(albumFolder, "01 - Baiana [OLD].mp3");
+  fs.writeFileSync(oldTrackPath, "old-audio");
+  const oldTrackRowId = Number((dbModule.db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, library_id, release_group_id, album_edition_id, track_id, recording_id,
+      canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid,
+      canonical_track_mbid, canonical_recording_mbid,
+      library_slot, file_path, relative_path, library_root, filename, extension, file_type, quality
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'stereo', ?, ?, ?, ?, 'mp3', 'track', 'HIGH')
+    RETURNING id
+  `).get(
+    artistMetaId,
+    stereoLibraryId,
+    albumDbId,
+    editionDbId,
+    trackDbId,
+    recordingDbId,
+    artistMbid,
+    rgMbid,
+    releaseMbid,
+    trackMbid,
+    recordingMbid,
+    oldTrackPath,
+    path.relative(musicRoot, oldTrackPath),
+    musicRoot,
+    path.basename(oldTrackPath),
+  ) as { id: number }).id);
+
+  const exclusiveOldLyric = path.join(albumFolder, "01 - Baiana [OLD].lrc");
+  fs.writeFileSync(exclusiveOldLyric, "[00:01.00]old exclusive");
+  const exclusiveLyricId = (dbModule.db.prepare(`
+    INSERT INTO LyricFiles (artist_id, track_file_id, relative_path, file_path, library_root, extension)
+    VALUES (?, ?, ?, ?, ?, 'lrc')
+    RETURNING id
+  `).get(artistMbid, oldTrackRowId, path.relative(musicRoot, exclusiveOldLyric), exclusiveOldLyric, musicRoot) as { id: number }).id;
+  dbModule.db.prepare("INSERT INTO LyricFileLibraries (lyric_file_id, library_id) VALUES (?, ?)").run(exclusiveLyricId, stereoLibraryId);
+
+  const sharedOldLyric = path.join(albumFolder, "01 - Baiana [OLD-SHARED].txt");
+  fs.writeFileSync(sharedOldLyric, "old shared");
+  const sharedLyricId = (dbModule.db.prepare(`
+    INSERT INTO LyricFiles (artist_id, track_file_id, relative_path, file_path, library_root, extension)
+    VALUES (?, ?, ?, ?, ?, 'txt')
+    RETURNING id
+  `).get(artistMbid, oldTrackRowId, path.relative(musicRoot, sharedOldLyric), sharedOldLyric, musicRoot) as { id: number }).id;
+  dbModule.db.prepare("INSERT INTO LyricFileLibraries (lyric_file_id, library_id) VALUES (?, ?)").run(sharedLyricId, stereoLibraryId);
+  dbModule.db.prepare("INSERT INTO LyricFileLibraries (lyric_file_id, library_id) VALUES (?, ?)").run(sharedLyricId, spatialLibraryId);
+
+  const staging = getDownloadWorkspacePath("album", providerAlbumId, "deezer");
+  fs.mkdirSync(staging, { recursive: true });
+  const stagedFlac = path.join(staging, `${providerTrackId}.flac`);
+  const generated = spawnSync("ffmpeg", [
+    "-v", "error", "-y",
+    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.1",
+    "-c:a", "flac",
+    stagedFlac,
+  ], { encoding: "utf8" });
+  assert.equal(generated.status, 0, generated.stderr || "ffmpeg failed to create tiny flac");
+
+  const provider = streamingProviderManager.getStreamingProvider("deezer");
+  const origGetAlbum = provider.getAlbum;
+  const origGetAlbumTracks = provider.getAlbumTracks;
+  const origRefreshMetadata = RefreshAlbumService.refreshMetadata;
+  const origRefreshTracks = RefreshAlbumService.refreshTracks;
+  RefreshAlbumService.refreshMetadata = async () => {};
+  RefreshAlbumService.refreshTracks = async () => {};
+  provider.getAlbum = async (id: string | number) => ({
+    providerId: String(id),
+    title: "The Ringmaster",
+    artist: { providerId: "bakermat-1", name: "Bakermat" },
+    trackCount: 1,
+  });
+  provider.getAlbumTracks = async () => [];
+
+  let unlinkPermitObserved: boolean | null = null;
+  let unlinkWriteGateObserved: boolean | null = null;
+  const origRmSync = fs.rmSync;
+  const origUnlinkSync = fs.unlinkSync;
+  const recordOldLyricDelete = (target: unknown) => {
+    if (path.resolve(String(target)) === path.resolve(exclusiveOldLyric)) {
+      unlinkPermitObserved = ioPermitIsHeld();
+      unlinkWriteGateObserved = holdsSqliteWriteMutex();
+    }
+  };
+  (fs as any).rmSync = (...args: any[]) => {
+    recordOldLyricDelete(args[0]);
+    return origRmSync.apply(fs, args as [fs.PathLike, fs.RmOptions?]);
+  };
+  (fs as any).unlinkSync = (...args: any[]) => {
+    recordOldLyricDelete(args[0]);
+    return origUnlinkSync.apply(fs, args as [fs.PathLike]);
+  };
+
+  try {
+    await withFsSyncSpyInWriteGate(
+      new Set(["import:media-commit", "import:replaced-track-extras"]),
+      async (syncCalls) => {
+        resetSqliteWriteMutexStatsForTests();
+        await organizerModule.OrganizerService.organizeDownload({
+          type: "album",
+          provider: "deezer",
+          providerId: providerAlbumId,
+          libraryId: stereoLibraryId,
+          slot: "stereo",
+          downloadPath: staging,
+          releaseGroupMbid: rgMbid,
+          releaseMbid,
+        });
+
+        assert.deepEqual(
+          syncCalls,
+          [],
+          `Unexpected fs.*Sync inside import write gates: ${syncCalls.join(", ")}`,
+        );
+
+        const diag = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
+        assert.ok((diag["import:media-commit"] ?? 0) >= 1, `expected import:media-commit grant, got ${JSON.stringify(diag)}`);
+        assert.equal(diag["import:replaced-track-extras"], 1, `expected 1 import:replaced-track-extras grant, got ${JSON.stringify(diag)}`);
+      },
+      holdsSqliteWriteMutex,
+      () => sqliteWriteMutexDiagnostics().heldByLabel,
+    );
+
+    assert.equal(fs.existsSync(exclusiveOldLyric), false, "exclusive replaced-track lyric must be removed from disk");
+    assert.equal(
+      dbModule.db.prepare("SELECT id FROM LyricFiles WHERE id = ?").get(exclusiveLyricId),
+      undefined,
+      "exclusive replaced-track lyric row must be deleted",
+    );
+    assert.equal(fs.existsSync(sharedOldLyric), true, "shared lyric owned by Spatial must stay on disk");
+    assert.deepEqual(
+      (dbModule.db.prepare("SELECT library_id FROM LyricFileLibraries WHERE lyric_file_id = ? ORDER BY library_id").all(sharedLyricId) as Array<{ library_id: number }>).map((r) => r.library_id),
+      [spatialLibraryId],
+      "shared lyric must retain Spatial association after Stereo release",
+    );
+    assert.equal(unlinkPermitObserved, true, "physical removal of replaced-track extra must hold HDD I/O permit");
+    assert.equal(unlinkWriteGateObserved, false, "physical removal of replaced-track extra must run outside SQLite write gate");
+  } finally {
+    fs.rmSync = origRmSync;
+    fs.unlinkSync = origUnlinkSync;
+    provider.getAlbum = origGetAlbum;
+    provider.getAlbumTracks = origGetAlbumTracks;
+    RefreshAlbumService.refreshMetadata = origRefreshMetadata;
+    RefreshAlbumService.refreshTracks = origRefreshTracks;
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
 });

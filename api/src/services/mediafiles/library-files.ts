@@ -1,5 +1,8 @@
 import {
+  getMediaCoverFolder,
   linkCachedMediaCoverSidecar,
+  normalizeMediaCoverEntityId,
+  normalizeMediaCoverType,
   prepareMediaCoverSidecarLinks,
   type MediaCoverEntity,
   type PreloadedMediaCoverSidecarLinks,
@@ -502,6 +505,7 @@ export type PreparedLibraryFileUpsert = {
   artistMetadataId: number;
   canonicalIdentity: LibraryFileIdentity;
   matchingLibraries: Array<{ id: number; name: string; root_path: string }>;
+  ownershipRoot: string;
   existingPathRow: ExistingLibraryFileIdentity | null;
   catalogIds: {
     release_group_id: number | null;
@@ -511,6 +515,19 @@ export type PreparedLibraryFileUpsert = {
   };
   sourceProviderItemId: number | null;
   sourceProviderItemIdResolved: boolean;
+  preloadedCoverLinks?: PreloadedMediaCoverSidecarLinks;
+  existingPaths?: Map<string, boolean>;
+  resolvedPaths?: Map<string, string>;
+  expectedPaths?: Map<number, string | null>;
+};
+
+export type PreparedLibraryFileWrite = {
+  fileStat: LibraryFileStat | null;
+  preloadedCoverLinks?: PreloadedMediaCoverSidecarLinks;
+  existingPaths: Map<string, boolean>;
+  resolvedPaths: Map<string, string>;
+  expectedPaths: Map<number, string | null>;
+  preResolved: PreparedLibraryFileUpsert;
 };
 
 export type LibraryFileUpsertParams = {
@@ -2106,7 +2123,7 @@ export class LibraryFilesService {
     return `${options.filePath}\0${options.libraryRoot ?? ""}\0${options.relativePath ?? ""}`;
   }
 
-  private static async resolveStoredLibraryPathAsync(options: {
+  static async resolveStoredLibraryPathAsync(options: {
     filePath: string;
     libraryRoot?: string | null;
     relativePath?: string | null;
@@ -2214,13 +2231,17 @@ export class LibraryFilesService {
         }
       }
       pathsToWarm.add(resolved);
+      pathsToWarm.add(resolved.normalize("NFC"));
       pathsToWarm.add(path.dirname(resolved));
       pathsToWarm.add(row.file_path);
+      pathsToWarm.add(row.file_path.normalize("NFC"));
+      pathsToWarm.add(path.dirname(row.file_path));
       if (!expectedPaths.has(row.id)) {
         const expectedPath = row.expected_path || this.computeExpectedPath(row).expectedPath || null;
         expectedPaths.set(row.id, expectedPath);
         if (expectedPath) {
           pathsToWarm.add(expectedPath);
+          pathsToWarm.add(expectedPath.normalize("NFC"));
           pathsToWarm.add(path.dirname(expectedPath));
         }
       }
@@ -2247,53 +2268,14 @@ export class LibraryFilesService {
     });
   }
 
-  static async prepareTrackedAssetWrite(
-    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths">,
-  ): Promise<{
-    fileStat: LibraryFileStat | null;
-    preloadedCoverLinks?: PreloadedMediaCoverSidecarLinks;
-    existingPaths: Map<string, boolean>;
-    resolvedPaths: Map<string, string>;
-    expectedPaths: Map<number, string | null>;
+  private static collectTrackedAssetCoverTargets(
+    params: Pick<LibraryFileUpsertParams, "fileType" | "filePath">,
+    canonicalIdentity: LibraryFileIdentity,
+  ): Array<{
+    entityId: string | number | null | undefined;
+    coverEntity: MediaCoverEntity;
+    coverTypes?: string[];
   }> {
-    const fileStat = await readLibraryFileStat(params.filePath);
-    const rawRelativePath = path.relative(params.libraryRoot, params.filePath);
-    const storedRelativePath = rawRelativePath || path.basename(params.filePath);
-    const selfResolution = fileStat !== null
-      ? { resolvedPath: params.filePath, exists: true }
-      : await this.resolveStoredLibraryPathAsync({
-        filePath: params.filePath,
-        libraryRoot: params.libraryRoot,
-        relativePath: storedRelativePath,
-      });
-    const existingPaths = new Map<string, boolean>([
-      [params.filePath, fileStat !== null],
-      [selfResolution.resolvedPath, selfResolution.exists],
-    ]);
-    const resolvedPaths = new Map<string, string>([
-      [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: rawRelativePath }), selfResolution.resolvedPath],
-      [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: storedRelativePath }), selfResolution.resolvedPath],
-    ]);
-    const expectedPaths = new Map<number, string | null>();
-    const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath) ?? params.libraryRoot;
-    const libraryRoots = (db.prepare("SELECT root_path FROM Libraries").pluck().all() as Array<string | null>)
-      .filter((root): root is string => Boolean(root));
-    const pathsToWarm = new Set<string>([
-      params.libraryRoot,
-      ownershipRoot,
-      params.filePath,
-      path.dirname(params.filePath),
-      selfResolution.resolvedPath,
-      path.dirname(selfResolution.resolvedPath),
-      ...(params.expectedPath ? [params.expectedPath, path.dirname(params.expectedPath)] : []),
-      ...libraryRoots,
-    ]);
-    if (!this.isTrackedAssetFileType(params.fileType)) {
-      await warmCaseSensitivityCache(pathsToWarm);
-      return { fileStat, existingPaths, resolvedPaths, expectedPaths };
-    }
-
-    const canonicalIdentity = resolveLibraryFileIdentity(params);
     const coverTargets: Array<{
       entityId: string | number | null | undefined;
       coverEntity: MediaCoverEntity;
@@ -2332,31 +2314,112 @@ export class LibraryFilesService {
         coverTargets.push({ entityId: video.id, coverEntity: "Video" });
       }
     }
+    return coverTargets;
+  }
 
-    const preloadedCoverLinks = coverTargets.length > 0
-      ? await prepareMediaCoverSidecarLinks(coverTargets)
-      : undefined;
+  private static prepareMediaCoverSidecarLinksSync(
+    targets: Array<{
+      entityId: string | number | null | undefined;
+      coverEntity: MediaCoverEntity;
+      coverTypes?: string[];
+    }>,
+  ): PreloadedMediaCoverSidecarLinks {
+    const preloaded: PreloadedMediaCoverSidecarLinks = new Map();
+    const selectLinks = db.prepare(`
+      SELECT file_path AS path, content_hash AS hash, metadata_file_id AS metadataFileId
+      FROM ArtworkLibraryLinks
+      WHERE cover_entity = ? AND entity_id = ? AND cover_type = ?
+    `);
 
-    const tableName = isLyricExtraFileType(params.fileType) ? "LyricFiles"
-      : isMetadataExtraFileType(params.fileType) ? "MetadataFiles" : "ExtraFiles";
-    const identity = this.getSidecarIdentity(tableName, {
-      artistId: params.artistId,
-      albumId: params.albumId || null,
-      mediaId: params.mediaId || null,
-      fileType: params.fileType,
-      libraryRoot: params.libraryRoot,
-      librarySlot: canonicalIdentity.librarySlot,
-      provider: canonicalIdentity.provider,
-      providerEntityType: canonicalIdentity.providerEntityType,
-      providerId: canonicalIdentity.providerId,
-    });
-    if (identity) {
-      const siblingRows = this.selectTrackedAssetIdentityRows(tableName, identity);
-      await this.prestatTrackedAssetRows(siblingRows, existingPaths, resolvedPaths, expectedPaths, pathsToWarm);
+    for (const target of targets) {
+      const entityId = normalizeMediaCoverEntityId(target.entityId);
+      if (!entityId) continue;
+      const folder = getMediaCoverFolder(entityId, target.coverEntity);
+      for (const rawCoverType of target.coverTypes ?? ["cover"]) {
+        const coverType = normalizeMediaCoverType(rawCoverType);
+        const key = `${target.coverEntity}:${entityId}:${coverType}`;
+        if (preloaded.has(key)) continue;
+        const stored = selectLinks.all(target.coverEntity, entityId, coverType) as Array<{
+          path: string;
+          hash: string;
+          metadataFileId?: number | null;
+        }>;
+        if (stored.length > 0) {
+          preloaded.set(key, {
+            source: "db",
+            sidecars: stored.map((row) => ({
+              path: row.path,
+              hash: row.hash,
+              metadataFileId: row.metadataFileId ?? undefined,
+            })),
+          });
+          continue;
+        }
+        const manifestFile = path.join(folder, `.${coverType}.library.json`);
+        let legacySidecars: Array<{ path: string; hash: string; metadataFileId?: number }> = [];
+        try {
+          const raw = fs.readFileSync(manifestFile, "utf8");
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed?.sidecars)) {
+            legacySidecars = parsed.sidecars.filter((item: any) =>
+              typeof item?.path === "string"
+              && typeof item?.hash === "string"
+              && /^[a-f0-9]{64}$/.test(item.hash),
+            );
+          }
+        } catch {
+          legacySidecars = [];
+        }
+        preloaded.set(key, { source: "legacy", sidecars: legacySidecars });
+      }
     }
 
-    await warmCaseSensitivityCache(pathsToWarm);
-    return { fileStat, preloadedCoverLinks, existingPaths, resolvedPaths, expectedPaths };
+    return preloaded;
+  }
+
+  private static prestatTrackedAssetRowsSync(
+    rows: ReadonlyArray<TrackedAssetRow>,
+    existingPaths: Map<string, boolean>,
+    resolvedPaths: Map<string, string>,
+    expectedPaths: Map<number, string | null>,
+  ): void {
+    for (const row of rows) {
+      const cacheKey = this.trackedAssetPathKey({
+        filePath: row.file_path,
+        libraryRoot: row.library_root,
+        relativePath: row.relative_path,
+      });
+      let resolved = resolvedPaths.get(cacheKey);
+      if (resolved === undefined) {
+        resolved = resolveStoredLibraryPath({
+          filePath: row.file_path,
+          libraryRoot: row.library_root,
+          relativePath: row.relative_path,
+        });
+        const exists = fs.existsSync(resolved);
+        resolvedPaths.set(cacheKey, resolved);
+        existingPaths.set(resolved, exists);
+        if (resolved !== row.file_path) {
+          existingPaths.set(row.file_path, false);
+        }
+      }
+      if (!expectedPaths.has(row.id)) {
+        const expectedPath = row.expected_path || this.computeExpectedPath(row).expectedPath || null;
+        expectedPaths.set(row.id, expectedPath);
+      }
+      if (process.platform !== "win32") {
+        const expectedPath = expectedPaths.get(row.id);
+        for (const candidate of [resolved, resolved.normalize("NFC"), row.file_path, row.file_path.normalize("NFC"), expectedPath, expectedPath?.normalize("NFC")]) {
+          if (candidate) isCaseInsensitivePath(candidate);
+        }
+      }
+    }
+  }
+
+  static async prepareTrackedAssetWrite(
+    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">,
+  ): Promise<PreparedLibraryFileWrite> {
+    return this.prepareLibraryFileUpsertAsync(params);
   }
 
   private static findMatchingLibraries(libraryRoot: string): Array<{ id: number; name: string; root_path: string }> {
@@ -2394,12 +2457,8 @@ export class LibraryFilesService {
     ) as PreparedLibraryFileUpsert["catalogIds"];
   }
 
-  /**
-   * Resolve catalog, library, existing-path, and source-provider lookups
-   * outside any SQLite write gate so `upsertLibraryFile` can commit pure writes.
-   */
-  static prepareLibraryFileUpsert(
-    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "preResolved">,
+  private static resolveLibraryFileUpsertDbFields(
+    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">,
   ): PreparedLibraryFileUpsert {
     if (!String(params.artistId || "").trim()) {
       throw new Error(`Cannot persist ${params.filePath}: artist id is required`);
@@ -2407,11 +2466,13 @@ export class LibraryFilesService {
     const artistMetadataId = requireArtistMetadataId(params.artistId);
     const canonicalIdentity = resolveLibraryFileIdentity(params);
     const matchingLibraries = this.findMatchingLibraries(params.libraryRoot);
+    const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath) ?? params.libraryRoot;
     if (this.isTrackedAssetFileType(params.fileType)) {
       return {
         artistMetadataId,
         canonicalIdentity,
         matchingLibraries,
+        ownershipRoot,
         existingPathRow: null,
         catalogIds: {
           release_group_id: null,
@@ -2439,6 +2500,7 @@ export class LibraryFilesService {
       artistMetadataId,
       canonicalIdentity,
       matchingLibraries,
+      ownershipRoot,
       existingPathRow,
       catalogIds,
       sourceProviderItemId,
@@ -2446,8 +2508,171 @@ export class LibraryFilesService {
     };
   }
 
+  /**
+   * Async preparation outside any SQLite write gate: reads `fileStat`, resolves
+   * DB lookups, pre-stats sibling tracked-asset rows + `expectedPaths`, preloads
+   * cover links, and warms the case-sensitivity cache so `upsertLibraryFile`
+   * executes zero `fs.*Sync` calls while holding the write lock.
+   */
+  static async prepareLibraryFileUpsertAsync(
+    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">,
+  ): Promise<PreparedLibraryFileWrite> {
+    const dbPrepared = this.resolveLibraryFileUpsertDbFields(params);
+    const fileStat = await readLibraryFileStat(params.filePath);
+    const rawRelativePath = path.relative(params.libraryRoot, params.filePath);
+    const storedRelativePath = rawRelativePath || path.basename(params.filePath);
+    const selfResolution = fileStat !== null
+      ? { resolvedPath: params.filePath, exists: true }
+      : await this.resolveStoredLibraryPathAsync({
+        filePath: params.filePath,
+        libraryRoot: params.libraryRoot,
+        relativePath: storedRelativePath,
+      });
+    const existingPaths = new Map<string, boolean>([
+      [params.filePath, fileStat !== null],
+      [selfResolution.resolvedPath, selfResolution.exists],
+    ]);
+    const resolvedPaths = new Map<string, string>([
+      [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: rawRelativePath }), selfResolution.resolvedPath],
+      [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: storedRelativePath }), selfResolution.resolvedPath],
+    ]);
+    const expectedPaths = new Map<number, string | null>();
+    const libraryRoots = (db.prepare("SELECT root_path FROM Libraries").pluck().all() as Array<string | null>)
+      .filter((root): root is string => Boolean(root));
+    const pathsToWarm = new Set<string>([
+      params.libraryRoot,
+      dbPrepared.ownershipRoot,
+      params.filePath,
+      params.filePath.normalize("NFC"),
+      path.dirname(params.filePath),
+      selfResolution.resolvedPath,
+      selfResolution.resolvedPath.normalize("NFC"),
+      path.dirname(selfResolution.resolvedPath),
+      ...(params.expectedPath ? [params.expectedPath, params.expectedPath.normalize("NFC"), path.dirname(params.expectedPath)] : []),
+      ...(dbPrepared.existingPathRow ? [dbPrepared.existingPathRow.file_path, dbPrepared.existingPathRow.file_path.normalize("NFC"), path.dirname(dbPrepared.existingPathRow.file_path)] : []),
+      ...libraryRoots,
+    ]);
+
+    let preloadedCoverLinks: PreloadedMediaCoverSidecarLinks | undefined;
+    if (this.isTrackedAssetFileType(params.fileType)) {
+      const coverTargets = this.collectTrackedAssetCoverTargets(params, dbPrepared.canonicalIdentity);
+      preloadedCoverLinks = coverTargets.length > 0
+        ? await prepareMediaCoverSidecarLinks(coverTargets)
+        : undefined;
+
+      const tableName = isLyricExtraFileType(params.fileType) ? "LyricFiles"
+        : isMetadataExtraFileType(params.fileType) ? "MetadataFiles" : "ExtraFiles";
+      const identity = this.getSidecarIdentity(tableName, {
+        artistId: params.artistId,
+        albumId: params.albumId || null,
+        mediaId: params.mediaId || null,
+        fileType: params.fileType,
+        libraryRoot: params.libraryRoot,
+        librarySlot: dbPrepared.canonicalIdentity.librarySlot,
+        provider: dbPrepared.canonicalIdentity.provider,
+        providerEntityType: dbPrepared.canonicalIdentity.providerEntityType,
+        providerId: dbPrepared.canonicalIdentity.providerId,
+      });
+      if (identity) {
+        const siblingRows = this.selectTrackedAssetIdentityRows(tableName, identity);
+        await this.prestatTrackedAssetRows(siblingRows, existingPaths, resolvedPaths, expectedPaths, pathsToWarm);
+      }
+    }
+
+    await warmCaseSensitivityCache(pathsToWarm);
+    const preResolved: PreparedLibraryFileUpsert = {
+      ...dbPrepared,
+      preloadedCoverLinks,
+      existingPaths,
+      resolvedPaths,
+      expectedPaths,
+    };
+    return { fileStat, preloadedCoverLinks, existingPaths, resolvedPaths, expectedPaths, preResolved };
+  }
+
+  /**
+   * Resolve catalog, library, existing-path, tracked-asset sibling pre-stats,
+   * and source-provider lookups outside any SQLite write gate so
+   * `upsertLibraryFile` can commit pure writes with zero `fs.*Sync` inside the gate.
+   */
+  static prepareLibraryFileUpsert(
+    params: Omit<LibraryFileUpsertParams, "fileStat" | "preloadedCoverLinks" | "existingPaths" | "resolvedPaths" | "expectedPaths" | "preResolved">,
+  ): PreparedLibraryFileUpsert {
+    const dbPrepared = this.resolveLibraryFileUpsertDbFields(params);
+    if (process.platform !== "win32") {
+      for (const candidate of [
+        params.libraryRoot,
+        dbPrepared.ownershipRoot,
+        params.filePath,
+        params.filePath.normalize("NFC"),
+        params.expectedPath,
+        params.expectedPath?.normalize("NFC"),
+        dbPrepared.existingPathRow?.file_path,
+        dbPrepared.existingPathRow?.file_path.normalize("NFC"),
+      ]) {
+        if (candidate) isCaseInsensitivePath(candidate);
+      }
+    }
+    if (!this.isTrackedAssetFileType(params.fileType)) {
+      return dbPrepared;
+    }
+
+    const rawRelativePath = path.relative(params.libraryRoot, params.filePath);
+    const storedRelativePath = rawRelativePath || path.basename(params.filePath);
+    const directExists = fs.existsSync(params.filePath);
+    const resolvedSelfPath = directExists
+      ? params.filePath
+      : resolveStoredLibraryPath({
+        filePath: params.filePath,
+        libraryRoot: params.libraryRoot,
+        relativePath: storedRelativePath,
+      });
+    const resolvedSelfExists = directExists || fs.existsSync(resolvedSelfPath);
+    const existingPaths = new Map<string, boolean>([
+      [params.filePath, directExists],
+      [resolvedSelfPath, resolvedSelfExists],
+    ]);
+    const resolvedPaths = new Map<string, string>([
+      [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: rawRelativePath }), resolvedSelfPath],
+      [this.trackedAssetPathKey({ filePath: params.filePath, libraryRoot: params.libraryRoot, relativePath: storedRelativePath }), resolvedSelfPath],
+    ]);
+    const expectedPaths = new Map<number, string | null>();
+    const coverTargets = this.collectTrackedAssetCoverTargets(params, dbPrepared.canonicalIdentity);
+    const preloadedCoverLinks = coverTargets.length > 0
+      ? this.prepareMediaCoverSidecarLinksSync(coverTargets)
+      : undefined;
+
+    const tableName = isLyricExtraFileType(params.fileType) ? "LyricFiles"
+      : isMetadataExtraFileType(params.fileType) ? "MetadataFiles" : "ExtraFiles";
+    const identity = this.getSidecarIdentity(tableName, {
+      artistId: params.artistId,
+      albumId: params.albumId || null,
+      mediaId: params.mediaId || null,
+      fileType: params.fileType,
+      libraryRoot: params.libraryRoot,
+      librarySlot: dbPrepared.canonicalIdentity.librarySlot,
+      provider: dbPrepared.canonicalIdentity.provider,
+      providerEntityType: dbPrepared.canonicalIdentity.providerEntityType,
+      providerId: dbPrepared.canonicalIdentity.providerId,
+    });
+    if (identity) {
+      const siblingRows = this.selectTrackedAssetIdentityRows(tableName, identity);
+      this.prestatTrackedAssetRowsSync(siblingRows, existingPaths, resolvedPaths, expectedPaths);
+    }
+
+    return {
+      ...dbPrepared,
+      preloadedCoverLinks,
+      existingPaths,
+      resolvedPaths,
+      expectedPaths,
+    };
+  }
+
   static upsertLibraryFile(params: LibraryFileUpsertParams) {
-    const ownershipRoot = resolveLibraryRootPath(params.libraryRoot, params.filePath)
+    const preResolved = params.preResolved;
+    const ownershipRoot = preResolved?.ownershipRoot
+      ?? resolveLibraryRootPath(params.libraryRoot, params.filePath)
       ?? params.libraryRoot;
     if (!resolvedPathIsInsideRoot(params.filePath, ownershipRoot)) {
       throw new Error(
@@ -2465,7 +2690,6 @@ export class LibraryFilesService {
     if (!String(params.artistId || "").trim()) {
       throw new Error(`Cannot persist ${params.filePath}: artist id is required`);
     }
-    const preResolved = params.preResolved;
     const artistMetadataId = preResolved?.artistMetadataId ?? requireArtistMetadataId(params.artistId);
 
     const relativePath = path.relative(params.libraryRoot, params.filePath);
@@ -2521,20 +2745,21 @@ export class LibraryFilesService {
 
       this.upsertExtraFileRecord(params, canonicalIdentity, libraryId);
       const insertedId = ExtraFileService.findIdByPath(tableName, params.filePath) || 0;
+      const preloadedCoverLinks = params.preloadedCoverLinks ?? preResolved?.preloadedCoverLinks;
       if (params.fileType === "cover" && insertedId > 0) {
-        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalReleaseGroupMbid, coverEntity: "Album", outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: params.preloadedCoverLinks });
-        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalReleaseMbid, coverEntity: "Edition", outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: params.preloadedCoverLinks });
+        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalReleaseGroupMbid, coverEntity: "Album", outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: preloadedCoverLinks });
+        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalReleaseMbid, coverEntity: "Edition", outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: preloadedCoverLinks });
         if (!canonicalIdentity.canonicalReleaseGroupMbid && !canonicalIdentity.canonicalReleaseMbid) {
-          linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalArtistMbid, coverEntity: "Artist", coverTypes: ["poster", "headshot"], outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: params.preloadedCoverLinks });
+          linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalArtistMbid, coverEntity: "Artist", coverTypes: ["poster", "headshot"], outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: preloadedCoverLinks });
         }
       }
       if (params.fileType === "artwork" && insertedId > 0 && path.basename(params.filePath) === ARTIST_BACKGROUND_NAME
         && !canonicalIdentity.canonicalReleaseGroupMbid && !canonicalIdentity.canonicalReleaseMbid) {
-        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalArtistMbid, coverEntity: "Artist", coverTypes: ["fanart"], outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: params.preloadedCoverLinks });
+        linkCachedMediaCoverSidecar({ entityId: canonicalIdentity.canonicalArtistMbid, coverEntity: "Artist", coverTypes: ["fanart"], outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: preloadedCoverLinks });
       }
       if (params.fileType === "video_thumbnail" && insertedId > 0 && canonicalIdentity.canonicalRecordingMbid) {
         const video = db.prepare("SELECT id FROM Recordings WHERE mbid = ? AND is_video = 1").get(canonicalIdentity.canonicalRecordingMbid) as { id: number } | undefined;
-        if (video) linkCachedMediaCoverSidecar({ entityId: video.id, coverEntity: "Video", outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: params.preloadedCoverLinks });
+        if (video) linkCachedMediaCoverSidecar({ entityId: video.id, coverEntity: "Video", outputPath: params.filePath, metadataFileId: insertedId, preloadedLinks: preloadedCoverLinks });
       }
 
       if (params.removeFromUnmapped !== false) {
@@ -2542,7 +2767,10 @@ export class LibraryFilesService {
       }
 
       const existingPaths = params.existingPaths
+        ?? preResolved?.existingPaths
         ?? new Map<string, boolean>([[params.filePath, params.fileStat !== null]]);
+      const resolvedPaths = params.resolvedPaths ?? preResolved?.resolvedPaths;
+      const expectedPaths = params.expectedPaths ?? preResolved?.expectedPaths;
       this.enforceTrackedAssetIdentity({
         artistId: params.artistId,
         albumId: params.albumId || null,
@@ -2554,8 +2782,8 @@ export class LibraryFilesService {
         providerEntityType: canonicalIdentity.providerEntityType,
         providerId: canonicalIdentity.providerId,
         existingPaths,
-        resolvedPaths: params.resolvedPaths,
-        expectedPaths: params.expectedPaths,
+        resolvedPaths,
+        expectedPaths,
       });
 
       if (!existingSidecarRow) {
@@ -2620,194 +2848,6 @@ export class LibraryFilesService {
     // A provider resource can be downloaded into several edition folders.
     // Physical file identity is the unique path, not its source provider ID.
     // Retiring or moving an existing file requires an explicit file operation.
-
-    if (this.isTrackedAssetFileType(params.fileType)) {
-      const existingTrackedAssetId = this.findTrackedAssetRecordId({
-        artistId: params.artistId,
-        albumId: params.albumId || null,
-        mediaId: params.mediaId || null,
-        fileType: params.fileType,
-        libraryRoot: params.libraryRoot,
-        preferredPath: params.filePath,
-        librarySlot: canonicalIdentity.librarySlot,
-        provider: canonicalIdentity.provider,
-        providerEntityType: canonicalIdentity.providerEntityType,
-        providerId: canonicalIdentity.providerId,
-      });
-
-      if (existingTrackedAssetId !== null) {
-        const existingTrackedAsset = db.prepare(`
-          SELECT id, artist_metadata_id, NULL AS album_id, provider_id AS media_id, file_path, relative_path, library_root, file_type, quality
-          FROM TrackFiles
-          WHERE id = ?
-          LIMIT 1
-        `).get(existingTrackedAssetId) as ExistingLibraryFileIdentity | undefined;
-        const rowToUpdate = existingPathRow && existingPathRow.id !== existingTrackedAssetId
-          ? existingPathRow
-          : existingTrackedAsset;
-
-        if (!rowToUpdate) {
-          return existingTrackedAssetId;
-        }
-
-        if (rowToUpdate.id !== existingTrackedAssetId) {
-          db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(existingTrackedAssetId);
-        }
-
-        db.prepare(`
-          UPDATE TrackFiles
-          SET artist_metadata_id = ?,
-              release_group_id = COALESCE(?, release_group_id),
-              album_edition_id = COALESCE(?, album_edition_id),
-              track_id = COALESCE(?, track_id),
-              recording_id = COALESCE(?, recording_id),
-              canonical_artist_mbid = COALESCE(?, canonical_artist_mbid),
-              canonical_release_group_mbid = COALESCE(?, canonical_release_group_mbid),
-              canonical_release_mbid = COALESCE(?, canonical_release_mbid),
-              canonical_track_mbid = COALESCE(?, canonical_track_mbid),
-              canonical_recording_mbid = COALESCE(?, canonical_recording_mbid),
-              provider = COALESCE(?, provider),
-              provider_entity_type = COALESCE(?, provider_entity_type),
-              provider_id = COALESCE(?, provider_id),
-              library_slot = COALESCE(?, library_slot),
-              file_path = ?,
-              relative_path = ?,
-              library_root = ?,
-              filename = ?,
-              extension = ?,
-              file_size = ?,
-              file_type = ?,
-              quality = ?,
-              naming_template = COALESCE(?, naming_template),
-              expected_path = ?,
-              needs_rename = CASE WHEN ? IS NOT NULL AND ? != ? THEN 1 ELSE 0 END,
-              modified_at = ?,
-              verified_at = CURRENT_TIMESTAMP,
-              bit_depth = COALESCE(?, bit_depth),
-              sample_rate = COALESCE(?, sample_rate),
-              bitrate = COALESCE(?, bitrate),
-              codec = COALESCE(?, codec),
-              video_codec = COALESCE(?, video_codec),
-              channels = COALESCE(?, channels),
-              width = COALESCE(?, width),
-              height = COALESCE(?, height),
-              duration = COALESCE(?, duration),
-              fingerprint = COALESCE(?, fingerprint),
-              file_hash = COALESCE(?, file_hash),
-              replaygain_track_gain = COALESCE(?, replaygain_track_gain),
-              replaygain_track_peak = COALESCE(?, replaygain_track_peak),
-              replaygain_album_gain = COALESCE(?, replaygain_album_gain),
-              replaygain_album_peak = COALESCE(?, replaygain_album_peak),
-              flac_level8_checked = COALESCE(?, flac_level8_checked),
-              -- Import replaces bytes when the size changes, or when the same
-              -- path has a new mtime. A rename keeps the size and the path's
-              -- mtime, so the managed-tag fingerprint stays valid.
-              managed_tag_fingerprint = COALESCE(?, CASE
-                WHEN file_size IS NOT NULL AND ? IS NOT NULL AND file_size != ? THEN NULL
-                WHEN file_path = ? AND modified_at IS NOT NULL AND ? IS NOT NULL AND modified_at != ? THEN NULL
-                ELSE managed_tag_fingerprint
-              END)
-          WHERE id = ?
-        `).run(
-          artistMetadataId,
-          catalogIds.release_group_id,
-          catalogIds.album_edition_id,
-          catalogIds.track_id,
-          catalogIds.recording_id,
-          canonicalIdentity.canonicalArtistMbid,
-          canonicalIdentity.canonicalReleaseGroupMbid,
-          canonicalIdentity.canonicalReleaseMbid,
-          canonicalIdentity.canonicalTrackMbid,
-          canonicalIdentity.canonicalRecordingMbid,
-          canonicalIdentity.provider,
-          canonicalIdentity.providerEntityType,
-          canonicalIdentity.providerId,
-          canonicalIdentity.librarySlot,
-          params.filePath,
-          relativePath,
-          params.libraryRoot,
-          filename,
-          extension,
-          fileSize,
-          params.fileType,
-          params.quality || null,
-          params.namingTemplate || null,
-          expectedPath,
-          expectedPath,
-          expectedPath,
-          params.filePath,
-          modifiedAt,
-          params.bitDepth || null,
-          params.sampleRate || null,
-          params.bitrate || null,
-          params.codec || null,
-          params.videoCodec || null,
-          params.channels || null,
-          params.width || null,
-          params.height || null,
-          params.duration || null,
-          params.fingerprint || null,
-          params.fileHash ?? null,
-          params.replaygainTrackGain ?? null,
-          params.replaygainTrackPeak ?? null,
-          params.replaygainAlbumGain ?? null,
-          params.replaygainAlbumPeak ?? null,
-          params.flacLevel8Checked ?? null,
-          params.managedTagFingerprint ?? null,
-          fileSize,
-          fileSize,
-          params.filePath,
-          modifiedAt,
-          modifiedAt,
-          rowToUpdate.id,
-        );
-
-        if (params.removeFromUnmapped !== false) {
-          db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(params.filePath);
-        }
-
-        this.enforceTrackedAssetIdentity({
-          artistId: params.artistId,
-          albumId: params.albumId || null,
-          mediaId: params.mediaId || null,
-          fileType: params.fileType,
-          libraryRoot: params.libraryRoot,
-          librarySlot: canonicalIdentity.librarySlot,
-          provider: canonicalIdentity.provider,
-          providerEntityType: canonicalIdentity.providerEntityType,
-          providerId: canonicalIdentity.providerId,
-        });
-
-        if (
-          rowToUpdate
-          && hasMeaningfulLibraryFileChange(rowToUpdate, {
-            artistId: params.artistId,
-            albumId: params.albumId || null,
-            mediaId: params.mediaId || null,
-            filePath: params.filePath,
-            relativePath,
-            libraryRoot: params.libraryRoot,
-            fileType: params.fileType,
-            quality: params.quality || null,
-          })
-        ) {
-          this.emitFileUpgraded({
-            libraryFileId: rowToUpdate.id,
-            artistId: params.artistId,
-            albumId: params.albumId || null,
-            mediaId: params.mediaId || null,
-            fileType: params.fileType,
-            filePath: params.filePath,
-            libraryRoot: params.libraryRoot,
-            quality: params.quality || null,
-            previousPath: rowToUpdate.file_path,
-            previousQuality: rowToUpdate.quality || null,
-          });
-        }
-
-        return rowToUpdate.id;
-      }
-    }
 
     const explicitSource = normalizeSourceProvider(params.sourceProvider) || null;
     const sourceProvider = explicitSource ?? "unknown";
@@ -3019,20 +3059,6 @@ export class LibraryFilesService {
 
     if (params.removeFromUnmapped !== false) {
       db.prepare("DELETE FROM UnmappedFiles WHERE file_path = ?").run(params.filePath);
-    }
-
-    if (this.isTrackedAssetFileType(params.fileType)) {
-      this.enforceTrackedAssetIdentity({
-        artistId: params.artistId,
-        albumId: params.albumId || null,
-        mediaId: params.mediaId || null,
-        fileType: params.fileType,
-        libraryRoot: params.libraryRoot,
-        librarySlot: canonicalIdentity.librarySlot,
-        provider: canonicalIdentity.provider,
-        providerEntityType: canonicalIdentity.providerEntityType,
-        providerId: canonicalIdentity.providerId,
-      });
     }
 
     if (!existingPathRow) {

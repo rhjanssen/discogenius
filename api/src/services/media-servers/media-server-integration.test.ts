@@ -751,6 +751,18 @@ test("the comparison is a command, and the settings show how it went", async () 
     status: "done",
     message: "Compared 0 albums.",
     repairableCount: 0,
+    report: {
+      albums: 0,
+      split: [],
+      splitTotal: 0,
+      misidentified: [],
+      misidentifiedTotal: 0,
+      mixed: [],
+      mixedTotal: 0,
+      fixed: 0,
+      errors: [],
+      errorsTotal: 0,
+    },
   });
 });
 
@@ -1461,12 +1473,134 @@ test("lastPlaylistSync matches ref_id='all' automatic syncs and lastComparison p
   assert.equal(comparison.status, "done");
   assert.equal(comparison.repairableCount, 3);
 
-  // Legacy row without repairableCount keeps repairableCount undefined.
+  // Legacy row without repairableCount keeps repairableCount and report undefined.
   const legacyId = CommandQueueManager.push("ReconcileMediaServers", { server: "jellyfin", fix: false, description: "Compared 2 albums." }, "jellyfin");
   CommandQueueManager.complete(legacyId);
   const legacy = parseMediaServerComparisonContract(lastComparison("jellyfin"));
   assert.equal(legacy.status, "done");
   assert.equal(legacy.repairableCount, undefined);
+  assert.equal(legacy.report, undefined);
+});
+
+test("handleReconcileMediaServers persists structured comparisonReport capped at 200 per bucket with exact totals", async () => {
+  await seedLibrary();
+  const { lastComparison } = await import("./media-server-check.js");
+  const { CommandQueueManager } = await import("../commands/command-queue-manager.js");
+  const { handleReconcileMediaServers } = await import("../commands/handlers/maintenance-handlers.js");
+  const { parseMediaServerComparisonContract } = await import("../../contracts/config.js");
+
+  database.db.prepare("DELETE FROM Commands WHERE name = 'ReconcileMediaServers'").run();
+
+  // Split artist + split album + misidentified album + mixed album + repair error on fix.
+  plexArtists = [
+    plexItem("101", "Dire Straits", "local://1"),
+    plexItem("102", "Dire Straits", "plex://artist/a", DIRE),
+  ];
+  plexAlbums = [
+    plexItem("201", "Making Movies", "local://2"),
+    plexItem("202", "Making Movies", "local://3"),
+    plexItem("203", "Making Movies (Combined)", "local://4"),
+  ];
+  plexTracks = [
+    plexTrack("101", "201", "Dire/Standard/1.flac"),
+    plexTrack("102", "202", "Dire/Standard/2.flac"),
+    plexTrack("102", "202", "Dire/Standard/3.flac"),
+    plexTrack("102", "203", "Dire/Standard/1.flac"),
+    plexTrack("102", "203", "Dire/Deluxe/1.flac"),
+  ];
+  failingPlexRequest = "/library/metadata/202/match";
+
+  const cmdId = CommandQueueManager.push("ReconcileMediaServers", { server: "plex", fix: true }, "plex");
+  await handleReconcileMediaServers(CommandQueueManager.get(cmdId) as any, {
+    updateCommandDescription: (job: { id: number }, { description }: { description?: string }) =>
+      CommandQueueManager.updateState(job.id, { payloadPatch: { description } }),
+    yieldToEventLoop: async () => {},
+  } as any);
+  CommandQueueManager.complete(cmdId);
+
+  const comparison = parseMediaServerComparisonContract(lastComparison("plex"));
+  assert.equal(comparison.status, "done");
+  assert.equal(comparison.repairableCount, 3);
+  assert.ok(comparison.report, "completed comparison must expose structured report");
+  assert.equal(comparison.report.albums, 3);
+  assert.deepEqual(comparison.report.split, [
+    { kind: "artist", title: "Dire Straits" },
+    { kind: "album", title: "Making Movies" },
+  ]);
+  assert.equal(comparison.report.splitTotal, 2);
+  assert.deepEqual(comparison.report.misidentified, [
+    { kind: "album", title: "Making Movies" },
+  ]);
+  assert.equal(comparison.report.misidentifiedTotal, 1);
+  assert.deepEqual(comparison.report.mixed, ["Making Movies (Combined)"]);
+  assert.equal(comparison.report.mixedTotal, 1);
+  assert.equal(comparison.report.fixed, 2);
+  assert.equal(comparison.report.errors.length, 1);
+  assert.equal(comparison.report.errorsTotal, 1);
+
+  // Verify 200-entry bucket cap with exact total counts using 205 misidentified Jellyfin albums.
+  failingPlexRequest = null;
+  const { music } = await libraryRoots();
+  const { db } = database;
+  const insertAlbum = db.prepare("INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title) VALUES (?, 1, ?, ?) RETURNING id");
+  const insertEdition = db.prepare("INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (?, ?, ?, ?, ?) RETURNING id");
+  const insertFile = db.prepare(`
+    INSERT INTO TrackFiles (artist_metadata_id, release_group_id, album_edition_id, file_path, relative_path, library_root, filename, extension, file_type, quality)
+    VALUES (1, ?, ?, ?, ?, 'music', '1.flac', 'flac', 'track', 'LOSSLESS')
+  `);
+  jellyfinAlbums = [];
+  for (let i = 1; i <= 205; i++) {
+    const hex = i.toString(16).padStart(12, "0");
+    const rgMbid = `aaaaaaaa-0000-4000-8000-${hex}`;
+    const edMbid = `bbbbbbbb-0000-4000-8000-${hex}`;
+    const title = `Bulk Album ${String(i).padStart(3, "0")}`;
+    const folder = `Bulk/Album-${String(i).padStart(3, "0")}`;
+    const rg = insertAlbum.get(rgMbid, DIRE, title) as { id: number };
+    const ed = insertEdition.get(edMbid, rg.id, rgMbid, DIRE, title) as { id: number };
+    insertFile.run(rg.id, ed.id, path.join(music, folder, "1.flac"), `${folder}/1.flac`);
+    jellyfinAlbums.push({
+      Id: `jf-bulk-${i}`,
+      Name: title,
+      Path: `D:\\Media\\albums\\Bulk\\Album-${String(i).padStart(3, "0")}`,
+      ProviderIds: {},
+    });
+  }
+
+  const bulkCmdId = CommandQueueManager.push("ReconcileMediaServers", { server: "jellyfin", fix: false }, "jellyfin");
+  await handleReconcileMediaServers(CommandQueueManager.get(bulkCmdId) as any, {
+    updateCommandDescription: (job: { id: number }, { description }: { description?: string }) =>
+      CommandQueueManager.updateState(job.id, { payloadPatch: { description } }),
+    yieldToEventLoop: async () => {},
+  } as any);
+  CommandQueueManager.complete(bulkCmdId);
+
+  const bulkComparison = parseMediaServerComparisonContract(lastComparison("jellyfin"));
+  assert.equal(bulkComparison.status, "done");
+  assert.equal(bulkComparison.repairableCount, 205);
+  assert.ok(bulkComparison.report);
+  assert.equal(bulkComparison.report.albums, 205);
+  assert.equal(bulkComparison.report.misidentified.length, 200);
+  assert.equal(bulkComparison.report.misidentifiedTotal, 205);
+  assert.equal(bulkComparison.report.misidentified[0].title, "Bulk Album 001");
+  assert.equal(bulkComparison.report.misidentified[199].title, "Bulk Album 200");
+
+  // Contract parser rejects malformed report items.
+  assert.throws(() => parseMediaServerComparisonContract({
+    status: "done",
+    message: "Compared 1 album.",
+    report: {
+      albums: 1,
+      split: [{ kind: "track", title: "Bad" }],
+      splitTotal: 1,
+      misidentified: [],
+      misidentifiedTotal: 0,
+      mixed: [],
+      mixedTotal: 0,
+      fixed: 0,
+      errors: [],
+      errorsTotal: 0,
+    },
+  }));
 });
 
 test("one failing Plex scanFolder does not abort remaining changed folders or video artist refreshes", async () => {

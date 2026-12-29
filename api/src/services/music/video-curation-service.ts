@@ -1,4 +1,6 @@
 import type Database from "better-sqlite3";
+import { withSqliteWriteGate } from "../../database.js";
+import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
 import { getConfigSection } from "../config/config.js";
 import { canonicalVideoType } from "./canonical-video-type.js";
@@ -11,6 +13,7 @@ import {
 import {
   resolveVideoLibraryIds,
   selectLibraryVideo,
+  type VideoPlacement,
 } from "./library-video-monitoring.js";
 import { isVideoVariantDownloadAllowed } from "./video-type-filter.js";
 import { normalizeVideoFolderLayout } from "../mediafiles/video-folder-layout.js";
@@ -269,27 +272,73 @@ export interface VideoCurationSummary {
   unselected: number;
 }
 
+export interface VideoCurationUpsert {
+  videoRecordingId: number;
+  placement: VideoPlacement;
+  selectionMode: "auto" | "manual";
+  reason: string;
+  preferredOfferKey: string | null;
+}
+
+export interface LibraryVideoCurationPlan {
+  libraryId: number;
+  layout: VideoLayout;
+  summary: VideoCurationSummary;
+  deleteVideoRecordingIds: number[];
+  vacateInlineVideoRecordingIds: number[];
+  upserts: VideoCurationUpsert[];
+  hasChanges: boolean;
+}
+
+export interface ArtistVideoCurationPlan {
+  artistMbid: string;
+  libraries: LibraryVideoCurationPlan[];
+  summaries: VideoCurationSummary[];
+  hasChanges: boolean;
+}
+
+interface ExistingLibraryVideoRow {
+  video_recording_id: number;
+  preferred_offer_key: string | null;
+  selection_mode: "auto" | "manual";
+  placement_mode: "separated" | "inline";
+  placement_library_id: number | null;
+  inline_track_id: number | null;
+  inline_slot: "video" | "lyrics" | null;
+  placement_selection_mode: "auto" | "manual";
+  reason: string | null;
+}
+
+function placementMatchesExisting(
+  existing: ExistingLibraryVideoRow,
+  target: VideoPlacement,
+): boolean {
+  if (target.mode === "separated") {
+    return existing.placement_mode === "separated"
+      && existing.placement_library_id === null
+      && existing.inline_track_id === null
+      && existing.inline_slot === null;
+  }
+  return existing.placement_mode === "inline"
+    && existing.placement_library_id === target.placementLibraryId
+    && existing.inline_track_id === target.inlineTrackId
+    && existing.inline_slot === target.inlineSlot;
+}
+
 /**
- * Curate one artist's videos into every enabled Video Library.
+ * Pure read + pure ranking + diff against existing `LibraryVideos`.
  *
- * Automatic rows are replaced wholesale; manual selections are left exactly as
- * the user set them, in the same way `selection_mode = 'manual'` protects an
- * Edition from curation.
+ * Runs completely outside the SQLite write gate so reading candidates,
+ * placement tracks, and ranking never holds the global writer lock.
  */
-export function curateArtistVideos(
+export function planArtistVideoCuration(
   db: Database.Database,
   artistMbid: string,
-): VideoCurationSummary[] {
+): ArtistVideoCurationPlan {
   const mbid = String(artistMbid || "").trim();
-  if (!mbid) return [];
-
-  // Settings → Naming → Video Folder Layout, the same value the organizer reads.
-  const layout = normalizeVideoFolderLayout(
-    getConfigSection("path")?.video_folder_layout,
-  ) as VideoLayout;
-  const candidates = loadCandidates(db, mbid);
-  const placementCandidates = loadPlacementCandidates(db, mbid);
-  const summaries: VideoCurationSummary[] = [];
+  if (!mbid) {
+    return { artistMbid: "", libraries: [], summaries: [], hasChanges: false };
+  }
 
   const follows = db.prepare(`
     SELECT 1
@@ -297,49 +346,233 @@ export function curateArtistVideos(
     JOIN ArtistMetadata artist ON artist.id = library_artist.artist_metadata_id
     WHERE library_artist.library_id = ? AND artist.mbid = ? AND library_artist.policy IN ('all', 'new')
   `);
-  for (const libraryId of resolveVideoLibraryIds(db)) {
-    if (!follows.get(libraryId, mbid)) continue;
+  const followedLibraryIds = resolveVideoLibraryIds(db).filter((libraryId) =>
+    Boolean(follows.get(libraryId, mbid)));
+  if (followedLibraryIds.length === 0) {
+    return { artistMbid: mbid, libraries: [], summaries: [], hasChanges: false };
+  }
+
+  // Settings → Naming → Video Folder Layout, the same value the organizer reads.
+  const layout = normalizeVideoFolderLayout(
+    getConfigSection("path")?.video_folder_layout,
+  ) as VideoLayout;
+  const candidates = loadCandidates(db, mbid);
+  const placementCandidates = loadPlacementCandidates(db, mbid);
+  const candidateById = new Map(candidates.map((candidate) => [candidate.videoRecordingId, candidate]));
+  const artistVideoIds = candidates.map((candidate) => candidate.videoRecordingId);
+  const artistVideoIdsJson = artistVideoIds.length > 0 ? jsonList(artistVideoIds) : null;
+
+  const loadExistingStmt = db.prepare(`
+    SELECT
+      video_recording_id,
+      preferred_offer_key,
+      selection_mode,
+      placement_mode,
+      placement_library_id,
+      inline_track_id,
+      inline_slot,
+      placement_selection_mode,
+      reason
+    FROM LibraryVideos
+    WHERE library_id = ?
+      AND video_recording_id IN ${SQL_JSON_LIST}
+  `);
+
+  const libraries: LibraryVideoCurationPlan[] = [];
+  const summaries: VideoCurationSummary[] = [];
+
+  for (const libraryId of followedLibraryIds) {
     const decision = curateLibraryVideos({ layout, candidates, placementCandidates });
-    const artistVideoIds = candidates.map((candidate) => candidate.videoRecordingId);
-    db.transaction(() => {
-      // Withdraw the automatic selections this pass is about to replace, so a
-      // video that lost its slot does not keep an inline placement that would
-      // now collide with the new winner.
-      if (artistVideoIds.length > 0) {
-        db.prepare(`
-          DELETE FROM LibraryVideos
-          WHERE library_id = ?
-            AND selection_mode = 'auto'
-            AND video_recording_id IN (${artistVideoIds.map(() => "?").join(",")})
-        `).run(libraryId, ...artistVideoIds);
+    const existingRows = artistVideoIdsJson
+      ? (loadExistingStmt.all(libraryId, artistVideoIdsJson) as ExistingLibraryVideoRow[])
+      : [];
+    const existingByVideoId = new Map(
+      existingRows.map((row) => [row.video_recording_id, row]),
+    );
+    const selectedIds = new Set(decision.selected.map((entry) => entry.videoRecordingId));
+
+    const deleteVideoRecordingIds: number[] = [];
+    for (const row of existingRows) {
+      if (row.selection_mode === "auto" && !selectedIds.has(row.video_recording_id)) {
+        deleteVideoRecordingIds.push(row.video_recording_id);
       }
-      for (const selected of decision.selected) {
-        const manual = candidates.find((candidate) =>
-          candidate.videoRecordingId === selected.videoRecordingId)?.manuallySelected;
-        selectLibraryVideo(db, {
-          libraryId,
+    }
+
+    const upserts: VideoCurationUpsert[] = [];
+    const vacateInlineVideoRecordingIds: number[] = [];
+    for (const selected of decision.selected) {
+      const manual = candidateById.get(selected.videoRecordingId)?.manuallySelected === true;
+      const desiredSelectionMode: "auto" | "manual" = manual ? "manual" : "auto";
+      const existing = existingByVideoId.get(selected.videoRecordingId);
+      if (!existing) {
+        upserts.push({
           videoRecordingId: selected.videoRecordingId,
           placement: selected.placement,
-          selectionMode: manual ? "manual" : "auto",
+          selectionMode: desiredSelectionMode,
           reason: selected.reason,
+          preferredOfferKey: null,
         });
+        continue;
       }
-    })();
 
-    summaries.push({
+      const effectiveSelectionMode: "auto" | "manual" =
+        existing.selection_mode === "manual" ? "manual" : desiredSelectionMode;
+      const placementChanged = existing.placement_selection_mode === "manual"
+        ? false
+        : !placementMatchesExisting(existing, selected.placement);
+      const selectionModeChanged = existing.selection_mode !== effectiveSelectionMode;
+      const reasonChanged = existing.selection_mode !== "manual"
+        && (existing.reason ?? null) !== (selected.reason ?? null);
+
+      if (!placementChanged && !selectionModeChanged && !reasonChanged) {
+        continue;
+      }
+
+      upserts.push({
+        videoRecordingId: selected.videoRecordingId,
+        placement: selected.placement,
+        selectionMode: effectiveSelectionMode,
+        reason: selected.reason,
+        preferredOfferKey: existing.preferred_offer_key,
+      });
+
+      if (
+        placementChanged
+        && existing.placement_mode === "inline"
+        && existing.placement_selection_mode === "auto"
+        && selected.placement.mode === "inline"
+      ) {
+        vacateInlineVideoRecordingIds.push(selected.videoRecordingId);
+      }
+    }
+
+    const summary: VideoCurationSummary = {
       libraryId,
       layout,
       selected: decision.selected.length,
       inline: decision.selected.filter((entry) => entry.placement.mode === "inline").length,
       separated: decision.selected.filter((entry) => entry.placement.mode === "separated").length,
       unselected: decision.unselected.length,
+    };
+    const hasChanges = deleteVideoRecordingIds.length > 0 || upserts.length > 0;
+    libraries.push({
+      libraryId,
+      layout,
+      summary,
+      deleteVideoRecordingIds,
+      vacateInlineVideoRecordingIds,
+      upserts,
+      hasChanges,
     });
+    summaries.push(summary);
   }
-  if (summaries.length > 0) {
-    emitLibraryUpdated({
-      reason: "videos-curated",
-      libraryIds: summaries.map((summary) => summary.libraryId),
-    });
+
+  return {
+    artistMbid: mbid,
+    libraries,
+    summaries,
+    hasChanges: libraries.some((library) => library.hasChanges),
+  };
+}
+
+/**
+ * Persist only the diff computed by `planArtistVideoCuration` in one short
+ * transaction. No-op plans return immediately without touching SQLite.
+ */
+export function applyArtistVideoCuration(
+  db: Database.Database,
+  plan: ArtistVideoCurationPlan,
+): VideoCurationSummary[] {
+  if (!plan.hasChanges) {
+    return plan.summaries;
   }
-  return summaries;
+
+  const changedLibraries = plan.libraries.filter((library) => library.hasChanges);
+  db.transaction(() => {
+    const deleteStmt = db.prepare(`
+      DELETE FROM LibraryVideos
+      WHERE library_id = ?
+        AND selection_mode = 'auto'
+        AND video_recording_id IN ${SQL_JSON_LIST}
+    `);
+    const vacateStmt = db.prepare(`
+      UPDATE LibraryVideos
+      SET placement_mode = 'separated',
+          placement_library_id = NULL,
+          inline_track_id = NULL,
+          inline_slot = NULL,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE library_id = ?
+        AND placement_selection_mode = 'auto'
+        AND video_recording_id IN ${SQL_JSON_LIST}
+    `);
+
+    for (const library of changedLibraries) {
+      if (library.deleteVideoRecordingIds.length > 0) {
+        deleteStmt.run(library.libraryId, jsonList(library.deleteVideoRecordingIds));
+      }
+      // Vacate auto inline slots that are moving to a different inline target so
+      // 2-way slot swaps never trip idx_library_videos_inline_slot.
+      if (library.vacateInlineVideoRecordingIds.length > 0) {
+        vacateStmt.run(library.libraryId, jsonList(library.vacateInlineVideoRecordingIds));
+      }
+      // Apply separated moves first so a displaced video frees its inline slot
+      // before the new winner claims it.
+      for (const upsert of library.upserts) {
+        if (upsert.placement.mode !== "separated") continue;
+        selectLibraryVideo(db, {
+          libraryId: library.libraryId,
+          videoRecordingId: upsert.videoRecordingId,
+          placement: upsert.placement,
+          preferredOfferKey: upsert.preferredOfferKey,
+          selectionMode: upsert.selectionMode,
+          reason: upsert.reason,
+        });
+      }
+      for (const upsert of library.upserts) {
+        if (upsert.placement.mode !== "inline") continue;
+        selectLibraryVideo(db, {
+          libraryId: library.libraryId,
+          videoRecordingId: upsert.videoRecordingId,
+          placement: upsert.placement,
+          preferredOfferKey: upsert.preferredOfferKey,
+          selectionMode: upsert.selectionMode,
+          reason: upsert.reason,
+        });
+      }
+    }
+  })();
+
+  emitLibraryUpdated({
+    reason: "videos-curated",
+    libraryIds: changedLibraries.map((library) => library.libraryId),
+  });
+  return plan.summaries;
+}
+
+/**
+ * Curate one artist's videos asynchronously: plan outside the SQLite write
+ * gate, and acquire `"curation:videos"` only when the diff is non-empty.
+ */
+export async function curateArtistVideosAsync(
+  db: Database.Database,
+  artistMbid: string,
+): Promise<VideoCurationSummary[]> {
+  const plan = planArtistVideoCuration(db, artistMbid);
+  if (!plan.hasChanges) {
+    return plan.summaries;
+  }
+  return withSqliteWriteGate(() => applyArtistVideoCuration(db, plan), "curation:videos");
+}
+
+/**
+ * Curate one artist's videos into every enabled Video Library.
+ *
+ * Sync wrapper delegating to `planArtistVideoCuration` + `applyArtistVideoCuration`.
+ */
+export function curateArtistVideos(
+  db: Database.Database,
+  artistMbid: string,
+): VideoCurationSummary[] {
+  return applyArtistVideoCuration(db, planArtistVideoCuration(db, artistMbid));
 }

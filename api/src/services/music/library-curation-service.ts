@@ -461,35 +461,75 @@ export class LibraryCurationService {
    */
   isCurrent(pass: CurationPass): boolean {
     if (pass.userDecisions !== this.userDecisions(pass.libraryId)) return false;
-    const groups = new Map((this.db.prepare(`SELECT id, release_group_id FROM AlbumEditions WHERE id IN ${SQL_JSON_LIST}`)
-      .raw().all(jsonList(pass.result.selectedEditionIds)) as Array<[number, number]>));
-    if (pass.result.selectedEditionIds.some((id) => groups.get(id) !== pass.releaseGroupIdByReleaseId.get(id))) return false;
-    const stale = this.staleFileEditions(pass.libraryId, pass.scopedLibraryArtistIds ? pass.evaluatedEditionIds : null);
-    return stale.every((row) => pass.staleFileEditionIds.has(row.edition_id));
+    if (pass.result.selectedEditionIds.length > 0) {
+      const groups = new Map((this.db.prepare(`SELECT id, release_group_id FROM AlbumEditions WHERE id IN ${SQL_JSON_LIST}`)
+        .raw().all(jsonList(pass.result.selectedEditionIds)) as Array<[number, number]>));
+      if (pass.result.selectedEditionIds.some((id) => groups.get(id) !== pass.releaseGroupIdByReleaseId.get(id))) return false;
+    }
+    return !this.hasUnexpectedStaleFileEdition(
+      pass.libraryId,
+      pass.scopedLibraryArtistIds ? pass.evaluatedEditionIds : null,
+      pass.staleFileEditionIds,
+    );
   }
 
   /**
-   * File-owning automatic editions whose accepted matches predate the current
-   * matcher. `editionIds` null means the whole library; a scoped pass must not
-   * scan every TrackFile once per artist.
+   * Cheap indexed existence check used inside `"curation:audio-library"`:
+   * drives from monitored automatic editions (unique index on `(library_id, edition_id)`),
+   * skips entirely when the scoped candidate set is empty or already accounted for,
+   * and exits at the first unexpected stale file edition.
    */
-  private staleFileEditions(libraryId: number, editionIds: readonly number[] | null): Array<{
-    edition_id: number;
-    release_group_id: number;
-    title: string;
-  }> {
+  private hasUnexpectedStaleFileEdition(
+    libraryId: number,
+    editionIds: readonly number[] | null,
+    knownStaleEditionIds: ReadonlySet<number>,
+  ): boolean {
+    if (editionIds !== null) {
+      const uncheckedIds = editionIds.filter((id) => !knownStaleEditionIds.has(id));
+      if (uncheckedIds.length === 0) return false;
+      return this.db.prepare(`
+        SELECT 1
+        FROM LibraryEditions monitored
+        WHERE monitored.library_id = ?
+          AND monitored.selection_mode = 'auto'
+          AND monitored.edition_id IN ${SQL_JSON_LIST}
+          AND EXISTS (
+            SELECT 1
+            FROM TrackFiles file
+            WHERE file.album_edition_id = monitored.edition_id
+              AND file.library_id = monitored.library_id
+          )
+          AND EXISTS (
+            SELECT 1
+            FROM Tracks track
+            JOIN ProviderTrackMatches match
+              ON match.track_id = track.id
+             AND match.match_state = 'accepted'
+             AND match.decision_source = 'automatic'
+             AND match.matcher_version < ?
+            WHERE track.album_edition_id = monitored.edition_id
+          )
+        LIMIT 1
+      `).get(libraryId, jsonList(uncheckedIds), PROVIDER_TRACK_MATCHER_VERSION) !== undefined;
+    }
+    const knownStaleIds = Array.from(knownStaleEditionIds);
+    const excludeKnownSql = knownStaleIds.length > 0
+      ? ` AND monitored.edition_id NOT IN ${SQL_JSON_LIST}`
+      : "";
+    const params = knownStaleIds.length > 0
+      ? [libraryId, jsonList(knownStaleIds), PROVIDER_TRACK_MATCHER_VERSION]
+      : [libraryId, PROVIDER_TRACK_MATCHER_VERSION];
     return this.db.prepare(`
-      SELECT DISTINCT file.album_edition_id AS edition_id,
-             edition.release_group_id AS release_group_id,
-             edition.title AS title
-      FROM TrackFiles file
-      JOIN AlbumEditions edition ON edition.id = file.album_edition_id
-      JOIN LibraryEditions monitored
-        ON monitored.library_id = file.library_id
-       AND monitored.edition_id = file.album_edition_id
-       AND monitored.selection_mode = 'auto'
-      WHERE file.library_id = ?
-        AND file.album_edition_id ${editionIds ? `IN ${SQL_JSON_LIST}` : "IS NOT NULL"}
+      SELECT 1
+      FROM LibraryEditions monitored
+      WHERE monitored.library_id = ?
+        AND monitored.selection_mode = 'auto'${excludeKnownSql}
+        AND EXISTS (
+          SELECT 1
+          FROM TrackFiles file
+          WHERE file.album_edition_id = monitored.edition_id
+            AND file.library_id = monitored.library_id
+        )
         AND EXISTS (
           SELECT 1
           FROM Tracks track
@@ -498,7 +538,49 @@ export class LibraryCurationService {
            AND match.match_state = 'accepted'
            AND match.decision_source = 'automatic'
            AND match.matcher_version < ?
-          WHERE track.album_edition_id = file.album_edition_id
+          WHERE track.album_edition_id = monitored.edition_id
+        )
+      LIMIT 1
+    `).get(...params) !== undefined;
+  }
+
+  /**
+   * File-owning automatic editions whose accepted matches predate the current
+   * matcher. `editionIds` null means the whole library; drives from indexed
+   * `LibraryEditions` so TrackFiles is never scanned once per file.
+   */
+  private staleFileEditions(libraryId: number, editionIds: readonly number[] | null): Array<{
+    edition_id: number;
+    release_group_id: number;
+    title: string;
+  }> {
+    if (editionIds !== null && editionIds.length === 0) {
+      return [];
+    }
+    return this.db.prepare(`
+      SELECT monitored.edition_id AS edition_id,
+             edition.release_group_id AS release_group_id,
+             edition.title AS title
+      FROM LibraryEditions monitored
+      JOIN AlbumEditions edition ON edition.id = monitored.edition_id
+      WHERE monitored.library_id = ?
+        AND monitored.selection_mode = 'auto'
+        ${editionIds ? `AND monitored.edition_id IN ${SQL_JSON_LIST}` : ""}
+        AND EXISTS (
+          SELECT 1
+          FROM TrackFiles file
+          WHERE file.album_edition_id = monitored.edition_id
+            AND file.library_id = monitored.library_id
+        )
+        AND EXISTS (
+          SELECT 1
+          FROM Tracks track
+          JOIN ProviderTrackMatches match
+            ON match.track_id = track.id
+           AND match.match_state = 'accepted'
+           AND match.decision_source = 'automatic'
+           AND match.matcher_version < ?
+          WHERE track.album_edition_id = monitored.edition_id
         )
     `).all(
       libraryId,
@@ -1123,19 +1205,25 @@ export class LibraryCurationService {
   applyCuration(pass: CurationPass): void {
     this.repository.replaceAutomaticCuration(pass);
     if (pass.replaceableReleaseGroups) {
-      const stillMonitored = new Set((this.db.prepare(`
-        SELECT release_group_id FROM LibraryAlbums
-        WHERE library_id = ? AND release_group_id IN ${SQL_JSON_LIST}
-      `).all(
-        pass.libraryId,
-        jsonList(pass.replaceableReleaseGroups.map((group) => group.releaseGroupId)),
-      ) as Array<{ release_group_id: number }>).map((row) => row.release_group_id));
-      syncCurationOutcomes(
-        this.db,
-        pass.libraryId,
-        pass.result.selectedReleaseGroupIds,
-        pass.replaceableReleaseGroups.filter((group) => !stillMonitored.has(group.releaseGroupId)),
-      );
+      const stillMonitored = pass.replaceableReleaseGroups.length === 0
+        ? new Set<number>()
+        : new Set((this.db.prepare(`
+            SELECT release_group_id FROM LibraryAlbums
+            WHERE library_id = ? AND release_group_id IN ${SQL_JSON_LIST}
+          `).all(
+            pass.libraryId,
+            jsonList(pass.replaceableReleaseGroups.map((group) => group.releaseGroupId)),
+          ) as Array<{ release_group_id: number }>).map((row) => row.release_group_id));
+      const newlyReplaced = pass.replaceableReleaseGroups.filter((group) => !stillMonitored.has(group.releaseGroupId));
+      const staleOutcomes = pass.result.selectedReleaseGroupIds.length === 0
+        ? []
+        : (this.db.prepare(`
+            SELECT release_group_id FROM LibraryCurationOutcomes
+            WHERE library_id = ? AND release_group_id IN ${SQL_JSON_LIST}
+          `).pluck().all(pass.libraryId, jsonList(pass.result.selectedReleaseGroupIds)) as number[]);
+      if (staleOutcomes.length > 0 || newlyReplaced.length > 0) {
+        syncCurationOutcomes(this.db, pass.libraryId, staleOutcomes, newlyReplaced);
+      }
     }
   }
 
