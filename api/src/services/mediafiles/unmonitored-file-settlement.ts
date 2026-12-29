@@ -105,7 +105,7 @@ function preloadMoveState(
     if (move.trackId != null) trackIds.add(move.trackId);
   }
 
-  const fileIdsJson = jsonList([...allFileIds]);
+  const fileIdsJson = jsonList(Array.from(allFileIds));
   const trackIdByFile = new Map<number, number | null>();
   const recordingByFile = new Map<number, FileRecordingIdentity>();
   const fileRows = db.prepare(`
@@ -131,6 +131,7 @@ function preloadMoveState(
 
   const tracksById = new Map<number, TrackAssignmentTuple>();
   if (trackIds.size > 0) {
+    const trackIdsJson = jsonList(Array.from(trackIds));
     const trackRows = db.prepare(`
       SELECT track.id AS track_id, track.mbid AS track_mbid, edition.id AS edition_id, edition.mbid AS edition_mbid,
              album.id AS album_id, album.mbid AS album_mbid, recording.id AS recording_id, recording.mbid AS recording_mbid
@@ -139,7 +140,7 @@ function preloadMoveState(
       JOIN Albums album ON album.id = edition.release_group_id
       JOIN Recordings recording ON recording.id = track.recording_id
       WHERE track.id IN ${SQL_JSON_LIST}
-    `).all(jsonList([...trackIds])) as TrackAssignmentTuple[];
+    `).all(trackIdsJson) as TrackAssignmentTuple[];
     for (const row of trackRows) tracksById.set(row.track_id, row);
   }
 
