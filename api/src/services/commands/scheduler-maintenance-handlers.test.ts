@@ -137,3 +137,65 @@ test("CompactDatabase removes a large catalog nobody follows, and says so", asyn
   assert.equal(await compact(CommandTrigger.Scheduled), "Too little free space to compact");
   assert.match(await compact(CommandTrigger.Manual), /^Database compacted from [\d.]+ GB to [\d.]+ GB$/);
 });
+
+test("BackupDatabase reports worker phases and honours command cancellation", async () => {
+  dbModule.initDatabase();
+  const { CommandNames, CommandQueueManager } = await import("./command-queue-manager.js");
+  const { CommandTrigger } = await import("./command-trigger.js");
+  const { BACKUPS_DIR } = await import("../database/backup-files.js");
+
+  const id = CommandQueueManager.push(CommandNames.BackupDatabase, {}, undefined, 0, CommandTrigger.Manual);
+  const job = CommandQueueManager.claimForExecution(id, "backup-owner", 60_000)!;
+  const updates: Array<{ progress?: number; description?: string }> = [];
+
+  await maintenanceModule.runLowCouplingMaintenanceJob(job, {
+    updateCommandDescription: (update) => {
+      updates.push({ ...update });
+    },
+  });
+
+  const descriptions = updates.map((u) => String(u.description ?? ""));
+  const expectedPhases = [
+    "Copying database",
+    "Checkpointing WAL",
+    "Checking backup integrity",
+    "Checking foreign keys",
+  ];
+  let lastIndex = -1;
+  for (const phase of expectedPhases) {
+    const foundIndex = descriptions.indexOf(phase);
+    assert.ok(foundIndex > lastIndex, `expected phase "${phase}" in order in ${JSON.stringify(descriptions)}`);
+    lastIndex = foundIndex;
+  }
+  assert.equal(updates.at(-1)?.progress, 100);
+  assert.match(String(updates.at(-1)?.description), /^Created database backup discogenius_backup_/);
+  assert.equal(CommandQueueManager.complete(id, "backup-owner"), true);
+
+  // Cancelling a running BackupDatabase command aborts between phases and removes .partial files.
+  const cancelId = CommandQueueManager.push(CommandNames.BackupDatabase, {}, undefined, 0, CommandTrigger.Manual);
+  const cancelJob = CommandQueueManager.claimForExecution(cancelId, "backup-cancel-owner", 60_000)!;
+  const cancelUpdates: Array<{ progress?: number; description?: string }> = [];
+
+  await assert.rejects(
+    maintenanceModule.runLowCouplingMaintenanceJob(cancelJob, {
+      updateCommandDescription: (update) => {
+        cancelUpdates.push({ ...update });
+        if (update.description === "Checkpointing WAL") {
+          CommandQueueManager.updateState(cancelId, {
+            workerId: "backup-cancel-owner",
+            payloadPatch: { cancelRequested: true },
+          });
+        }
+      },
+    }),
+    /cancel/i,
+  );
+
+  assert.equal(cancelUpdates.some((u) => u.progress === 100), false);
+  assert.equal(
+    fs.readdirSync(BACKUPS_DIR).filter((name) => name.includes(".db.partial")).length,
+    0,
+    "cancelled BackupDatabase command must remove .partial files",
+  );
+  CommandQueueManager.cancel(cancelId, "backup-cancel-owner");
+});

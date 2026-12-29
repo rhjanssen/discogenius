@@ -13,7 +13,7 @@ import { CommandManager } from "../commands/command.js";
 import { CommandQueueManager, type CommandName } from "../commands/command-queue-manager.js";
 import { listFileHistory } from "../commands/history-events.js";
 import { collectHealthDiagnosticsSnapshot } from "../commands/health.js";
-import { listDerivativeSourceFiles, readDerivativeMatches } from "../metadata/derivative-release.js";
+import { readDerivativeMatches } from "../metadata/derivative-release.js";
 import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
 import { listProviderAuthPublic } from "../providers/provider-auth-state.js";
 import { editionReleaseGroups, identifiedFiles } from "../media-servers/identified-files.js";
@@ -70,7 +70,6 @@ export const READ_QUERIES = {
   }),
   staleReleases: readStaleReleases,
   derivativeMatches: (after: number, to: number) => readDerivativeMatches(db, after, to),
-  derivativeSourceFiles: () => listDerivativeSourceFiles(db),
   libraryMixes: () => listLibraryMixes(),
   libraryMix: (listId: string) => readLibraryMix(listId),
   identifiedFiles,

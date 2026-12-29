@@ -71,7 +71,6 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
         `${summary.staleTrackedAssetsRemoved} stale tracked asset row(s)`,
         `pruned ${summary.historyJobsPruned} old job(s)`,
         `${summary.orphanDownloadFoldersRemoved} orphan download folder(s)`,
-        `corrected ${summary.videoQualitiesCorrected} video quality tag(s)`,
         `removed ${summary.unmonitoredFilesRemoved} unmonitored file(s)`,
         ...(summary.videoCoverFoldersRelocated > 0 ? [`relocated ${summary.videoCoverFoldersRelocated} video cover folder(s)`] : []),
         ...(catalogTotal > 0 ? [`pruned ${catalogTotal} unreferenced catalog row(s)`] : []),

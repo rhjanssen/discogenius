@@ -206,39 +206,3 @@ export function readDerivativeMatches(db: Database.Database, after: number, to: 
     .filter((row) => markerOf(db, row) !== null)
     .map((row) => ({ releaseId: row.release_id, matchId: row.match_id }));
 }
-
-export interface DerivativeSourceFile {
-  filePath: string;
-  provider: string | null;
-  providerId: string | null;
-  sourceTitle: string | null;
-  marker: string;
-}
-
-/** On-disk files that were downloaded from such a release. Read-only. */
-export function listDerivativeSourceFiles(db: Database.Database): DerivativeSourceFile[] {
-  const sources = db.prepare(`
-    SELECT item.provider_id, ${COMPARISON_SQL}
-    FROM (
-      SELECT DISTINCT member.provider_edition_item_id AS item_id, file.album_edition_id AS edition_id
-      FROM TrackFiles file JOIN ProviderEditionMembers member ON member.member_item_id = file.provider_item_id
-    ) source
-    JOIN ProviderItems item ON item.id = source.item_id
-    JOIN AlbumEditions edition ON edition.id = source.edition_id
-  `).all() as Array<ComparisonRow & { provider_id: string }>;
-  const filePaths = db.prepare(`
-    SELECT DISTINCT file.file_path
-    FROM ProviderEditionMembers member JOIN TrackFiles file ON file.provider_item_id = member.member_item_id
-    WHERE member.provider_edition_item_id = ? AND file.album_edition_id = ?
-  `).pluck();
-  return sources.flatMap((source) => {
-    const marker = markerOf(db, source);
-    return marker === null ? [] : (filePaths.all(source.release_id, source.edition_id) as string[]).map((filePath) => ({
-      filePath,
-      provider: source.provider,
-      providerId: source.provider_id,
-      sourceTitle: source.title,
-      marker,
-    }));
-  }).sort((left, right) => left.filePath.localeCompare(right.filePath));
-}

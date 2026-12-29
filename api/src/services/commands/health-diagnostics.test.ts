@@ -566,3 +566,70 @@ test("damaged TrackFiles emit one files.damaged warning without making health un
     dbModule.db.prepare("DELETE FROM TrackFiles WHERE file_path IN ('/music/damaged-1.flac', '/music/damaged-2.flac')").run();
   }
 });
+
+test("single 7-day superseded-album pass keeps exact 24h and 7d failure parity without querying twice", async () => {
+  const Database = (await import("better-sqlite3")).default;
+  healthModule.recordDatabaseIntegrity({ quickCheck: ["ok"], foreignKeyViolationCount: 0, foreignKeySample: [] }, 1);
+
+  dbModule.db.prepare(`
+    INSERT INTO commands (
+      name, ref_id, payload, status, priority, created_at, completed_at, updated_at
+    ) VALUES
+      -- Failed 3 days ago, superseded 2 days ago: excluded from both 7d and 24h
+      (
+        'DownloadAlbum', 'p:old-fail',
+        '{"releaseGroupMbid":"rg-old","libraryId":1,"downloadState":{"state":"importFailed"}}',
+        'failed', 0, datetime('now', '-3 days'), datetime('now', '-3 days'), datetime('now', '-3 days')
+      ),
+      (
+        'DownloadAlbum', 'p:old-done',
+        '{"releaseGroupMbid":"rg-old","libraryId":1,"downloadState":{"state":"completed"}}',
+        'completed', 0, datetime('now', '-2 days'), datetime('now', '-2 days'), datetime('now', '-2 days')
+      ),
+      -- Failed 3 days ago, NOT superseded: counted in 7d only (not 24h)
+      (
+        'DownloadAlbum', 'p:old-open',
+        '{"releaseGroupMbid":"rg-old-open","libraryId":1,"downloadState":{"state":"importFailed"}}',
+        'failed', 0, datetime('now', '-3 days'), datetime('now', '-3 days'), datetime('now', '-3 days')
+      ),
+      -- Failed 2 hours ago, superseded 1 hour ago: excluded from both 24h and 7d
+      (
+        'DownloadAlbum', 'p:recent-fail',
+        '{"albumId":"42","libraryId":1,"downloadState":{"state":"importFailed"}}',
+        'failed', 0, datetime('now', '-2 hours'), datetime('now', '-2 hours'), datetime('now', '-2 hours')
+      ),
+      (
+        'DownloadAlbum', 'p:recent-done',
+        '{"releaseGroupMbid":"rg-recent","albumId":"42","libraryId":1,"downloadState":{"state":"completed"}}',
+        'completed', 0, datetime('now', '-1 hour'), datetime('now', '-1 hour'), datetime('now', '-1 hour')
+      ),
+      -- Failed 30 minutes ago, NOT superseded: counted in both 24h and 7d
+      (
+        'DownloadAlbum', 'p:recent-open',
+        '{"releaseGroupMbid":"rg-recent-open","libraryId":1,"downloadState":{"state":"importFailed"}}',
+        'failed', 0, datetime('now', '-30 minutes'), datetime('now', '-30 minutes'), datetime('now', '-30 minutes')
+      ),
+      -- Malformed JSON must not throw on insert or health collection
+      (
+        'DownloadAlbum', 'p:malformed',
+        '{broken-json',
+        'failed', 0, datetime('now', '-15 minutes'), datetime('now', '-15 minutes'), datetime('now', '-15 minutes')
+      )
+  `).run();
+
+  let outcomeQueries = 0;
+  const origPrepare = Database.prototype.prepare;
+  Database.prototype.prepare = function (this: InstanceType<typeof Database>, source: string) {
+    if (/INDEXED BY idx_commands_album_outcome\b/.test(source)) outcomeQueries += 1;
+    return origPrepare.call(this, source);
+  } as typeof origPrepare;
+
+  try {
+    const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
+    assert.equal(snapshot.subsystems.commandQueue.details?.failedLast24h, 1);
+    assert.equal(snapshot.subsystems.imports.details?.failedLast7Days, 2);
+    assert.equal(outcomeQueries, 2, `expected one 7d superseded pass (2 queries), got ${outcomeQueries}`);
+  } finally {
+    Database.prototype.prepare = origPrepare;
+  }
+});
