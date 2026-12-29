@@ -1,10 +1,8 @@
-import { ARTIST_ALBUM_MBIDS_SQL } from "./artist-album-scope-sql.js";
 import { CommandNames } from "../commands/command-names.js";
 import { CommandQueueManager } from "../commands/command-queue-manager.js";
 import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
 import { emitLibraryUpdated } from "../commands/app-events.js";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { invalidateReleaseGroupDownloadStatus } from "../download/download-state.js";
 import {
     addArtistToLibraries,
     isArtistLibraryMonitored,
@@ -93,11 +91,6 @@ function isVariousArtists(artistId: string): boolean {
     return (loadArtistMetadataIdentity(artistId)?.mbid ?? artistId.trim().toLowerCase()) === VARIOUS_ARTISTS_MBID;
 }
 
-function refreshArtistProgress(artistMbid: string) {
-    const releaseGroupMbids = db.prepare(ARTIST_ALBUM_MBIDS_SQL).pluck().all(artistMbid, 1, artistMbid) as string[];
-    for (const mbid of releaseGroupMbids) invalidateReleaseGroupDownloadStatus(mbid);
-}
-
 export function applyArtistMonitoringState(artistId: string, monitored: boolean, libraryIds?: number[]) {
     if (monitored && isVariousArtists(artistId)) return 0;
     const scopedLibraryIds = resolveEnabledArtistLibraryIds(libraryIds);
@@ -180,7 +173,6 @@ export function applyArtistMonitoringState(artistId: string, monitored: boolean,
     if (changes > 0) {
         const identity = loadArtistMetadataIdentity(artistId);
         const artistMbid = identity?.mbid ? String(identity.mbid) : artistId;
-        refreshArtistProgress(artistMbid);
         ArtistStatisticsService.refresh([artistMbid]);
         emitLibraryUpdated({
             reason: monitored ? "artist-monitored" : "artist-unmonitored",

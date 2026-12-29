@@ -1,5 +1,4 @@
 import { db } from "../../database.js";
-import { forwardCacheInvalidate } from "../commands/worker/command-worker-protocol.js";
 import { getEnabledDownloadLibrarySlots } from "./download-library-slots.js";
 import { buildTrackFileCompletionExistsPredicate } from "./track-file-completion.js";
 import { jsonList } from "../../utils/sql-id-list.js";
@@ -87,30 +86,6 @@ function toArtistStats(artistId: string, totalItems: number, downloadedItems: nu
     downloadedPercent,
     isDownloaded: normalizedTotalItems > 0 && normalizedDownloadedItems >= normalizedTotalItems,
   };
-}
-
-export function invalidateAlbumDownloadStatus(albumId: string): void {
-  if (!albumId) return;
-  forwardCacheInvalidate("album", String(albumId));
-}
-
-export function invalidateReleaseGroupDownloadStatus(releaseGroupMbid: string): void {
-  if (!releaseGroupMbid) return;
-  forwardCacheInvalidate("releaseGroup", String(releaseGroupMbid));
-}
-
-export function invalidateArtistDownloadStatus(artistId: string): void {
-  if (!artistId) return;
-  forwardCacheInvalidate("artist", String(artistId));
-}
-
-export function invalidateMediaDownloadState(mediaId: string): void {
-  if (!mediaId) return;
-  forwardCacheInvalidate("media", String(mediaId));
-}
-
-export function invalidateAllDownloadState(): void {
-  forwardCacheInvalidate("all");
 }
 
 /**

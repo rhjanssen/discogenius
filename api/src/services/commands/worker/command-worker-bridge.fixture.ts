@@ -1,7 +1,7 @@
 import { parentPort } from "node:worker_threads";
 
 import { libraryFoldersChanged, libraryVideoArtistChanged } from "../../media-servers/library-changes.js";
-import { forwardCacheInvalidate, forwardEventToMain, forwardImportProgress, isCommandWorker } from "./command-worker-protocol.js";
+import { forwardEventToMain, forwardImportProgress, isCommandWorker } from "./command-worker-protocol.js";
 
 /**
  * Test fixture worker for command-worker-bridge.test.ts. Not a *.test.ts file, so the test
@@ -32,8 +32,6 @@ port.on("message", (message: {
 
     // These forward through parentPort because we're a marked command worker.
     forwardEventToMain("command.updated", { id: message.job.id, status: "started" });
-    forwardCacheInvalidate("album", "A1");
-    forwardCacheInvalidate("all");
     forwardImportProgress(message.job.id, { progress: 50, state: "importing" });
 
     const folders = message.job.payload?.mediaServerFolders ?? ["/music/Bastille/Bad Blood"];

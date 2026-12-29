@@ -4,7 +4,6 @@ import {
   FluentProvider,
   Link,
   OverlayDrawer,
-  Slider,
   Tab,
   TabList,
   Text,
@@ -20,12 +19,11 @@ import {
   MusicNote224Regular,
   SkipBack1032Filled,
   SkipForward3032Filled,
-  Speaker220Regular,
 } from "@fluentui/react-icons";
 import { useNavigate } from "react-router-dom";
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { CoverThumb } from "@/components/ui/CoverThumb";
-import { NextButton, PlayPauseButton, PlayerTime, PreviousButton } from "@/components/ui/PlayerControls";
+import { NextButton, PlayPauseButton, PlayerTime, PreviousButton, VolumeControl } from "@/components/ui/PlayerControls";
 import { largeIcon } from "@/components/ui/largeIcon";
 import { SeekBar, type SeekBarProps } from "@/components/ui/SeekBar";
 import type { AudioPlayback } from "@/hooks/useAudioPlayback";
@@ -123,10 +121,7 @@ const useStyles = makeStyles({
   artist: { color: tokens.colorNeutralForeground1 },
   quiet: { color: tokens.colorNeutralForeground2 },
   step: { minWidth: "48px", height: "48px", color: tokens.colorNeutralForeground1, ...largeIcon },
-  volume: { flex: 1 },
   panels: { color: tokens.colorNeutralForeground2 },
-  // Volume is set with the buttons of a phone; its browser may not allow more.
-  volumeRow: { "@media (hover: none)": { display: "none" } },
   side: { gridArea: "side", minHeight: 0, display: "flex", flexDirection: "column", rowGap: tokens.spacingVerticalM },
   panel: {
     flex: 1,
@@ -173,7 +168,7 @@ export function FullPlayer({
   const theme = useMemo(() => {
     return (colors?.accent && artworkThemes(colors.accent)?.[isDarkMode ? "dark" : "light"]) || undefined;
   }, [colors, isDarkMode]);
-  const { currentTime, duration, seek, volume, setVolume } = playback;
+  const { currentTime, duration, seek } = playback;
   const albumId = track.album_id ?? track.album?.id ?? null;
   const toggleView = (next: PlayerView) => onView(view === next ? "cover" : next);
   const sideView = view === "lyrics" ? "lyrics" : "next";
@@ -230,10 +225,7 @@ export function FullPlayer({
             <NextButton large onClick={onNext} />
             <Button appearance="subtle" className={styles.step} icon={<SkipForward3032Filled />} aria-label="Forward 30 seconds" onClick={() => seek(currentTime + FORWARD_SECONDS)} />
           </div>
-          <div className={mergeClasses(styles.row, styles.transport, styles.volumeRow)}>
-            <Speaker220Regular aria-hidden="true" />
-            <Slider className={styles.volume} aria-label="Volume" max={100} value={Math.round(volume * 100)} onChange={(_, data) => setVolume(data.value / 100)} />
-          </div>
+          <VolumeControl playback={playback} className={mergeClasses(styles.row, styles.transport)} />
           {besidePanel ? null : (
             <div className={mergeClasses(styles.row, styles.transport, styles.panels)}>
               <AppTooltip content="Lyrics" relationship="label">

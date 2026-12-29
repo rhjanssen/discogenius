@@ -1,10 +1,6 @@
 import { CommandTrigger } from "../commands/command-trigger.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { applyArtistMonitoringState, queueArtistMonitoringIntake } from "./artist-monitoring.js";
-import {
-    invalidateArtistDownloadStatus,
-    invalidateReleaseGroupDownloadStatus,
-} from "../download/download-state.js";
 import {CommandNames} from "../commands/command-names.js";
 import {CommandQueueManager} from "../commands/command-queue-manager.js";
 import { buildStreamingMediaUrl } from "../download/download-routing.js";
@@ -432,20 +428,6 @@ export class LibraryBulkActionService {
         const monitored = action === "monitor";
         applyArtistMonitorState(foundIds, monitored);
 
-        const albumRows = fetchRows(
-            `
-                SELECT DISTINCT rg.mbid AS id
-                FROM Albums rg
-                JOIN ArtistMetadata a ON a.mbid = rg.artist_mbid
-                WHERE a.id IN (${buildPlaceholders(foundIds.length)})
-            `,
-            foundIds,
-        );
-
-        for (const releaseGroupMbid of albumRows.map((row) => String(row.id))) {
-            invalidateReleaseGroupDownloadStatus(releaseGroupMbid);
-        }
-
         if (monitored) {
             for (const row of rows) {
                 const artistId = String(row.id);
@@ -522,9 +504,6 @@ export class LibraryBulkActionService {
                 ), "bulk:album-monitor");
             }
             for (const id of foundIds) {
-                invalidateReleaseGroupDownloadStatus(id);
-            }
-            for (const id of foundIds) {
                 result.items.push({
                     id,
                     status: "updated",
@@ -537,9 +516,6 @@ export class LibraryBulkActionService {
 
         if (action === "lock" || action === "unlock") {
             applyAlbumLockState(foundIds, action === "lock");
-            for (const id of foundIds) {
-                invalidateReleaseGroupDownloadStatus(id);
-            }
             for (const id of foundIds) {
                 result.items.push({
                     id,
@@ -662,9 +638,6 @@ export class LibraryBulkActionService {
 
         if (action === "monitor" || action === "unmonitor") {
             applyVideoMonitorState(foundIds, action === "monitor");
-            for (const artistId of uniqueIds(rows.map((row) => String(row.artist_id || "")))) {
-                invalidateArtistDownloadStatus(artistId);
-            }
             for (const id of foundIds) {
                 result.items.push({
                     id,
@@ -678,9 +651,6 @@ export class LibraryBulkActionService {
 
         if (action === "lock" || action === "unlock") {
             applyVideoLockState(foundIds, action === "lock");
-            for (const artistId of uniqueIds(rows.map((row) => String(row.artist_id || "")))) {
-                invalidateArtistDownloadStatus(artistId);
-            }
             for (const id of foundIds) {
                 result.items.push({
                     id,

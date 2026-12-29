@@ -21,10 +21,24 @@ export interface AudioPlaybackOptions {
 }
 
 const VOLUME_KEY = "discogenius-volume";
+const MUTED_KEY = "discogenius-muted";
+const DEFAULT_VOLUME = 1;
 
-function storedVolume(): number {
-    const stored = Number(localStorage.getItem(VOLUME_KEY) ?? 1);
-    return stored >= 0 && stored <= 1 ? stored : 1;
+interface VolumeState {
+    /** Last non-zero volume in (0, 1], restored on unmute. */
+    lastVolume: number;
+    muted: boolean;
+}
+
+function initialVolumeState(): VolumeState {
+    const raw = localStorage.getItem(VOLUME_KEY);
+    const parsed = raw === null ? DEFAULT_VOLUME : Number(raw);
+    const stored = Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : DEFAULT_VOLUME;
+    const muted = stored === 0 || localStorage.getItem(MUTED_KEY) === "1";
+    return {
+        lastVolume: stored > 0 ? stored : DEFAULT_VOLUME,
+        muted,
+    };
 }
 
 /** Plays one source. The caller renders `<audio ref={audioRef}>` and the controls. */
@@ -35,7 +49,9 @@ export function useAudioPlayback({ src, hlsSrc, knownDuration, onEnded, onPlayba
     const [scrubbedTo, setScrubbedTo] = useState<number | null>(null);
     const [audioDuration, setAudioDuration] = useState(0);
     const [isPlaying, setIsPlaying] = useState(false);
-    const [volume, setVolumeState] = useState(storedVolume);
+    const [volumeState, setVolumeState] = useState<VolumeState>(initialVolumeState);
+    const volume = volumeState.muted ? 0 : volumeState.lastVolume;
+    const muted = volumeState.muted;
     const [hlsFailed, setHlsFailed] = useState(false);
     // Where a converted stream was started, because its own clock begins at zero.
     const streamStartRef = useRef(0);
@@ -219,15 +235,38 @@ export function useAudioPlayback({ src, hlsSrc, knownDuration, onEnded, onPlayba
     }, [duration, isConvertedStream, src]);
 
     useEffect(() => {
-        if (audioRef.current) audioRef.current.volume = volume;
-    }, [volume]);
+        const audio = audioRef.current;
+        if (!audio) return;
+        audio.volume = volume;
+        audio.muted = muted;
+    }, [muted, volume]);
 
-    const setVolume = useCallback((next: number) => {
+    const setVolume = useCallback((requested: number) => {
+        const next = Math.max(0, Math.min(1, requested));
+        if (next <= 0) {
+            localStorage.setItem(MUTED_KEY, "1");
+            setVolumeState((prev) => (prev.muted ? prev : { ...prev, muted: true }));
+            return;
+        }
         localStorage.setItem(VOLUME_KEY, String(next));
-        setVolumeState(next);
+        localStorage.removeItem(MUTED_KEY);
+        setVolumeState({ lastVolume: next, muted: false });
     }, []);
 
-    return { audioRef, currentTime: scrubbedTo ?? position, duration, isPlaying, toggle, seek, scrub: setScrubbedTo, volume, setVolume };
+    const toggleMute = useCallback(() => {
+        setVolumeState((prev) => {
+            const nextMuted = !prev.muted;
+            if (nextMuted) {
+                localStorage.setItem(MUTED_KEY, "1");
+            } else {
+                localStorage.removeItem(MUTED_KEY);
+                localStorage.setItem(VOLUME_KEY, String(prev.lastVolume));
+            }
+            return { ...prev, muted: nextMuted };
+        });
+    }, []);
+
+    return { audioRef, currentTime: scrubbedTo ?? position, duration, isPlaying, toggle, seek, scrub: setScrubbedTo, volume, muted, setVolume, toggleMute };
 }
 
 export type AudioPlayback = ReturnType<typeof useAudioPlayback>;
