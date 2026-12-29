@@ -1,4 +1,4 @@
-import { ProgressBar, type ProgressBarProps, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import { ProgressBar, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 
 const useStyles = makeStyles({
   root: {
@@ -30,7 +30,7 @@ export function CompletionProgressPill({
   total: number;
   title?: string;
   /** Default: green when complete, the accent colour until then. */
-  color?: ProgressBarProps["color"];
+  color?: string;
   className?: string;
 }) {
   const styles = useStyles();
@@ -50,7 +50,8 @@ export function CompletionProgressPill({
       <ProgressBar
         shape="rounded"
         thickness="medium"
-        color={color ?? (complete ? "success" : "brand")}
+        color={complete ? "success" : "brand"}
+        bar={color ? { style: { backgroundColor: color } } : undefined}
         value={fraction}
         aria-valuenow={normalizedValue}
         aria-valuemin={0}

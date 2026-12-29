@@ -3,7 +3,7 @@
  * Replaces 3 copy-pasted card implementations across Library, ArtistPage, and AlbumPage.
  */
 import React, { memo, useCallback } from "react";
-import { Card, ProgressBar, type ProgressBarProps, mergeClasses } from "@fluentui/react-components";
+import { Card, ProgressBar, mergeClasses } from "@fluentui/react-components";
 import { Link } from "react-router-dom";
 import {
   CheckmarkCircle24Filled,
@@ -74,7 +74,7 @@ export interface MediaCardProps {
     /** Additional overlay badge in bottom-left corner */
     bottomLeftBadge?: React.ReactNode;
     /** How much of it is downloaded, along the bottom of the artwork */
-    completion?: { value: number; total: number; color: ProgressBarProps["color"]; label: string } | null;
+    completion?: { value: number; total: number; color: string; label: string } | null;
     /** Additional className for the card root */
     className?: string;
     /** Use video aspect ratio (16:9) instead of square */
@@ -310,7 +310,7 @@ export const MediaCard: React.FC<MediaCardProps> = memo(function MediaCard({
                         thickness="large"
                         value={completion.value}
                         max={completion.total}
-                        color={completion.color}
+                        bar={{ style: { backgroundColor: completion.color } }}
                         aria-label={completion.label}
                         title={completion.label}
                     />

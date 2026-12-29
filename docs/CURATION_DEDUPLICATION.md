@@ -63,7 +63,7 @@ Provider album art, and the provider album id shown for a release group, are use
 
 Unmonitoring an artist is therefore never a way to delete music. "Remove from library" is: it takes the artist out with every album and video that is only there because of them, and deletes the files only when asked. An album shared with another artist in the library stays. A followed playlist that downloads tracks brings those tracks, not the artist.
 
-The artists page shows completeness in the colours Lidarr uses: green is complete and the artist has ended, blue is complete and active, red misses music, yellow misses music of an artist nobody follows. An album that is unmonitored because its songs are on other albums is marked Redundant.
+The artists page shows completeness with the states of Lidarr and Sonarr: green is complete and the artist has ended, teal is complete and active, coral misses music, amber misses music of an artist nobody follows. An album that is unmonitored because its songs are on other albums is marked Redundant.
 
 ## Automatic curation and user decisions
 

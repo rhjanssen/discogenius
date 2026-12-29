@@ -48,8 +48,8 @@ export interface ArtistContract {
   monitored_track_count?: number;
   track_file_count?: number;
   video_count?: number;
-  /** MusicBrainz artist type(s) as a JSON array string, e.g. ["Person"]. */
-  artist_types?: string | null;
+  /** MusicBrainz: Person, Group, Orchestra. */
+  type?: string | null;
   popularity?: number;
   bio?: string | null;
   biography?: string | null;
@@ -307,7 +307,7 @@ function parseArtistContract(value: unknown, index: number): ArtistContract {
     monitored_track_count: expectOptionalNumber(record.monitored_track_count, `${label}.monitored_track_count`),
     track_file_count: expectOptionalNumber(record.track_file_count, `${label}.track_file_count`),
     video_count: expectOptionalNumber(record.video_count, `${label}.video_count`),
-    artist_types: expectNullableString(record.artist_types, `${label}.artist_types`),
+    type: expectNullableString(record.type, `${label}.type`),
     popularity: expectOptionalNumber(record.popularity, `${label}.popularity`),
     bio: expectNullableString(record.bio, `${label}.bio`),
     biography: expectNullableString(record.biography, `${label}.biography`),

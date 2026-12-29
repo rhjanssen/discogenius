@@ -500,6 +500,28 @@ test("a compilation that leaves says on which albums its songs are", () => {
   assert.equal(leaving([third, second, debut]), "Unmonitored by curation: its songs are on Debut and 2 other albums");
 });
 
+test("a single that was never monitored is marked too, until its album is gone", () => {
+  const artistId = seedArtist("artist-single", "Single");
+  const seed = (id: number, title: string, songs: number[], type: string) => {
+    seedAlbum({ id, mbid: `group-${id}`, artistId, artistMbid: "artist-single", title });
+    db.prepare("UPDATE Albums SET primary_type = ? WHERE id = ?").run(type, id);
+    seedEdition({ id: id * 10, mbid: `edition-${id}`, albumId: id, albumMbid: `group-${id}`, artistMbid: "artist-single", title });
+    songs.forEach((song, index) => {
+      seedTrack(id * 10, id * 100 + index, song, `Song ${song}`, index + 1);
+      seedMatch(id * 10, id * 100 + index, song, PROVIDER_TRACK_MATCHER_VERSION);
+    });
+  };
+  seed(1, "First Taste", [1], "Single");
+  seed(2, "The Album", [1, 2], "Album");
+  curate();
+  assert.deepEqual(monitoredEditions(), [20]);
+  assert.equal(albumDecisionView(db, "group-1").label, "Unmonitored by curation: its songs are on The Album");
+
+  db.prepare("INSERT INTO LibraryUserExclusions (library_id, release_group_id, edition_id) SELECT library_id, 2, NULL FROM LibraryEditions").run();
+  curate();
+  assert.notEqual(albumDecisionView(db, "group-1").label, "Unmonitored by curation: its songs are on The Album");
+});
+
 test("on a compilation only the artist's own songs count", () => {
   const curatedWith = (input: { secondary: string; mixer?: "guest"; onTheCover?: boolean; guestSongs: number[]; otherSongs?: number[]; album: number[] }): number[] => {
     reset();

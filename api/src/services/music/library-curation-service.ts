@@ -150,8 +150,10 @@ export interface CurationPass {
   evaluatedEditionIds: readonly number[];
   userDecisions: string;
   staleFileEditionIds: ReadonlySet<number>;
-  /** Albums that were monitored and may leave; null while automatic curation is off. */
+  /** Albums not chosen that were monitored, or whose songs are all on chosen ones; null while automatic curation is off. */
   replaceableReleaseGroups: ReadonlyArray<{ releaseGroupId: number; replacementTitle: string | null }> | null;
+  /** Every album this pass could choose, so a mark that no longer holds goes. */
+  candidateReleaseGroupIds: readonly number[];
 }
 
 export class LibraryCurationService {
@@ -1134,8 +1136,15 @@ export class LibraryCurationService {
         candidate,
       ]);
     }
-    const representatives = allCandidates.filter((candidate) =>
-      reconciledRepresentativeMap.get(candidate.releaseGroupId) === candidate.editionId);
+    const chosenByUnit = new Map<number, CurationEditionCandidate[]>();
+    for (const candidate of allCandidates) {
+      if (!selectedEditionIdsSet.has(candidate.editionId)) continue;
+      for (const unitId of candidate.attainableUnitIds) {
+        chosenByUnit.set(unitId, [...(chosenByUnit.get(unitId) ?? []), candidate]);
+      }
+    }
+    const leavesNothingOut = (candidate: CurationEditionCandidate) => candidate.attainableUnitIds.size > 0
+      && [...candidate.attainableUnitIds].every((unitId) => attainableUnitIdsSet.has(unitId));
     timer.report(`library ${input.libraryId}: ${evaluatedEditions.length} edition(s)`);
     return {
       libraryId: input.libraryId,
@@ -1149,19 +1158,15 @@ export class LibraryCurationService {
       userDecisions,
       staleFileEditionIds,
       replaceableReleaseGroups: redundancyEnabled
-        ? [...monitoredGroupsBefore]
-          .filter((id) => candidatesByGroup.has(id)
-            && !reconciledRepresentativeMap.has(id)
-            && !excludedReleaseGroupIdsSet.has(id))
-          .map((releaseGroupId) => ({
+        ? [...candidatesByGroup]
+          .filter(([id, candidates]) => !reconciledRepresentativeMap.has(id)
+            && (monitoredGroupsBefore.has(id) || candidates.every(leavesNothingOut)))
+          .map(([releaseGroupId, candidates]) => ({
             releaseGroupId,
-            replacementTitle: replacementTitleFor(
-              candidatesByGroup.get(releaseGroupId)!,
-              representatives,
-              editionTitleById,
-            ),
+            replacementTitle: replacementTitleFor(candidates, chosenByUnit, editionTitleById),
           }))
         : null,
+      candidateReleaseGroupIds: [...candidatesByGroup.keys()],
     };
   }
 
@@ -1218,15 +1223,18 @@ export class LibraryCurationService {
             pass.libraryId,
             jsonList(pass.replaceableReleaseGroups.map((group) => group.releaseGroupId)),
           ) as Array<{ release_group_id: number }>).map((row) => row.release_group_id));
-      const newlyReplaced = pass.replaceableReleaseGroups.filter((group) => !stillMonitored.has(group.releaseGroupId));
-      const staleOutcomes = pass.result.selectedReleaseGroupIds.length === 0
-        ? []
-        : (this.db.prepare(`
-            SELECT release_group_id FROM LibraryCurationOutcomes
-            WHERE library_id = ? AND release_group_id IN ${SQL_JSON_LIST}
-          `).pluck().all(pass.libraryId, jsonList(pass.result.selectedReleaseGroupIds)) as number[]);
-      if (staleOutcomes.length > 0 || newlyReplaced.length > 0) {
-        syncCurationOutcomes(this.db, pass.libraryId, staleOutcomes, newlyReplaced);
+      const replaced = pass.replaceableReleaseGroups.filter((group) => !stillMonitored.has(group.releaseGroupId));
+      const replacedIds = new Set(replaced.map((group) => group.releaseGroupId));
+      const decidedIds = [...new Set([...pass.candidateReleaseGroupIds, ...pass.result.selectedReleaseGroupIds])];
+      const recorded = new Map(this.db.prepare(`
+        SELECT release_group_id, replacement_title FROM LibraryCurationOutcomes
+        WHERE library_id = ? AND release_group_id IN ${SQL_JSON_LIST}
+      `).raw().all(pass.libraryId, jsonList(decidedIds)) as Array<[number, string | null]>);
+      const outdated = [...recorded.keys()].filter((id) => !replacedIds.has(id));
+      const changed = replaced.filter(({ releaseGroupId, replacementTitle }) =>
+        !recorded.has(releaseGroupId) || recorded.get(releaseGroupId) !== replacementTitle);
+      if (outdated.length > 0 || changed.length > 0) {
+        syncCurationOutcomes(this.db, pass.libraryId, outdated, changed);
       }
     }
   }
@@ -1302,14 +1310,19 @@ function secondaryTypeRankFor(raw: string | null): number {
 /** Where the songs of an album that leaves are: the album with most of them, and how many more it takes. */
 function replacementTitleFor(
   leaving: readonly CurationEditionCandidate[],
-  representatives: readonly CurationEditionCandidate[],
+  chosenByUnit: ReadonlyMap<number, readonly CurationEditionCandidate[]>,
   editionTitleById: ReadonlyMap<number, string>,
 ): string | null {
   const dropped = new Set(leaving.flatMap((candidate) => [...candidate.attainableUnitIds]));
-  let albums = representatives.map((candidate) => ({
-    title: editionTitleById.get(candidate.editionId),
-    songs: [...candidate.attainableUnitIds].filter((unitId) => dropped.has(unitId)),
-  })).filter((album) => album.title && album.songs.length > 0);
+  const songsByEdition = new Map<number, number[]>();
+  for (const unitId of dropped) {
+    for (const { editionId } of chosenByUnit.get(unitId) ?? []) {
+      songsByEdition.set(editionId, [...(songsByEdition.get(editionId) ?? []), unitId]);
+    }
+  }
+  let albums = [...songsByEdition]
+    .map(([editionId, songs]) => ({ title: editionTitleById.get(editionId), songs }))
+    .filter((album) => album.title);
   const titles: string[] = [];
   while (albums.length > 0) {
     const best = albums.reduce((most, album) => album.songs.length > most.songs.length ? album : most);

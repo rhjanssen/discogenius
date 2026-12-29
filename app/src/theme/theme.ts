@@ -395,6 +395,36 @@ function pickBrandStepIndex<const Steps extends readonly (keyof BrandVariants)[]
     return index >= 0 ? index : 0;
 }
 
+/**
+ * Status colours as one calm family, as Sonarr's redesign has them: coral,
+ * amber and green of about the same lightness and chroma. Fluent's own are far
+ * more saturated, and its warning is nearly its error red and our logo orange.
+ * Lightness, and with it contrast, stays Fluent's. Only the dark theme's solid
+ * fills go up, because the text on them is black here.
+ */
+const STATUS_FAMILIES = [
+    { tokens: /^color(PaletteRed|StatusDanger)/, hue: 28, maxChroma: 52 },
+    { tokens: /^color(PaletteDarkOrange|PaletteYellow|StatusWarning)/, hue: 76, maxChroma: 58 },
+    { tokens: /^color(PaletteGreen|StatusSuccess)/, hue: 155, maxChroma: 42 },
+];
+const DARK_FILL_LIFT = 12;
+const DARK_MAX_LIGHTNESS = 82;
+/** For text on the light base (#F3F3F3 rather than Fluent's white) and white text on a fill. */
+const LIGHT_MAX_LIGHTNESS = 46;
+/** Yellow fills have dark text in both themes. */
+const LIGHT_CONTRAST_TOKENS = /Foreground\d$|(?<!Yellow)Background3$/;
+
+function statusColors(theme: Theme, mode: "light" | "dark"): Partial<Theme> {
+    return Object.fromEntries(Object.entries(theme).flatMap(([token, value]) => {
+        const family = STATUS_FAMILIES.find(({ tokens }) => tokens.test(token));
+        if (!family) return [];
+        const [lightness, chroma] = hex_to_LCH(String(value));
+        const lifted = mode === "light" ? Math.min(lightness, LIGHT_CONTRAST_TOKENS.test(token) ? LIGHT_MAX_LIGHTNESS : 100)
+            : Math.min(DARK_MAX_LIGHTNESS, lightness + (token.includes("Background3") ? DARK_FILL_LIFT : 0));
+        return [[token, LCH_to_hex([lifted, Math.min(chroma, family.maxChroma), family.hue])]];
+    }));
+}
+
 // Keep Fluent's distinct text, fill and interaction steps. Making all of them
 // the bright logo color drops white button labels below readable contrast.
 // Light brand text sits on the neutral base (#F3F3F3) and translucent cards,
@@ -425,6 +455,7 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
         const step = (offset: number) => brand[LIGHT_BRAND_STEPS[Math.min(index + offset, LIGHT_BRAND_STEPS.length - 1)]];
         return {
             ...base,
+            ...statusColors(base, mode),
             ...states,
             ...(index > 0 ? {
                 colorBrandBackground: step(0),
@@ -452,6 +483,7 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
     const step = (offset: number) => brand[DARK_BRAND_STEPS[Math.min(index + offset, DARK_BRAND_STEPS.length - 1)]];
     return {
         ...base,
+        ...statusColors(base, mode),
         ...states,
         colorBrandForeground1: brand[130],
         colorBrandForeground2: brand[140],

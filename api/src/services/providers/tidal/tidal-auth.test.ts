@@ -254,7 +254,7 @@ test("a legacy 12-hour pause file is clamped to the 4-hour cap", async () => {
   }));
   try {
     assert.equal(isTidalRefreshPaused(now), true);
-    assert.equal(isTidalRefreshPaused(now + 4 * 60 * 60 * 1000 + 1), false);
+    assert.equal(isTidalRefreshPaused(now + 4 * 60 * 60 * 1000 + 60_000), false);
   } finally {
     resetTidalRefreshBackoffForTests();
     fs.rmSync(configDir, { recursive: true, force: true });

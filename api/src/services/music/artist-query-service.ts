@@ -278,7 +278,7 @@ function loadArtistReleaseGroupRows(artistMbid: string): any[] {
           ELSE 0
         END AS wanted,
         (
-          SELECT COALESCE(outcome.replacement_title, '')
+          SELECT outcome.replacement_title
           FROM LibraryCurationOutcomes outcome
           WHERE outcome.release_group_id = release_group.id
             AND outcome.library_id IN (SELECT id FROM Libraries WHERE enabled = 1)

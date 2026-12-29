@@ -711,11 +711,11 @@ const ArtistPage = () => {
       <Badge appearance="filled" color="informative" icon={<LockClosed24 />}>
         Locked
       </Badge>
-    ) : (item.redundant_of != null ? (
+    ) : (item.redundant_of ? (
       <Badge
         appearance="filled"
         color="subtle"
-        title={item.redundant_of ? `Its songs are on ${item.redundant_of}` : "Its songs are on other albums"}
+        title={`Its songs are on ${item.redundant_of}`}
       >
         Redundant
       </Badge>

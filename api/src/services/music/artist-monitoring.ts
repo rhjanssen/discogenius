@@ -41,7 +41,6 @@ export type ArtistMonitorRow = Record<string, unknown> & {
     policy?: ArtistPolicy | null;
     downloaded?: number | null;
     effective_monitor?: number | null;
-    artist_types?: string | null;
     memberships: ArtistLibraryMembership[];
 };
 
@@ -65,7 +64,6 @@ function identityToMonitorRow(identity: NonNullable<ReturnType<typeof loadArtist
         added_at: identity.added_at,
         policy: identity.policy,
         effective_monitor: identity.memberships.some((membership) => membership.policy !== "none") ? 1 : 0,
-        artist_types: identity.type ? JSON.stringify([identity.type]) : null,
         memberships: identity.memberships,
     };
 }

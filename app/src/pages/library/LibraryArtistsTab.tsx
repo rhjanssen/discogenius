@@ -40,29 +40,6 @@ const Tag24 = bundleIcon(Tag24Filled, Tag24Regular);
 const Rename24 = bundleIcon(Rename24Filled, Rename24Regular);
 const Video24 = bundleIcon(Video24Filled, Video24Regular);
 
-/** MusicBrainz artist "type" (Person, Group, …) is stored as a JSON array on
- * artist_types. Show the primary type in the list, Lidarr-style. */
-function formatArtistType(artistTypes: unknown): string | null {
-  let value: unknown = artistTypes;
-  if (typeof artistTypes === "string") {
-    const trimmed = artistTypes.trim();
-    if (!trimmed) return null;
-    if (trimmed.startsWith("[")) {
-      try {
-        value = JSON.parse(trimmed);
-      } catch {
-        value = trimmed;
-      }
-    } else {
-      value = trimmed;
-    }
-  }
-  const first = Array.isArray(value) ? value[0] : value;
-  const label = String(first ?? "").trim();
-  if (!label || label.toLowerCase() === "artist") return null;
-  return label.charAt(0).toUpperCase() + label.slice(1).toLowerCase();
-}
-
 type ArtistSelectionBarProps = {
   selectedCount: number;
   allVisibleSelected: boolean;
@@ -231,12 +208,16 @@ export function useLibraryArtistColumns({
       align: "left",
       minWidth: 1024,
       className: dgCell.hideOnTablet,
-      render: (artist: any) => {
-        const type = formatArtistType(artist.artist_types);
-        return type
-          ? <Text size={200}>{type}</Text>
-          : <Text size={200} className={dgCell.statSecondary}>—</Text>;
-      },
+      render: (artist: any) => <Text size={200}>{artist.type || "—"}</Text>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      width: "80px",
+      align: "left",
+      minWidth: 1024,
+      className: dgCell.hideOnTablet,
+      render: (artist: any) => <Text size={200}>{artist.status === "ended" ? "Ended" : "Active"}</Text>,
     },
     {
       key: "albums",

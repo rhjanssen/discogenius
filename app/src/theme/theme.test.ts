@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hex_to_LCH } from "./fluentThemeDesigner/palettes";
 import {
   buildMaterialCss,
   compositeFill,
@@ -127,5 +128,20 @@ describe("material custom properties", () => {
       "--dg-material-acrylic-tint": "transparent",
     });
     for (const value of Object.values(declarations(reduced))) expect(value).not.toMatch(/rgba/);
+  });
+
+  it.each(["light", "dark"] as const)("keeps %s status colours readable and as strong as each other", (mode) => {
+    const theme = createDiscogeniusTheme(discogeniusOrangeTheme, mode);
+    const base = getMaterialPalette(mode).fillBase.color;
+    for (const text of [theme.colorPaletteRedForeground1, theme.colorPaletteGreenForeground1, theme.colorPaletteYellowForeground2, theme.colorStatusWarningForeground3]) {
+      expect(contrastRatio(text, base), `${text} on ${base}`).toBeGreaterThanOrEqual(4.5);
+    }
+    const fills = [theme.colorPaletteRedBackground3, theme.colorPaletteGreenBackground3, theme.colorPaletteDarkOrangeBackground3];
+    for (const fill of fills) {
+      expect(contrastRatio(fill, base), `${fill} on ${base}`).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(theme.colorNeutralForegroundOnBrand, fill), `text on ${fill}`).toBeGreaterThanOrEqual(4.5);
+    }
+    const lightness = fills.map((fill) => hex_to_LCH(fill)[0]);
+    expect(Math.max(...lightness) - Math.min(...lightness)).toBeLessThan(8);
   });
 });
