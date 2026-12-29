@@ -1106,41 +1106,61 @@ const QueueList = () => {
             {hasQueueRows ? (
                 <section className={styles.queueSection} aria-label="Download queue">
                     {hasPendingReorderUi ? (
-                        <div className={styles.queueSectionActions}>
+                        <div
+                            className={mergeClasses(
+                                styles.queueSectionActions,
+                                isSelectionMode ? styles.queueSectionActionsSticky : undefined,
+                            )}
+                            role={isSelectionMode ? "toolbar" : undefined}
+                            aria-label={isSelectionMode ? "Queue selection actions" : undefined}
+                        >
                             {isSelectionMode ? (
                                 <>
-                                    <Text className={styles.queueSectionSelectionCount}>
-                                        {selectedPendingCount === 1 ? '1 selected' : `${selectedPendingCount} selected`}
-                                    </Text>
-                                    <Button
-                                        size="small"
-                                        appearance="subtle"
-                                        onClick={() => pendingGroupSelection.selectAllVisible()}
-                                        disabled={pendingGroupSelection.allVisibleSelected || isQueueMutationPending}
-                                    >
-                                        Select all
-                                    </Button>
-                                    <Button size="small" appearance="subtle" onClick={exitSelectionMode} disabled={isQueueMutationPending}>
-                                        Clear
-                                    </Button>
-                                    <Button
-                                        size="small"
-                                        appearance="subtle"
-                                        icon={<ArrowUp24 />}
-                                        onClick={() => { void handleSelectedGroupsMoveToEdge('top'); }}
-                                        disabled={!canMoveSelectedTop || isQueueMutationPending}
-                                    >
-                                        Move to top
-                                    </Button>
-                                    <Button
-                                        size="small"
-                                        appearance="subtle"
-                                        icon={<Delete24 />}
-                                        onClick={() => { void handleRemoveSelectedGroups(); }}
-                                        disabled={selectedPendingCount === 0 || isQueueMutationPending}
-                                    >
-                                        Remove selected
-                                    </Button>
+                                    <div className={styles.queueSelectionMeta}>
+                                        <Text className={styles.queueSectionSelectionCount}>
+                                            {selectedPendingCount === 1 ? '1 selected' : `${selectedPendingCount} selected`}
+                                        </Text>
+                                        <Button
+                                            size="small"
+                                            appearance="subtle"
+                                            className={styles.queueSelectionButton}
+                                            onClick={() => pendingGroupSelection.selectAllVisible()}
+                                            disabled={pendingGroupSelection.allVisibleSelected || isQueueMutationPending}
+                                        >
+                                            Select all
+                                        </Button>
+                                        <Button
+                                            size="small"
+                                            appearance="subtle"
+                                            className={styles.queueSelectionButton}
+                                            onClick={exitSelectionMode}
+                                            disabled={isQueueMutationPending}
+                                        >
+                                            Clear
+                                        </Button>
+                                    </div>
+                                    <div className={styles.queueSelectionButtons}>
+                                        <Button
+                                            size="small"
+                                            appearance="subtle"
+                                            className={styles.queueSelectionPrimaryButton}
+                                            icon={<ArrowUp24 />}
+                                            onClick={() => { void handleSelectedGroupsMoveToEdge('top'); }}
+                                            disabled={!canMoveSelectedTop || isQueueMutationPending}
+                                        >
+                                            Move to top
+                                        </Button>
+                                        <Button
+                                            size="small"
+                                            appearance="subtle"
+                                            className={styles.queueSelectionPrimaryButton}
+                                            icon={<Delete24 />}
+                                            onClick={() => { void handleRemoveSelectedGroups(); }}
+                                            disabled={selectedPendingCount === 0 || isQueueMutationPending}
+                                        >
+                                            Remove selected
+                                        </Button>
+                                    </div>
                                 </>
                             ) : (
                                 <Button

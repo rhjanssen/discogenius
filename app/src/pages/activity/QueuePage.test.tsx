@@ -45,7 +45,10 @@ const queueFeed = vi.hoisted(() => ({
 
 vi.mock("@/hooks/useQueueStatus", () => ({ useQueueStatus: () => queue }));
 vi.mock("@/hooks/useQueue", () => ({ useQueue: () => queueFeed }));
-vi.mock("@/hooks/useBreakpoint", () => ({ useBreakpoint: () => "expanded" }));
+vi.mock("@/hooks/useBreakpoint", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useBreakpoint")>()),
+  useBreakpoint: () => "expanded",
+}));
 vi.mock("@/hooks/useNoServiceConnected", () => ({ useNoServiceConnected: () => false }));
 vi.mock("./QueueList", () => ({ default: () => null }));
 
@@ -123,6 +126,36 @@ describe("QueueList selection toolbar", () => {
   it("hides the Select toggle when no pending reorderable items exist", () => {
     renderQueueList([makeQueueItem({ id: 100, title: "Wild World", status: "downloading" })]);
     expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+  });
+
+  it("renders the active selection toolbar as a sticky opaque bar while keeping controls grouped", () => {
+    document.documentElement.style.setProperty("--dg-fill-solid-base", "#f3f3f3");
+    document.documentElement.style.setProperty("--dg-app-bar-height", "56px");
+    try {
+      renderQueueList([
+        makeQueueItem({ id: 100, title: "Wild World", status: "downloading" }),
+        makeQueueItem({ id: 101, title: "Bad Blood" }),
+        makeQueueItem({ id: 102, title: "Doom Days" }),
+      ]);
+
+      expect(screen.queryByRole("toolbar", { name: "Queue selection actions" })).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      const toolbar = screen.getByRole("toolbar", { name: "Queue selection actions" });
+      const style = getComputedStyle(toolbar);
+      expect(style.position).toBe("sticky");
+      expect(style.top).toBe("56px");
+      expect(style.backgroundColor).toMatch(/^(#f3f3f3|rgb\(243,\s*243,\s*243\))$/i);
+      expect(Number(style.zIndex)).toBeGreaterThan(10);
+      expect(toolbar).toHaveTextContent("0 selected");
+      expect(toolbar).toHaveTextContent("Select all");
+      expect(toolbar).toHaveTextContent("Clear");
+      expect(toolbar).toHaveTextContent("Move to top");
+      expect(toolbar).toHaveTextContent("Remove selected");
+    } finally {
+      document.documentElement.style.removeProperty("--dg-fill-solid-base");
+      document.documentElement.style.removeProperty("--dg-app-bar-height");
+    }
   });
 
   it("lets users enter selection mode via Select and move or remove selected items", async () => {

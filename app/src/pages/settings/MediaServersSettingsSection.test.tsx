@@ -216,4 +216,21 @@ describe("MediaServersSettingsSection", () => {
     expect(await screen.findByText("Compared 0 albums.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Repair in Plex" })).not.toBeInTheDocument();
   });
+
+  it("associates every form field with an id or name and a matching label", async () => {
+    Object.assign(config, { plex_url: "http://plex:32400", plex_token_configured: true });
+    fireEvent.click(await screen.findByRole("switch", { name: /Update Plex/ }));
+    await screen.findByLabelText("Address");
+
+    const fields = Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea"));
+    expect(fields.length).toBeGreaterThanOrEqual(7);
+
+    for (const field of fields) {
+      expect(Boolean(field.id || field.name), `missing id/name on ${field.outerHTML}`).toBe(true);
+      const label = field.id
+        ? document.querySelector(`label[for="${CSS.escape(field.id)}"]`)
+        : field.closest("label");
+      expect(label, `missing <label> for ${field.outerHTML}`).not.toBeNull();
+    }
+  });
 });

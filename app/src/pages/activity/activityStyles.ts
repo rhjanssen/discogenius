@@ -1,6 +1,7 @@
 import { makeStyles, tokens } from "@fluentui/react-components";
-import { collectionRowPadding } from "@/components/ui/sharedLayoutStyles";
-import { cardSecondarySurfaceStyles, cardSurfaceStyles } from "@/theme/materials";
+import { collectionRowPadding, appBarHeightCssVariable } from "@/components/ui/sharedLayoutStyles";
+import { breakpointMedia } from "@/hooks/useBreakpoint";
+import { cardSecondarySurfaceStyles, cardSurfaceStyles, forcedColorsMedia } from "@/theme/materials";
 import { materialTokens } from "@/theme/theme";
 
 export const useActivityStyles = makeStyles({
@@ -44,9 +45,61 @@ export const useActivityStyles = makeStyles({
         flexWrap: "wrap",
         minWidth: 0,
     },
+    queueSectionActionsSticky: {
+        position: "sticky",
+        top: `var(${appBarHeightCssVariable}, 48px)`,
+        // Above list content and DataGrid headers (10), below PlayerBar (40) and app bar (50).
+        zIndex: 20,
+        justifyContent: "space-between",
+        rowGap: tokens.spacingVerticalXS,
+        columnGap: tokens.spacingHorizontalS,
+        padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
+        borderRadius: tokens.borderRadiusMedium,
+        backgroundColor: materialTokens.fillSolidBase,
+        border: `${tokens.strokeWidthThin} solid ${materialTokens.strokeSurface}`,
+        boxShadow: tokens.shadow8,
+        [forcedColorsMedia]: {
+            backgroundColor: "Canvas",
+            borderTopColor: "CanvasText",
+            borderRightColor: "CanvasText",
+            borderBottomColor: "CanvasText",
+            borderLeftColor: "CanvasText",
+        },
+    },
+    queueSelectionMeta: {
+        display: "flex",
+        alignItems: "center",
+        gap: tokens.spacingHorizontalXS,
+        flexWrap: "wrap",
+        minWidth: 0,
+    },
+    queueSelectionButtons: {
+        display: "flex",
+        alignItems: "center",
+        gap: tokens.spacingHorizontalXS,
+        flexWrap: "wrap",
+        marginLeft: "auto",
+        [breakpointMedia.compactOnly]: {
+            width: "100%",
+            marginLeft: 0,
+            justifyContent: "space-between",
+        },
+    },
+    queueSelectionButton: {
+        [breakpointMedia.compactOnly]: {
+            minHeight: "36px",
+        },
+    },
+    queueSelectionPrimaryButton: {
+        [breakpointMedia.compactOnly]: {
+            flex: "1 1 0",
+            minHeight: "36px",
+        },
+    },
     queueSectionSelectionCount: {
         color: tokens.colorNeutralForeground3,
         whiteSpace: "nowrap",
+        paddingInlineEnd: tokens.spacingHorizontalXXS,
     },
     syncNotice: {
         display: "flex",

@@ -96,3 +96,19 @@ it("explains that a folder scan is needed first and offers nothing to remove", a
   await screen.findByText("Run Scan Library Files first.");
   expect(screen.getByRole("button", { name: "Remove all stray files" })).toBeDisabled();
 });
+
+it("keeps horizontal viewport inset on narrow screens", async () => {
+  vi.spyOn(api, "getLatestStrayFileScan").mockResolvedValue({ inventoryCommandId: 7 });
+  vi.spyOn(api, "getStrayFiles").mockResolvedValue({
+    inventoryCommandId: 7,
+    entries: [{ path: "/music/very/long/path/to/stray.txt", reason: "unowned", eligible: true }],
+    nextCursor: null,
+  });
+  renderDialog();
+
+  await screen.findByText("/music/very/long/path/to/stray.txt");
+  const dialog = screen.getByRole("dialog", { name: "Stray files", hidden: true });
+  const style = getComputedStyle(dialog);
+  expect(style.width).toMatch(new RegExp(`^calc\\((100vw|${window.innerWidth}px) - 2 \\* 16px\\)$`));
+  expect(style.maxWidth).toBe("600px");
+});

@@ -19,6 +19,7 @@ const ChevronUp16 = bundleIcon(ChevronUp16Filled, ChevronUp16Regular);
 
 const useStyles = makeStyles({
     container: {
+        width: '100%',
         // A comfortable line length on a wide window.
         maxWidth: '900px',
         // Parent flex gaps own the spacing (artist titleBlock XS/SNudge,
@@ -37,6 +38,7 @@ const useStyles = makeStyles({
         display: '-webkit-box',
         WebkitLineClamp: '2',
         WebkitBoxOrient: 'vertical',
+        textOverflow: 'ellipsis',
     },
     expanded: {
         display: 'block',
@@ -100,7 +102,10 @@ function collapsedPreview(node: ReactNode, maxLength = 420): string {
     if (text.length <= maxLength) return text;
     const candidate = text.slice(0, maxLength + 1);
     const lastBreak = candidate.lastIndexOf(' ');
-    return `${candidate.slice(0, lastBreak > maxLength * 0.75 ? lastBreak : maxLength).trimEnd()}…`;
+    const truncated = candidate
+        .slice(0, lastBreak > maxLength * 0.75 ? lastBreak : maxLength)
+        .replace(/[\s.,;:!?\u2026\-–—]+$/, '');
+    return `${truncated}…`;
 }
 
 export function ExpandableMetadataBlock({

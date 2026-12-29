@@ -75,3 +75,107 @@ test("a delisted Deezer album is tried once per job and marked unavailable after
   assert.equal(availability(), "unavailable");
   assert.notEqual(getPendingAcquisitionPlanningRevision(), null, "the next missing pass replans instead of requeueing this offer");
 });
+
+test("Deezer _NoMediaUrl falls back immediately to another connected provider", async () => {
+  saveDeezerCredentials({ arl: "b".repeat(192) });
+  const { streamingProviderManager } = await import("../providers/index.js");
+  if (![...streamingProviderManager.getAllStreamingProviders()].some((provider) => provider.id === "alt-stereo")) {
+    streamingProviderManager.registerStreamingProvider({
+      id: "alt-stereo",
+      name: "Alt Stereo",
+      capabilities: {},
+      isAuthenticated: () => true,
+    } as never);
+  }
+  const origCanAccess = streamingProviderManager.canAccessMedia.bind(streamingProviderManager);
+  streamingProviderManager.canAccessMedia = (id: string) => id === "deezer" || id === "alt-stereo" || origCanAccess(id);
+
+  db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (901, 'artist-dz-fb', 'Fallback Artist')").run();
+  db.prepare("INSERT INTO Albums (id, mbid, artist_metadata_id, artist_mbid, title, primary_type) VALUES (901, 'rg-dz-fb', 901, 'artist-dz-fb', 'Fallback Album', 'album')").run();
+  db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_metadata_id, artist_mbid, title, track_count, media_count) VALUES (901, 'rel-dz-fb', 901, 'rg-dz-fb', 901, 'artist-dz-fb', 'Fallback Album', 1, 1)").run();
+  db.prepare("INSERT INTO Recordings (id, mbid, artist_metadata_id, artist_mbid, title, is_video) VALUES (901, 'rec-dz-fb', 901, 'artist-dz-fb', 'Track One', 0)").run();
+  db.prepare("INSERT INTO Tracks (id, mbid, album_edition_id, release_mbid, recording_id, recording_mbid, title, medium_position, position) VALUES (901, 'trk-dz-fb', 901, 'rel-dz-fb', 901, 'rec-dz-fb', 'Track One', 1, 1)").run();
+
+  const dzItem = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
+    VALUES ('deezer', 'track', 'dz-nomedia-1', 'Track One', 'available')
+    RETURNING id
+  `).get() as { id: number };
+  const altItem = db.prepare(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
+    VALUES ('alt-stereo', 'track', 'alt-1', 'Track One', 'available')
+    RETURNING id
+  `).get() as { id: number };
+
+  db.prepare(`
+    INSERT INTO ProviderTrackMatches (provider_track_item_id, recording_id, track_id, match_state, decision_source, confidence, method, matcher_version)
+    VALUES (?, 901, 901, 'accepted', 'automatic', 1, 'test', 5),
+           (?, 901, 901, 'accepted', 'automatic', 1, 'test', 5)
+  `).run(dzItem.id, altItem.id);
+  db.prepare(`
+    INSERT INTO ProviderItemAudioVariants (provider_item_id, variant_key, quality_class, availability)
+    VALUES (?, 'lossless', 'lossless', 'available'),
+           (?, 'lossless', 'lossless', 'available')
+  `).run(dzItem.id, altItem.id);
+
+  const outputTail = "NonStreamableError: Deezer requested quality unavailable: no media URL for this track; legacy 128 kbps fallback disabled.";
+  let deezerRuns = 0;
+  let altRuns = 0;
+  downloadBackendRegistry.register(new StreamripDeezerBackend(async () => {
+    deezerRuns += 1;
+    return { exitCode: 1, outputTail, classifiedErrors: classifyStreamripOutput(outputTail), producedFiles: [] };
+  }));
+  downloadBackendRegistry.register({
+    id: "alt-stereo-dz-fallback-test",
+    supportedProviders: ["alt-stereo"],
+    capabilities: ["stereo"],
+    async download(request) {
+      altRuns += 1;
+      fs.mkdirSync(request.downloadPath, { recursive: true });
+      fs.writeFileSync(path.join(request.downloadPath, `${request.providerId}.flac`), "audio");
+    },
+  });
+
+  db.prepare(`
+    INSERT INTO commands (id, name, payload, status, worker_id)
+    VALUES (93010, 'DownloadTrack', ?, 'started', 'deezer-fallback-test')
+  `).run(JSON.stringify({
+    provider: "deezer",
+    providerId: "dz-nomedia-1",
+    type: "track",
+    canonicalTrackMbid: "trk-dz-fb",
+    canonicalRecordingMbid: "rec-dz-fb",
+    slot: "stereo",
+  }));
+
+  const processor = new DownloadProcessor() as any;
+  const entry = {
+    provider: "deezer",
+    type: "track" as const,
+    providerId: "dz-nomedia-1",
+    workerId: "deezer-fallback-test",
+    abortController: new AbortController(),
+    cancelRequested: false,
+    timer: new PhaseTimer(),
+  };
+
+  try {
+    await processor.downloadItem(93010, "dz-nomedia-1", "track", {
+      provider: "deezer",
+      providerId: "dz-nomedia-1",
+      type: "track",
+      canonicalTrackMbid: "trk-dz-fb",
+      canonicalRecordingMbid: "rec-dz-fb",
+      slot: "stereo",
+    }, entry);
+
+    assert.equal(deezerRuns, 1, "Deezer _NoMediaUrl must not retry on the same offer");
+    assert.equal(altRuns, 1, "Deezer _NoMediaUrl must fall back to the other connected provider");
+    assert.equal(entry.provider, "alt-stereo");
+    assert.equal(entry.providerId, "alt-1");
+  } finally {
+    streamingProviderManager.canAccessMedia = origCanAccess;
+    clearInterval(processor.progressFlushTimer);
+    processor.progressBuffer?.clear();
+  }
+});
