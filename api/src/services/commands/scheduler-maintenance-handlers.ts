@@ -179,9 +179,14 @@ export async function runLowCouplingMaintenanceJob(
             return;
         }
         case CommandNames.BackupDatabase: {
-            context.updateCommandDescription({ progress: 10, description: 'Creating and checking database backup' });
+            context.updateCommandDescription({ progress: 5, description: 'Starting database backup' });
             const { backupDatabase } = await import('../database/database-backup.js');
-            const { backupPath, prunedCount, integrity } = await backupDatabase();
+            const { backupPath, prunedCount, integrity } = await backupDatabase({
+                onProgress: ({ progress, phase }) => {
+                    context.updateCommandDescription({ progress, description: phase });
+                },
+                isCancelled: () => CommandQueueManager.stopRequested(job.id),
+            });
             context.updateCommandDescription({
                 progress: 100,
                 description: `Created database backup ${path.basename(backupPath)}`
