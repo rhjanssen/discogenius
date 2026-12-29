@@ -233,4 +233,103 @@ describe("MediaServersSettingsSection", () => {
       expect(label, `missing <label> for ${field.outerHTML}`).not.toBeNull();
     }
   });
+
+  it("hides the comparison details accordion when the structured report has 0 issues", async () => {
+    Object.assign(config, { plex_url: "http://plex:32400", plex_token_configured: true });
+    vi.spyOn(api, "getMediaServerComparison").mockResolvedValue({
+      status: "done",
+      message: "Compared 12 albums. Each has the right MusicBrainz ID and is shown once.",
+      repairableCount: 0,
+      report: {
+        albums: 12,
+        split: [],
+        splitTotal: 0,
+        misidentified: [],
+        misidentifiedTotal: 0,
+        mixed: [],
+        mixedTotal: 0,
+        fixed: 0,
+        errors: [],
+        errorsTotal: 0,
+      },
+    });
+
+    fireEvent.click(await screen.findByRole("switch", { name: /Update Plex/ }));
+    expect(await screen.findByText(/Compared 12 albums\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /View details/i })).not.toBeInTheDocument();
+  });
+
+  it("renders a collapsible View details accordion grouping split, misidentified, mixed, and error items", async () => {
+    Object.assign(config, { plex_url: "http://plex:32400", plex_token_configured: true });
+    vi.spyOn(api, "getMediaServerComparison").mockResolvedValue({
+      status: "done",
+      message: "Compared 15 albums. Shown more than once: Dire Straits, Making Movies.",
+      repairableCount: 3,
+      report: {
+        albums: 15,
+        split: [
+          { kind: "artist", title: "Dire Straits" },
+          { kind: "album", title: "Making Movies" },
+        ],
+        splitTotal: 2,
+        misidentified: [
+          { kind: "album", title: "Brothers in Arms" },
+        ],
+        misidentifiedTotal: 205,
+        mixed: ["Bad Blood (Combined)"],
+        mixedTotal: 1,
+        fixed: 0,
+        errors: ["Plex returned 500 for Making Movies"],
+        errorsTotal: 1,
+      },
+    });
+
+    fireEvent.click(await screen.findByRole("switch", { name: /Update Plex/ }));
+    const toggle = await screen.findByRole("button", { name: /View details/i });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Brothers in Arms")).not.toBeInTheDocument();
+    expect(screen.queryByText("Bad Blood (Combined)")).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("Dire Straits")).toBeInTheDocument();
+    expect(screen.getByText("Making Movies")).toBeInTheDocument();
+    expect(screen.getByText("Brothers in Arms")).toBeInTheDocument();
+    expect(screen.getByText("Bad Blood (Combined)")).toBeInTheDocument();
+    expect(screen.getByText(/split.*manually in Plex|manual.*Plex/i)).toBeInTheDocument();
+    expect(screen.getByText("Plex returned 500 for Making Movies")).toBeInTheDocument();
+    expect(screen.getByText(/Showing first 1 of 205/i)).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("shows View details for mixed-only reports while keeping Repair hidden", async () => {
+    Object.assign(config, { plex_url: "http://plex:32400", plex_token_configured: true });
+    vi.spyOn(api, "getMediaServerComparison").mockResolvedValue({
+      status: "done",
+      message: "Compared 4 albums. Several editions together in one album, which only you can split: Making Movies.",
+      repairableCount: 0,
+      report: {
+        albums: 4,
+        split: [],
+        splitTotal: 0,
+        misidentified: [],
+        misidentifiedTotal: 0,
+        mixed: ["Making Movies"],
+        mixedTotal: 1,
+        fixed: 0,
+        errors: [],
+        errorsTotal: 0,
+      },
+    });
+
+    fireEvent.click(await screen.findByRole("switch", { name: /Update Plex/ }));
+    const toggle = await screen.findByRole("button", { name: /View details/i });
+    expect(screen.queryByRole("button", { name: "Repair in Plex" })).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Making Movies")).toBeInTheDocument();
+    expect(screen.getByText(/split.*manually in Plex|manual.*Plex/i)).toBeInTheDocument();
+  });
 });

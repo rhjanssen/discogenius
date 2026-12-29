@@ -1,8 +1,15 @@
 import { useRef, useState } from "react";
 import {
+    Accordion,
+    AccordionHeader,
+    AccordionItem,
+    AccordionPanel,
+    Badge,
     Button,
     Combobox,
     Field,
+    MessageBar,
+    MessageBarBody,
     Option,
     Spinner,
     Text,
@@ -14,6 +21,7 @@ import type {
     MediaServer,
     MediaServerCheckContract,
     MediaServerComparisonContract,
+    MediaServerComparisonReportContract,
     MediaServersConfigContract,
     MediaServersConfigUpdateContract,
 } from "@contracts/config";
@@ -64,6 +72,43 @@ const useStyles = makeStyles({
     combobox: { minWidth: 0 },
     test: { justifyItems: "start" },
     buttons: { display: "flex", flexWrap: "wrap", gap: tokens.spacingHorizontalS },
+    comparison: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalXS },
+    detailsPanel: {
+        display: "flex",
+        flexDirection: "column",
+        gap: tokens.spacingVerticalM,
+        paddingTop: tokens.spacingVerticalXS,
+    },
+    detailsGroup: {
+        display: "flex",
+        flexDirection: "column",
+        gap: tokens.spacingVerticalXS,
+    },
+    detailsGroupHint: { color: tokens.colorNeutralForeground2 },
+    detailsList: {
+        display: "flex",
+        flexDirection: "column",
+        gap: tokens.spacingVerticalXXS,
+        margin: 0,
+        padding: 0,
+        listStyleType: "none",
+    },
+    detailsItem: {
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        columnGap: tokens.spacingHorizontalS,
+        rowGap: tokens.spacingVerticalXXS,
+        paddingTop: tokens.spacingVerticalXXS,
+        paddingBottom: tokens.spacingVerticalXXS,
+        borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    },
+    detailsItemText: { overflowWrap: "anywhere" },
+    detailsTruncated: { color: tokens.colorNeutralForeground3 },
+    detailsError: {
+        color: tokens.colorPaletteRedForeground1,
+        overflowWrap: "anywhere",
+    },
 });
 
 /** A folder of Discogenius as the server names it: chosen from the server's own folders, or typed. */
@@ -113,12 +158,131 @@ function FolderField({ label, value, check, folder, serverName, videoHint, onSav
 function hasRepairableIssues(comparison: MediaServerComparisonContract | undefined): boolean {
     if (comparison?.status !== "done") return false;
     if (comparison.repairableCount !== undefined) return comparison.repairableCount > 0;
+    if (comparison.report !== undefined) {
+        return (comparison.report.splitTotal + comparison.report.misidentifiedTotal) > 0;
+    }
     const message = comparison.message.trim();
     if (!message) return false;
     if (message.startsWith("Compared 0 albums.") || message.includes("Each has the right MusicBrainz ID and is shown once.")) {
         return false;
     }
     return true;
+}
+
+function hasComparisonDetails(report: MediaServerComparisonReportContract | undefined): boolean {
+    if (!report) return false;
+    return report.splitTotal > 0
+        || report.misidentifiedTotal > 0
+        || report.mixedTotal > 0
+        || report.errorsTotal > 0
+        || report.split.length > 0
+        || report.misidentified.length > 0
+        || report.mixed.length > 0
+        || report.errors.length > 0;
+}
+
+function ComparisonDetailsAccordion({ report, name }: {
+    report: MediaServerComparisonReportContract;
+    name: string;
+}) {
+    const styles = useStyles();
+    return (
+        <Accordion collapsible>
+            <AccordionItem value="details">
+                <AccordionHeader size="small">View details</AccordionHeader>
+                <AccordionPanel className={styles.detailsPanel}>
+                    {report.splitTotal > 0 || report.split.length > 0 ? (
+                        <div className={styles.detailsGroup}>
+                            <Text size={200} weight="semibold">{`Shown more than once (${report.splitTotal})`}</Text>
+                            <Text size={200} className={styles.detailsGroupHint}>
+                                {`Duplicate entries in ${name} that Repair can merge.`}
+                            </Text>
+                            <ul className={styles.detailsList}>
+                                {report.split.map((item, index) => (
+                                    <li key={`${item.kind}:${item.title}:${index}`} className={styles.detailsItem}>
+                                        <Badge appearance="outline" size="small">
+                                            {item.kind === "artist" ? "Artist" : "Album"}
+                                        </Badge>
+                                        <Text size={200} className={styles.detailsItemText}>{item.title}</Text>
+                                    </li>
+                                ))}
+                            </ul>
+                            {report.splitTotal > report.split.length ? (
+                                <Text size={100} className={styles.detailsTruncated}>
+                                    {`Showing first ${report.split.length} of ${report.splitTotal} items.`}
+                                </Text>
+                            ) : null}
+                        </div>
+                    ) : null}
+
+                    {report.misidentifiedTotal > 0 || report.misidentified.length > 0 ? (
+                        <div className={styles.detailsGroup}>
+                            <Text size={200} weight="semibold">{`Wrong or missing MusicBrainz ID (${report.misidentifiedTotal})`}</Text>
+                            <Text size={200} className={styles.detailsGroupHint}>
+                                {`Items in ${name} without the matching MusicBrainz ID that Repair can re-match.`}
+                            </Text>
+                            <ul className={styles.detailsList}>
+                                {report.misidentified.map((item, index) => (
+                                    <li key={`${item.kind}:${item.title}:${index}`} className={styles.detailsItem}>
+                                        <Badge appearance="outline" size="small">
+                                            {item.kind === "artist" ? "Artist" : "Album"}
+                                        </Badge>
+                                        <Text size={200} className={styles.detailsItemText}>{item.title}</Text>
+                                    </li>
+                                ))}
+                            </ul>
+                            {report.misidentifiedTotal > report.misidentified.length ? (
+                                <Text size={100} className={styles.detailsTruncated}>
+                                    {`Showing first ${report.misidentified.length} of ${report.misidentifiedTotal} items.`}
+                                </Text>
+                            ) : null}
+                        </div>
+                    ) : null}
+
+                    {report.mixedTotal > 0 || report.mixed.length > 0 ? (
+                        <div className={styles.detailsGroup}>
+                            <Text size={200} weight="semibold">{`Mixed editions (${report.mixedTotal})`}</Text>
+                            <MessageBar intent="warning" layout="multiline">
+                                <MessageBarBody>
+                                    {`These albums combine tracks from multiple editions into one ${name} album and cannot be repaired automatically. Split them manually in ${name}.`}
+                                </MessageBarBody>
+                            </MessageBar>
+                            <ul className={styles.detailsList}>
+                                {report.mixed.map((title, index) => (
+                                    <li key={`${title}:${index}`} className={styles.detailsItem}>
+                                        <Text size={200} className={styles.detailsItemText}>{title}</Text>
+                                    </li>
+                                ))}
+                            </ul>
+                            {report.mixedTotal > report.mixed.length ? (
+                                <Text size={100} className={styles.detailsTruncated}>
+                                    {`Showing first ${report.mixed.length} of ${report.mixedTotal} items.`}
+                                </Text>
+                            ) : null}
+                        </div>
+                    ) : null}
+
+                    {report.errorsTotal > 0 || report.errors.length > 0 ? (
+                        <div className={styles.detailsGroup}>
+                            <Text size={200} weight="semibold">{`Repair errors (${report.errorsTotal})`}</Text>
+                            <ul className={styles.detailsList}>
+                                {report.errors.map((error, index) => (
+                                    <li key={`${error}:${index}`} className={styles.detailsItem}>
+                                        <Text size={200} className={styles.detailsError}>{error}</Text>
+                                    </li>
+                                ))}
+                            </ul>
+                            {report.errorsTotal > report.errors.length ? (
+                                <Text size={100} className={styles.detailsTruncated}>
+                                    {`Showing first ${report.errors.length} of ${report.errorsTotal} errors.`}
+                                </Text>
+                            ) : null}
+                        </div>
+                    ) : null}
+                </AccordionPanel>
+            </AccordionItem>
+        </Accordion>
+    );
 }
 
 /** Whether the server shows each album once and as the right one, judged by the files it shows. */
@@ -138,37 +302,42 @@ function ComparisonField({ server, name, ready }: { server: MediaServer; name: s
     });
     const running = start.isPending || last?.status === "running";
     const showRepair = hasRepairableIssues(last);
-    const repairableCount = last?.repairableCount;
+    const repairableCount = last?.repairableCount
+        ?? (last?.report ? last.report.splitTotal + last.report.misidentifiedTotal : undefined);
+    const report = last?.status === "done" && hasComparisonDetails(last.report) ? last.report : undefined;
     return (
         <>
-            <Field
-                label={(
-                    <SettingsLabelWithHelp label={`Albums in ${name}`} helpLabel={`About ${name} compare and repair`}>
-                        <Text size={200} weight="semibold">{`Compare and repair in ${name}`}</Text>
-                        <Text size={200}>
-                            Compare checks albums by MusicBrainz ID and never modifies {name}.
-                            Repair only appears after a completed comparison finds issues so you can review duplicates before fixing them.
-                        </Text>
-                    </SettingsLabelWithHelp>
-                )}
-                validationState={start.isError || last?.status === "failed" ? "error" : "none"}
-                validationMessage={start.isError ? "The comparison could not be started." : last?.message}
-            >
-                <div className={styles.buttons}>
-                    <Button
-                        disabledFocusable={!ready || running}
-                        icon={running ? <Spinner size="tiny" /> : undefined}
-                        onClick={() => start.mutate(false)}
-                    >
-                        Compare
-                    </Button>
-                    {showRepair ? (
-                        <Button disabledFocusable={!ready || running} onClick={() => setConfirmRepairOpen(true)}>
-                            {`Repair in ${name}`}
+            <div className={styles.comparison}>
+                <Field
+                    label={(
+                        <SettingsLabelWithHelp label={`Albums in ${name}`} helpLabel={`About ${name} compare and repair`}>
+                            <Text size={200} weight="semibold">{`Compare and repair in ${name}`}</Text>
+                            <Text size={200}>
+                                Compare checks albums by MusicBrainz ID and never modifies {name}.
+                                Repair only appears after a completed comparison finds issues so you can review duplicates before fixing them.
+                            </Text>
+                        </SettingsLabelWithHelp>
+                    )}
+                    validationState={start.isError || last?.status === "failed" ? "error" : "none"}
+                    validationMessage={start.isError ? "The comparison could not be started." : last?.message}
+                >
+                    <div className={styles.buttons}>
+                        <Button
+                            disabledFocusable={!ready || running}
+                            icon={running ? <Spinner size="tiny" /> : undefined}
+                            onClick={() => start.mutate(false)}
+                        >
+                            Compare
                         </Button>
-                    ) : null}
-                </div>
-            </Field>
+                        {showRepair ? (
+                            <Button disabledFocusable={!ready || running} onClick={() => setConfirmRepairOpen(true)}>
+                                {`Repair in ${name}`}
+                            </Button>
+                        ) : null}
+                    </div>
+                </Field>
+                {report ? <ComparisonDetailsAccordion report={report} name={name} /> : null}
+            </div>
             <ConfirmDialog
                 open={confirmRepairOpen}
                 busy={start.isPending}

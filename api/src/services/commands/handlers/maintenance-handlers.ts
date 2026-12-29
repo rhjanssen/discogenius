@@ -1,5 +1,9 @@
-import { MEDIA_SERVER_NAMES } from "../../../contracts/config.js";
-import { compareWithServer, describeReport } from "../../media-servers/media-server-reconcile.js";
+import {
+    MEDIA_SERVER_COMPARISON_REPORT_MAX_ITEMS,
+    MEDIA_SERVER_NAMES,
+    type MediaServerComparisonReportContract,
+} from "../../../contracts/config.js";
+import { compareWithServer, describeReport, type ServerMatchReport } from "../../media-servers/media-server-reconcile.js";
 import { describePlaylistSyncReport, syncMediaServerPlaylists } from "../../media-servers/playlist-sync.js";
 import { runRuntimeMaintenance } from "../runtime-maintenance.js";
 import { runLowCouplingMaintenanceJob } from "../scheduler-maintenance-handlers.js";
@@ -85,6 +89,22 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
     }
 };
 
+function capComparisonReport(report: ServerMatchReport): MediaServerComparisonReportContract {
+    const maxItems = MEDIA_SERVER_COMPARISON_REPORT_MAX_ITEMS;
+    return {
+        albums: report.albums,
+        split: report.split.slice(0, maxItems),
+        splitTotal: report.split.length,
+        misidentified: report.misidentified.slice(0, maxItems),
+        misidentifiedTotal: report.misidentified.length,
+        mixed: report.mixed.slice(0, maxItems),
+        mixedTotal: report.mixed.length,
+        fixed: report.fixed,
+        errors: report.errors.slice(0, maxItems),
+        errorsTotal: report.errors.length,
+    };
+}
+
 export const handleReconcileMediaServers: CommandHandler<"ReconcileMediaServers"> = async (job, ctx) => {
     const { server, fix } = job.payload;
     const isCancelled = () => CommandQueueManager.stopRequested(job.id);
@@ -98,8 +118,9 @@ export const handleReconcileMediaServers: CommandHandler<"ReconcileMediaServers"
         yieldToEventLoop,
     });
     const repairableCount = report.split.length + report.misidentified.length;
+    const comparisonReport = capComparisonReport(report);
     CommandQueueManager.updateState(job.id, {
-        payloadPatch: { repairableCount } as Partial<CommandModel["payload"]>,
+        payloadPatch: { repairableCount, comparisonReport } as Partial<CommandModel["payload"]>,
         workerId: job.worker_id ?? undefined,
     });
     ctx.updateCommandDescription(job, { progress: 100, description: describeReport(report, fix) });
