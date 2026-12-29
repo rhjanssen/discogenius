@@ -36,10 +36,6 @@ type ProviderItemIdentity = {
     providerId: string;
 };
 import { isMissingLibraryFile, libraryRootKeyForFile, resolveLibraryRootKey, resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
-import {
-    updateAlbumDownloadStatus,
-    updateArtistDownloadStatusFromMedia,
-} from "../download/download-state.js";
 import { getManagedArtists, isArtistLibraryMonitored, loadArtistMetadataIdentity, resolveArtistMetadataId, resolveArtistMbid, syncLibraryArtistMonitoring } from "../music/managed-artists.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { saveArtistPictures } from "./artist-pictures.js";
@@ -756,7 +752,6 @@ export class DiskScanService {
         if (brokenRows.length === 0) return { healed: 0 };
 
         let healed = 0;
-        const touchedReleaseGroups = new Set<string>();
 
         for (const row of brokenRows) {
             const filePath = resolveStoredLibraryPath({
@@ -808,13 +803,8 @@ export class DiskScanService {
             }, "scan:backfill-canonical-links");
             if (healedLink) {
                 healed += 1;
-                if (healedLink.releaseGroupMbid) touchedReleaseGroups.add(healedLink.releaseGroupMbid);
             }
             await yieldToEventLoop();
-        }
-
-        for (const releaseGroupMbid of touchedReleaseGroups) {
-            updateAlbumDownloadStatus(releaseGroupMbid);
         }
 
         if (healed > 0) {
@@ -927,8 +917,6 @@ export class DiskScanService {
         const rows = db.prepare(`
       SELECT id, file_path, relative_path, library_root,
              provider_id AS media_id,
-             provider AS media_provider,
-             canonical_release_group_mbid,
              file_type,
              missing_since,
              missing_since < datetime('now', '-10 minutes') AS missed_before
@@ -939,26 +927,13 @@ export class DiskScanService {
             file_path: string;
             relative_path: string | null;
             library_root: string;
-            media_provider: string | null;
             media_id: number | null;
-            canonical_release_group_mbid: string | null;
             file_type: string;
             missing_since: string | null;
             missed_before: number | null;
         }>;
 
         let removed = 0;
-        let flagsReset = 0;
-        // Release groups touched by removals — invalidates album + RG + artist
-        // download-status caches. Canonical linking always writes
-        // canonical_release_group_mbid alongside the track/recording mbid (they
-        // are resolved and stored as a set), so the RG mbid is present on every
-        // canonically-linked row, including provider-free ones with a null
-        // provider_id. Provider-only rows are covered by provider_id below.
-        const affectedReleaseGroupMbids = new Set<string>();
-        // Keyed by provider + provider_id, never provider_id alone: two providers
-        // may legitimately use the same id for unrelated resources.
-        const affectedMedia = new Map<string, { mediaId: string; provider: string | null }>();
 
         for (const row of rows) {
             const resolvedPath = resolveStoredLibraryPath({
@@ -1003,31 +978,9 @@ export class DiskScanService {
             });
             removed++;
             if (removed % 25 === 0) await yieldToEventLoop();
-
-            if (row.canonical_release_group_mbid) {
-                affectedReleaseGroupMbids.add(String(row.canonical_release_group_mbid));
-            }
-            if (row.media_id) {
-                const mediaId = String(row.media_id);
-                const provider = row.media_provider ?? null;
-                affectedMedia.set(`${provider ?? ""}|${mediaId}`, { mediaId, provider });
-            }
         }
 
-        // updateAlbumDownloadStatus(rgMbid) invalidates the album, RG-scoped, and
-        // owning-artist caches — the fix for deleted albums lingering as
-        // "downloaded" until an incidental cache expiry.
-        for (const releaseGroupMbid of affectedReleaseGroupMbids) {
-            updateAlbumDownloadStatus(releaseGroupMbid);
-            flagsReset += 1;
-        }
-
-        for (const { mediaId, provider } of affectedMedia.values()) {
-            updateArtistDownloadStatusFromMedia(mediaId, provider);
-            flagsReset += 1;
-        }
-
-        return { removed, flagsReset };
+        return { removed, flagsReset: 0 };
     }
 
     /**
@@ -1593,12 +1546,6 @@ export class DiskScanService {
                                       updated_at = CURRENT_TIMESTAMP
                                 `).run(providerItem.release_group_id, rootPath);
                             }
-                            updateAlbumDownloadStatus(match.albumId);
-                        } else if (match.mediaId) {
-                            // matchProvider is the resolved provider identity for this
-                            // stem; pass it so the recompute cannot hit a same-id
-                            // resource belonging to a different provider.
-                            updateArtistDownloadStatusFromMedia(match.mediaId, matchProvider);
                         }
                     }
 
