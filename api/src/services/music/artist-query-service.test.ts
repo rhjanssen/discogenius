@@ -1026,7 +1026,7 @@ test("artist page top tracks report local TrackFiles quality before provider sou
   assert.equal(topTracks[0].quality, "MP3_320");
 });
 
-test("artist page top tracks ignore unselected alternate plans and keep disabled-library and recording-only downloads", async () => {
+test("artist page top tracks ignore unselected alternate plans and disabled-library recording-only downloads while keeping enabled-library recording-only downloads", async () => {
   const { db } = dbModule;
   const { artistId } = seedCanonicalArtistPage();
   const stereoLibrary = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
@@ -1080,7 +1080,7 @@ test("artist page top tracks ignore unselected alternate plans and keep disabled
     VALUES (?, 401, ?, 9901, 9901, 'MP3_128')
   `).run(altPlan.id, altSource.id);
 
-  // Add a second canonical track linked to the same recording 301 with no direct TrackFiles row for track_id.
+  // A recording-only file (track_id IS NULL) in the disabled Spatial library must NOT mark the top track downloaded.
   db.prepare(`
     INSERT INTO TrackFiles (
       artist_metadata_id, album_edition_id, track_id, recording_id,
@@ -1091,24 +1091,62 @@ test("artist page top tracks ignore unselected alternate plans and keep disabled
 
   await artistTopTrackModule.ArtistTopTrackService.rebuildForArtist(artistId, artistId, "test");
 
-  const page = await readArtistPage(artistId, {
+  const pageDisabledFallback = await readArtistPage(artistId, {
     includeReleaseGroups: true,
     includeTracks: true,
     includeVideos: false,
     includeStatistics: false,
   });
-  const modules = (page?.rows || []).flatMap((row: any) => row.modules || []);
-  const topTracks = modules.find((module: any) => module.title === "Top Tracks")?.items || [];
-  const albumCard = modules.find((module: any) => module.title === "Albums")?.items?.[0];
+  const disabledFallbackModules = (pageDisabledFallback?.rows || []).flatMap((row: any) => row.modules || []);
+  const disabledFallbackTopTracks = disabledFallbackModules.find((module: any) => module.title === "Top Tracks")?.items || [];
+  const albumCard = disabledFallbackModules.find((module: any) => module.title === "Albums")?.items?.[0];
 
-  assert.equal(topTracks.length, 1);
-  assert.notEqual(topTracks[0].preview_provider, "deezer");
-  assert.equal(topTracks[0].is_downloaded, true);
+  assert.equal(disabledFallbackTopTracks.length, 1);
+  assert.notEqual(disabledFallbackTopTracks[0].preview_provider, "deezer");
+  assert.equal(disabledFallbackTopTracks[0].is_downloaded, false, "recording-only fallback must ignore disabled libraries");
   assert.equal(albumCard.stereo_provider, "tidal");
   assert.equal(albumCard.quality, albumCard.stereo_quality);
 
-  // Now attach a file directly to track 401 in the disabled Spatial library: quality and is_downloaded must remain populated.
-  db.prepare("DELETE FROM TrackFiles WHERE relative_path = 'recording-only.m4a'").run();
+  // A non-audio recording-only file in an enabled library must also not mark the audio top track downloaded.
+  db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, album_edition_id, track_id, recording_id,
+      file_path, relative_path, library_root, filename, extension,
+      file_type, file_class, quality, library_slot, library_id
+    ) VALUES (?, 201, NULL, 301, '/music/recording-only.lrc', 'recording-only.lrc', '/music', 'recording-only.lrc', 'lrc', 'track', 'sidecar', NULL, 'stereo', ?)
+  `).run(artistMeta.id, stereoLibrary.id);
+  const pageSidecarFallback = await readArtistPage(artistId, {
+    includeReleaseGroups: false,
+    includeTracks: true,
+    includeVideos: false,
+    includeStatistics: false,
+  });
+  const sidecarTopTrack = (pageSidecarFallback?.rows || [])
+    .flatMap((row: any) => row.modules || [])
+    .find((module: any) => module.title === "Top Tracks")?.items?.[0];
+  assert.equal(sidecarTopTrack.is_downloaded, false, "recording-only fallback must require file_class = 'audio'");
+
+  // A recording-only audio file in an enabled library DOES mark the top track downloaded.
+  db.prepare(`
+    INSERT INTO TrackFiles (
+      artist_metadata_id, album_edition_id, track_id, recording_id,
+      file_path, relative_path, library_root, filename, extension,
+      file_type, file_class, quality, library_slot, library_id
+    ) VALUES (?, 201, NULL, 301, '/music/recording-only.flac', 'recording-only.flac', '/music', 'recording-only.flac', 'flac', 'track', 'audio', 'LOSSLESS', 'stereo', ?)
+  `).run(artistMeta.id, stereoLibrary.id);
+  const pageEnabledFallback = await readArtistPage(artistId, {
+    includeReleaseGroups: false,
+    includeTracks: true,
+    includeVideos: false,
+    includeStatistics: false,
+  });
+  const enabledFallbackTopTrack = (pageEnabledFallback?.rows || [])
+    .flatMap((row: any) => row.modules || [])
+    .find((module: any) => module.title === "Top Tracks")?.items?.[0];
+  assert.equal(enabledFallbackTopTrack.is_downloaded, true, "recording-only audio file in enabled library must mark top track downloaded");
+
+  // Direct track_id attachment still populates quality and is_downloaded.
+  db.prepare("DELETE FROM TrackFiles WHERE relative_path IN ('recording-only.m4a', 'recording-only.lrc', 'recording-only.flac')").run();
   db.prepare(`
     INSERT INTO TrackFiles (
       artist_metadata_id, album_edition_id, track_id, recording_id,
@@ -1116,16 +1154,16 @@ test("artist page top tracks ignore unselected alternate plans and keep disabled
       file_type, file_class, quality, library_slot, library_id
     ) VALUES (?, 201, 401, 301, '/spatial/disabled-lib.flac', 'disabled-lib.flac', '/spatial', 'disabled-lib.flac', 'flac', 'track', 'audio', 'FLAC_24', 'spatial', ?)
   `).run(artistMeta.id, spatialLibrary.id);
-  const pageWithDisabledFile = await readArtistPage(artistId, {
+  const pageWithDirectFile = await readArtistPage(artistId, {
     includeReleaseGroups: false,
     includeTracks: true,
     includeVideos: false,
     includeStatistics: false,
   });
-  const disabledModules = (pageWithDisabledFile?.rows || []).flatMap((row: any) => row.modules || []);
-  const disabledTopTrack = disabledModules.find((module: any) => module.title === "Top Tracks")?.items?.[0];
-  assert.equal(disabledTopTrack.quality, "FLAC_24");
-  assert.equal(disabledTopTrack.is_downloaded, true);
+  const directModules = (pageWithDirectFile?.rows || []).flatMap((row: any) => row.modules || []);
+  const directTopTrack = directModules.find((module: any) => module.title === "Top Tracks")?.items?.[0];
+  assert.equal(directTopTrack.quality, "FLAC_24");
+  assert.equal(directTopTrack.is_downloaded, true);
 });
 
 test("artist page avoids N+1 album image lookups and preserves exact album, video, collaboration, and sidecar equivalence", async () => {

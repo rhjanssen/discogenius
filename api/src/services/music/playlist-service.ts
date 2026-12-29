@@ -394,13 +394,20 @@ function loadDownloadedAndMonitored(ids: Iterable<number>): { downloaded: Set<nu
   if (unique.length === 0) return { downloaded, monitored };
   const encoded = jsonList(unique);
   for (const id of db.prepare(`
-    SELECT DISTINCT recording_id FROM TrackFiles
-    WHERE recording_id IN ${SQL_JSON_LIST} AND file_class = 'audio' AND missing_since IS NULL
+    SELECT DISTINCT file.recording_id
+    FROM Libraries library
+    CROSS JOIN TrackFiles file INDEXED BY idx_track_files_library_recording
+      ON file.library_id = library.id
+     AND file.recording_id IN ${SQL_JSON_LIST}
+    WHERE library.enabled = 1
+      AND file.file_class = 'audio'
+      AND file.missing_since IS NULL
   `).pluck().all(encoded) as number[]) downloaded.add(Number(id));
   for (const id of db.prepare(`
     SELECT DISTINCT track.recording_id
     FROM Tracks track
     JOIN LibraryEditions monitored_edition ON monitored_edition.edition_id = track.album_edition_id
+    JOIN Libraries library ON library.id = monitored_edition.library_id AND library.enabled = 1
     WHERE track.recording_id IN ${SQL_JSON_LIST}
   `).pluck().all(encoded) as number[]) monitored.add(Number(id));
   return { downloaded, monitored };
@@ -492,25 +499,59 @@ function findRecordings(tracks: LookupTrack[], provider: string): Array<number |
 
   const similarPerTrack: number[][] = tracks.map(() => []);
   if (pendingByArtist.size > 0) {
-    const sameArtistQuery = db.prepare(`
-      SELECT DISTINCT recording.id AS recordingId, recording.title, recording.disambiguation, recording.length_ms AS lengthMs
-      FROM ArtistMetadata artist
-      CROSS JOIN RecordingArtistCredits credit ON credit.artist_id = artist.id
-      CROSS JOIN Recordings recording ON recording.id = credit.recording_id
-      WHERE artist.name = ? COLLATE NOCASE AND recording.is_video = 0
-        AND recording.length_ms BETWEEN ? AND ?
-    `);
-    const newCandidateIds = new Set<number>();
+    const artistNames: string[] = [];
+    let globalMinLen = Number.POSITIVE_INFINITY;
+    let globalMaxLen = 0;
     for (const { name, entries } of pendingByArtist.values()) {
-      const minLen = Math.min(...entries.map((entry) => entry.lengthMs)) * 0.97;
-      const maxLen = Math.max(...entries.map((entry) => entry.lengthMs)) * 1.03;
-      const artistRecordings = sameArtistQuery.all(name, minLen, maxLen) as Array<{
-        recordingId: number;
-        title: string;
-        disambiguation: string | null;
-        lengthMs: number;
-      }>;
-      if (artistRecordings.length === 0) continue;
+      artistNames.push(name);
+      for (const entry of entries) {
+        if (entry.lengthMs < globalMinLen) globalMinLen = entry.lengthMs;
+        if (entry.lengthMs > globalMaxLen) globalMaxLen = entry.lengthMs;
+      }
+    }
+    const minLen = globalMinLen * 0.97;
+    const maxLen = globalMaxLen * 1.03;
+    const candidateRows = db.prepare(`
+      SELECT DISTINCT
+        artist.name AS artistName,
+        recording.id AS recordingId,
+        recording.title,
+        recording.disambiguation,
+        recording.length_ms AS lengthMs
+      FROM json_each(?) wanted
+      CROSS JOIN ArtistMetadata artist INDEXED BY idx_artist_metadata_name
+        ON artist.name COLLATE NOCASE = wanted.value
+      CROSS JOIN RecordingArtistCredits credit
+        ON credit.artist_id = artist.id
+      CROSS JOIN Recordings recording
+        ON recording.id = credit.recording_id
+      WHERE recording.is_video = 0
+        AND recording.length_ms BETWEEN ? AND ?
+    `).all(jsonList(artistNames), minLen, maxLen) as Array<{
+      artistName: string;
+      recordingId: number;
+      title: string;
+      disambiguation: string | null;
+      lengthMs: number;
+    }>;
+
+    const recordingsByArtist = new Map<string, Array<{
+      recordingId: number;
+      title: string;
+      disambiguation: string | null;
+      lengthMs: number;
+    }>>();
+    for (const row of candidateRows) {
+      const key = row.artistName.toLowerCase();
+      const bucket = recordingsByArtist.get(key);
+      if (bucket) bucket.push(row);
+      else recordingsByArtist.set(key, [row]);
+    }
+
+    const newCandidateIds = new Set<number>();
+    for (const [key, { entries }] of pendingByArtist) {
+      const artistRecordings = recordingsByArtist.get(key);
+      if (!artistRecordings || artistRecordings.length === 0) continue;
       for (const entry of entries) {
         const low = entry.lengthMs * 0.97;
         const high = entry.lengthMs * 1.03;
@@ -712,12 +753,16 @@ function describeTracks(provider: string, tracks: TrackRow[]): PlaylistTrackCont
     const rows = db.prepare(`
       SELECT recording.id AS recordingId, album.mbid AS albumMbid, album.title AS albumTitle, album.images AS albumImages, track.mbid AS trackMbid,
         COALESCE(recording.artist_mbid, album.artist_mbid) AS artistMbid, recording.length_ms AS lengthMs,
-        (monitored.id IS NULL) = 0 AS monitored, album.first_release_date AS firstReleaseDate
+        EXISTS (
+          SELECT 1
+          FROM LibraryEditions monitored
+          JOIN Libraries library ON library.id = monitored.library_id AND library.enabled = 1
+          WHERE monitored.edition_id = edition.id
+        ) AS monitored, album.first_release_date AS firstReleaseDate
       FROM Recordings recording
       JOIN Tracks track ON track.recording_id = recording.id
       JOIN AlbumEditions edition ON edition.id = track.album_edition_id
       JOIN Albums album ON album.id = edition.release_group_id
-      LEFT JOIN LibraryEditions monitored ON monitored.edition_id = edition.id
       WHERE recording.id IN ${SQL_JSON_LIST}
     `).all(encoded) as AlbumCandidateRow[];
     for (const row of rows) {
