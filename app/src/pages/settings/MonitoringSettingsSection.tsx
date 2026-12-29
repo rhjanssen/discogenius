@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Link, SpinButton, Spinner, makeStyles } from "@fluentui/react-components";
+import { Button, Link, SpinButton, Spinner, makeStyles, useId } from "@fluentui/react-components";
 import { ArrowSync20Regular } from "@fluentui/react-icons";
 import { SavedField } from "@/components/settings/SavedField";
 import { SettingsCard } from "@/components/settings/SettingsCard";
@@ -37,6 +37,7 @@ export function MonitoringSettingsSection() {
     const checking = check.running || Boolean(config?.checkInProgress);
     const [unmonitoredFiles, setUnmonitoredFiles] = useState<"look" | "turn-on" | null>(null);
     const [strayFilesOpen, setStrayFilesOpen] = useState(false);
+    const recycleBinDaysId = useId("recycle-bin-days-");
 
     return (
         <SettingsSection
@@ -86,7 +87,13 @@ export function MonitoringSettingsSection() {
                                         <>
                                             Deletes the files of an album when you stop keeping it. When Discogenius drops an album as a
                                             duplicate, a file goes only once the same recording is on an album it keeps.{" "}
-                                            <Link inline onClick={() => setUnmonitoredFiles("look")}>Show what would be removed</Link>
+                                            <Link
+                                                inline
+                                                aria-label="Show unmonitored files that would be removed"
+                                                onClick={() => setUnmonitoredFiles("look")}
+                                            >
+                                                Show what would be removed
+                                            </Link>
                                         </>
                                     )}
                                     checked={config?.removeUnmonitoredFiles === true}
@@ -100,7 +107,13 @@ export function MonitoringSettingsSection() {
                                     description={(
                                         <>
                                             Deletes leftovers such as old artwork and text files that belong to nothing. Never music or videos.{" "}
-                                            <Link inline onClick={() => setStrayFilesOpen(true)}>Show what would be removed</Link>
+                                            <Link
+                                                inline
+                                                aria-label="Show stray files that would be removed"
+                                                onClick={() => setStrayFilesOpen(true)}
+                                            >
+                                                Show what would be removed
+                                            </Link>
                                         </>
                                     )}
                                     checked={config?.removeStrayFiles === true}
@@ -119,10 +132,12 @@ export function MonitoringSettingsSection() {
                                         <SettingsRow
                                             title="Recycle bin cleanup (days)"
                                             description="Days to keep deleted and replaced files before removing them permanently."
+                                            htmlFor={recycleBinDaysId}
                                         >
                                             <SpinButton
+                                                id={recycleBinDaysId}
+                                                name="recycleBinDays"
                                                 className={styles.days}
-                                                aria-label="Recycle bin cleanup (days)"
                                                 min={1}
                                                 max={365}
                                                 value={keepDays}

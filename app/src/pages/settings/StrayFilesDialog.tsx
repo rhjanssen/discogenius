@@ -22,6 +22,10 @@ import { api } from "@/services/api";
 import { dispatchActivityRefresh } from "@/utils/appEvents";
 
 const useStyles = makeStyles({
+    surface: {
+        width: `calc(100vw - 2 * ${tokens.spacingHorizontalL})`,
+        maxWidth: "600px",
+    },
     content: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalM },
     list: {
         display: "flex",
@@ -90,7 +94,7 @@ export const StrayFilesDialog = ({ open, onClose }: { open: boolean; onClose: ()
 
     return (
         <Dialog open={open} onOpenChange={(_, data) => { if (!data.open) handleClose(); }}>
-            <DialogSurface>
+            <DialogSurface className={styles.surface}>
                 <DialogBody>
                     <DialogTitle>Stray files</DialogTitle>
                     <DialogContent className={styles.content}>
