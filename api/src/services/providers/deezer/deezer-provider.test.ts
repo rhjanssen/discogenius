@@ -123,6 +123,27 @@ test("a signed-in Deezer names the best format it holds of each track", async ()
   }
 });
 
+test("a track that Deezer does not play here is unavailable, unless Deezer names a replacement", async () => {
+  const provider = new DeezerProvider(async () => ({
+    ok: true, status: 200,
+    json: async () => ({ ...album, tracks: { data: [1, 2, 3].map((id) => ({ ...track, id, readable: id === 1 })) } }),
+  }), async (input) => {
+    const method = new URL(input).searchParams.get("method");
+    const results = method === "deezer.ping" ? { SESSION: "sid" }
+      : method === "deezer.getUserData" ? { checkForm: "token", USER: { USER_ID: 42 } }
+        : { data: [{ SNG_ID: "1", FALLBACK: [] }, { SNG_ID: "2", FALLBACK: { SNG_ID: "20" } }, { SNG_ID: "3" }] };
+    return { ok: true, status: 200, json: async () => ({ error: [], results }) };
+  });
+  const playable = async () => (await provider.getAlbumTracks("658386461")).map((item) => item.playable);
+  assert.deepEqual(await playable(), [undefined, undefined, undefined], "signed out Deezer names no replacements");
+  saveDeezerCredentials({ arl: "replacement-arl-cookie-value-1234567890" });
+  try {
+    assert.deepEqual(await playable(), [undefined, undefined, false]);
+  } finally {
+    clearDeezerCredentials();
+  }
+});
+
 test("Deezer looks albums up by barcode, and does not believe another album than the one asked for", async () => {
   const answers: Record<string, unknown> = {
     "/album/upc:012345678905": { ...album, upc: "12345678905" },

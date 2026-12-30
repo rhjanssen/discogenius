@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
   were stored before 2.65.0. Every download of it failed and the song stayed missing. After
   such a refusal the app now reads which quality Deezer has, so that the next search picks
   another service or the MP3.
+- Songs that Deezer does not play in your country are now known as such when the album is read.
+  The app only found out by a failed download.
 - A song that Deezer delivered was thrown away and fetched three times when Deezer no longer
   knew the album around it.
 - A YouTube Music login that Chrome ties to your computer stops working within hours when it is

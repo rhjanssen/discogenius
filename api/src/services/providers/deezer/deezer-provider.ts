@@ -23,7 +23,7 @@ import {
   clearDeezerCredentials,
   loadDeezerCredentials,
 } from "./deezer-auth.js";
-import { loadDeezerAlbumFormats, type DeezerGwFetchLike } from "./deezer-gw-api.js";
+import { loadDeezerAlbumDelivery, type DeezerGwFetchLike, type DeezerTrackDelivery } from "./deezer-gw-api.js";
 import { validateAndSaveDeezerArl } from "./deezer-arl-health.js";
 import { readProviderAuthPublic, recordProviderAuthFailure } from "../provider-auth-state.js";
 import {
@@ -86,6 +86,8 @@ interface DeezerTrackResource {
   explicit_lyrics?: boolean;
   isrc?: string;
   preview?: string;
+  /** False when Deezer does not play this id in the server's country. */
+  readable?: boolean;
   rank?: number;
   gain?: number;
   artist?: DeezerArtistResource;
@@ -331,11 +333,12 @@ export class DeezerProvider implements StreamingProvider {
     const tracks = resource.tracks?.next
       ? [...firstPage, ...await deezerApiAllPages<DeezerTrackResource>(resource.tracks.next, this.fetchImpl)]
       : firstPage;
-    const formats = await this.loadAlbumFormats(album.providerId);
+    const delivery = await this.loadAlbumDelivery(album.providerId);
     return tracks.map((track, index) => {
       const mapped = mapTrack(track, album);
-      const format = formats?.get(mapped.providerId);
-      if (format) Object.assign(mapped, { quality: format, qualityTags: [format] });
+      const delivered = delivery?.get(mapped.providerId);
+      if (delivered?.format) Object.assign(mapped, { quality: delivered.format, qualityTags: [delivered.format] });
+      if (track.readable === false && delivered && !delivered.hasReplacement) mapped.playable = false;
       // Deezer's live album payload omits track_position even though the
       // ordered `tracks.data` array is authoritative. Preserve that order as
       // matching evidence instead of emitting track number 0 for every row.
@@ -345,10 +348,10 @@ export class DeezerProvider implements StreamingProvider {
   }
 
   /** Null when Deezer cannot tell now. The tracks then count as FLAC, and a download finds out. */
-  private async loadAlbumFormats(albumId: string): Promise<Map<string, string> | null> {
+  private async loadAlbumDelivery(albumId: string): Promise<Map<string, DeezerTrackDelivery> | null> {
     if (!this.isAuthenticated()) return null;
     try {
-      return await loadDeezerAlbumFormats(albumId, this.gwFetch);
+      return await loadDeezerAlbumDelivery(albumId, this.gwFetch);
     } catch (error) {
       console.warn(`[DEEZER] Could not read the formats of album ${albumId}:`, error instanceof Error ? error.message : "unknown");
       return null;
