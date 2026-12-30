@@ -470,13 +470,15 @@ test("a single track that Deezer refuses ends as unavailable, whatever the reaso
     ["quality"],
   );
   saveDeezerCredentials({ arl: "h".repeat(192) });
-  for (const [outputTail, availability] of [
-    [NON_STREAMABLE_TRACEBACK, "other_quality"],
-    [REGION_BLOCK_TRACEBACK, "unavailable"],
+  for (const [outputTail, quality, availability] of [
+    [NON_STREAMABLE_TRACEBACK, "FLAC", "other_quality"],
+    [NON_STREAMABLE_TRACEBACK, "MP3_320", "unavailable"],
+    [REGION_BLOCK_TRACEBACK, "FLAC", "unavailable"],
   ] as const) {
     const backend = new StreamripDeezerBackend(deezerRunner(1, outputTail, { count: 0 }));
     const error = await backend.download({
       provider: "deezer",
+      quality,
       entityType: "track",
       providerId: "41462",
       downloadPath: path.join(tempDir, "non-streamable"),

@@ -516,7 +516,8 @@ export class StreamripDeezerBackend implements DownloadBackend {
         request.providerId,
         `Deezer has no downloadable data for ${request.entityType} ${request.providerId}`
           + `${errorSummary ? `: ${errorSummary}` : ""}`,
-        DEEZER_OTHER_QUALITY.test(result.outputTail.replace(/\s+/gu, " ")) ? "other_quality" : "unavailable",
+        streamripQualityCeiling(request.quality) === "2" && DEEZER_OTHER_QUALITY.test(result.outputTail.replace(/\s+/gu, " "))
+          ? "other_quality" : "unavailable",
       );
     }
     // Streamrip exits 0 when it skips a track, so any other exit is a crash

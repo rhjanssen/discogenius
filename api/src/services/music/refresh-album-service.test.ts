@@ -1297,7 +1297,7 @@ test("a refused FLAC makes the app read which quality the service has of each tr
     listed["4006542"] = "MP3_128";
     assert.equal(await refused("album", "373706"), true);
     assert.deepEqual(qualities(), [["lossy"], ["lossy"]]);
-    assert.equal(await refused("track", "4006542"), false, "a refused MP3 counts as a failure");
+    assert.equal(await refused("track", "4006542"), true, "a plan from before the correction does not count against the offer");
     assert.equal(reads, 3, "what is already known is not asked again");
   } finally {
     deezer.getAlbumTracks = original;
