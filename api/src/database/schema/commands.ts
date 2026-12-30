@@ -181,11 +181,6 @@ export function createDownloadQueueSchema(
     ON DownloadQueue(json_extract(payload, '$.libraryId'), json_extract(payload, '$.releaseMbid'),
       COALESCE(provider, json_extract(payload, '$.provider')))
     WHERE command_id IS NULL AND json_valid(payload)`);
-  // Every successful sign-in looks for downloads that waited for it. The
-  // payloads of a long queue are hundreds of MB, and mostly none is held.
-  db.exec(`CREATE INDEX ${ifNotExists} idx_download_queue_held
-    ON DownloadQueue(json_extract(payload, '$.authHold.provider'), json_extract(payload, '$.authHold.message'))
-    WHERE command_id IS NULL AND json_valid(payload) AND json_extract(payload, '$.authHold.provider') IS NOT NULL`);
   // Keep upgrade counts and missing-rank placement off the payload overflow pages.
   db.exec(`CREATE INDEX ${ifNotExists} idx_download_queue_upgrades
     ON DownloadQueue(command_id, queue_order)

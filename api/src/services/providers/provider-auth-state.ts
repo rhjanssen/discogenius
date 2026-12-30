@@ -1,4 +1,4 @@
-import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { appEvents, AppEvent } from "../commands/app-events.js";
 import { normalizeProviderId, TIDAL_SESSION_WAIT_MESSAGE, YOUTUBE_COOKIES_EXPIRED_MESSAGE } from "./provider-auth-error.js";
 
@@ -56,42 +56,40 @@ let tableReady: boolean | null = null;
 
 export const APPLE_WRAPPER_STUCK_MESSAGE = "Apple decryption server is stuck; restart the wrapper container";
 
-const COPY: Record<string, Omit<ProviderAuthCopy, "provider">> = {
+const COPY: Record<string, Omit<ProviderAuthCopy, "provider" | "href">> = {
   tidal: {
     banner: "Sign in to Tidal again",
     queueMessage: "Waiting for Tidal login",
-    href: "/auth?provider=tidal#provider-connect-tidal",
     settingsLabel: "Go to Tidal login",
   },
   "apple-music": {
     banner: "Apple Music decryption wrapper is not answering",
     queueMessage: "Waiting for the Apple Music decryption wrapper",
-    href: "/auth?provider=apple-music",
     settingsLabel: "Go to Apple Music",
   },
   deezer: {
     banner: "Reconnect Deezer",
     queueMessage: "Waiting for Deezer login",
-    href: "/auth?provider=deezer#deezer-arl",
     settingsLabel: "Go to Deezer ARL",
   },
   "youtube-music": {
     banner: "YouTube wants to confirm you're not a bot. Add or refresh your YouTube cookies.",
     queueMessage: "Waiting for YouTube's bot check",
-    href: "/auth?provider=youtube-music",
     settingsLabel: "Go to YouTube Music",
   },
 };
 
 export function providerAuthCopy(provider: string, lastError?: string | null): ProviderAuthCopy {
   const id = normalizeProviderId(provider);
+  return { ...authWording(id, lastError), provider: id, href: `/settings/streaming-providers?connect=${encodeURIComponent(id)}` };
+}
+
+function authWording(id: string, lastError?: string | null): Omit<ProviderAuthCopy, "provider" | "href"> {
   if (id === "apple-music") {
     if (lastError === APPLE_WRAPPER_STUCK_MESSAGE) {
       return {
-        provider: id,
         banner: APPLE_WRAPPER_STUCK_MESSAGE,
         queueMessage: "Waiting for Apple Music wrapper restart",
-        href: "/auth?provider=apple-music",
         settingsLabel: "Apple Music",
       };
     }
@@ -102,44 +100,37 @@ export function providerAuthCopy(provider: string, lastError?: string | null): P
     );
     if (isSessionProblem) {
       return {
-        provider: id,
         banner: "Re-authenticate Apple Music",
         queueMessage: "Waiting for Apple Music re-authentication",
-        href: "/auth?provider=apple-music",
         settingsLabel: "Re-authenticate Apple Music",
       };
     }
-    return { provider: id, ...COPY["apple-music"] };
+    return COPY["apple-music"];
   }
   if (id === "tidal") {
     const isSessionWait = isTidalSessionWait(lastError);
     if (isSessionWait) {
       return {
-        provider: id,
         banner: TIDAL_SESSION_WAIT_MESSAGE,
         queueMessage: "Waiting for Tidal token refresh",
-        href: "/auth?provider=tidal#provider-connect-tidal",
         settingsLabel: "Go to Tidal login",
       };
     }
-    return { provider: id, ...COPY["tidal"] };
+    return COPY["tidal"];
   }
   if (id === "youtube-music" && lastError?.includes(YOUTUBE_COOKIES_EXPIRED_MESSAGE)) {
     return {
-      provider: id,
       ...COPY["youtube-music"],
       banner: "Your YouTube cookies have expired. Copy new ones from a private window of Firefox and close that window at once.",
       queueMessage: "Waiting for new YouTube cookies",
     };
   }
   const known = COPY[id];
-  if (known) return { provider: id, ...known };
+  if (known) return known;
   const label = id || "provider";
   return {
-    provider: id,
     banner: `Reconnect ${label}`,
     queueMessage: `Waiting for ${label} login`,
-    href: `/auth?provider=${encodeURIComponent(id)}`,
     settingsLabel: `Go to ${label}`,
   };
 }
@@ -156,16 +147,9 @@ export function queueHoldMessage(provider: string, lastError?: string | null): s
   return providerAuthCopy(provider, error).queueMessage;
 }
 
-export function authHoldRecord(provider: string, lastError?: string | null): { provider: string; message: string } {
-  const error = lastError !== undefined ? lastError : readRow(provider)?.last_error;
-  const copy = providerAuthCopy(provider, error);
-  return { provider: copy.provider, message: copy.queueMessage };
-}
-
-export function authHoldMessageFromPayload(value: unknown): string | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const message = (value as { message?: unknown }).message;
-  return typeof message === "string" && message.trim() ? message : undefined;
+/** Per service that needs a new sign-in: what its waiting downloads are waiting for. */
+export function authHoldMessages(): Map<string, string> {
+  return new Map(readRowsNeedingReauth().map(({ provider, last_error }) => [provider, providerAuthCopy(provider, last_error).queueMessage]));
 }
 
 export function resetProviderAuthCacheForTests(): void {
@@ -195,17 +179,20 @@ function readRow(provider: string): ProviderAuthRow | null {
   }
 }
 
-/** One indexed read per schedule. Not a write, and not cached across threads. */
-export function providersNeedingReauth(): string[] {
+function readRowsNeedingReauth(): Array<{ provider: string; last_error: string | null }> {
   if (!authTableReady()) return [];
   try {
-    const rows = db.prepare(`
-      SELECT provider FROM ProviderAuthState WHERE status = 'needs_reauth'
-    `).all() as Array<{ provider: string }>;
-    return rows.map((row) => row.provider);
+    return db.prepare(`
+      SELECT provider, last_error FROM ProviderAuthState WHERE status = 'needs_reauth'
+    `).all() as Array<{ provider: string; last_error: string | null }>;
   } catch {
     return [];
   }
+}
+
+/** One indexed read per schedule. Not a write, and not cached across threads. */
+export function providersNeedingReauth(): string[] {
+  return readRowsNeedingReauth().map((row) => row.provider);
 }
 
 export function providerNeedsReauth(provider: string): boolean {
@@ -242,82 +229,6 @@ function heldCount(provider: string): number {
   } catch {
     return 0;
   }
-}
-
-const AUTH_HOLD_QUEUE_CHUNK_SIZE = 25;
-
-async function stampHeld(provider: string, message: string): Promise<void> {
-  if (!provider) return;
-  const rows = db.prepare(`
-    SELECT id
-    FROM DownloadQueue
-    WHERE command_id IS NULL
-      AND LOWER(COALESCE(provider, '')) = ?
-      AND id NOT IN (
-        SELECT id
-        FROM DownloadQueue
-        WHERE command_id IS NULL
-          AND json_valid(payload)
-          AND json_extract(payload, '$.authHold.provider') = ?
-          AND json_extract(payload, '$.authHold.message') = ?
-      )
-  `).all(provider, provider, message) as Array<{ id: number }>;
-  if (rows.length === 0) return;
-
-  const payload = JSON.stringify({ provider, message });
-  const stmt = db.prepare(`
-    UPDATE DownloadQueue
-    SET payload = json_set(
-          CASE WHEN json_valid(payload) THEN payload ELSE '{}' END,
-          '$.authHold',
-          json(?)
-        ),
-        updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-      AND command_id IS NULL
-      AND EXISTS (
-        SELECT 1 FROM ProviderAuthState
-        WHERE provider = ? AND status = 'needs_reauth'
-      )
-  `);
-  await runGatedChunkedWrite(
-    rows,
-    (row) => { stmt.run(payload, row.id, provider); },
-    AUTH_HOLD_QUEUE_CHUNK_SIZE,
-    "provider-auth:stamp-held",
-  );
-}
-
-async function clearHeld(provider: string): Promise<void> {
-  const rows = db.prepare(`
-    SELECT id
-    FROM DownloadQueue
-    WHERE command_id IS NULL
-      AND json_valid(payload)
-      AND json_extract(payload, '$.authHold.provider') = ?
-  `).all(provider) as Array<{ id: number }>;
-  if (rows.length === 0) return;
-
-  const stmt = db.prepare(`
-    UPDATE DownloadQueue
-    SET payload = json_remove(
-          CASE WHEN json_valid(payload) THEN payload ELSE '{}' END,
-          '$.authHold'
-        ),
-        updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-      AND command_id IS NULL
-      AND EXISTS (
-        SELECT 1 FROM ProviderAuthState
-        WHERE provider = ? AND status = 'ok'
-      )
-  `);
-  await runGatedChunkedWrite(
-    rows,
-    (row) => { stmt.run(row.id, provider); },
-    AUTH_HOLD_QUEUE_CHUNK_SIZE,
-    "provider-auth:clear-held",
-  );
 }
 
 function emitTransition(row: ProviderAuthRow): void {
@@ -381,13 +292,10 @@ export async function recordProviderAuthFailure(
       isTidalSessionWait(current.last_error) && !isTidalSessionWait(truncatedMessage)
     );
     if (!isAppleStuckUpdate && !isTidalEscalation) {
-      // Re-run stamping so a crash between persistRow and stampHeld converges.
-      await stampHeld(id, providerAuthCopy(id, current.last_error).queueMessage);
       return { provider: id, status: "needs_reauth", transitioned: false, persisted: false };
     }
   }
   const now = isoNow();
-  const copy = providerAuthCopy(id, truncatedMessage);
   const row: ProviderAuthRow = {
     provider: id,
     status: "needs_reauth",
@@ -403,7 +311,6 @@ export async function recordProviderAuthFailure(
   await withSqliteWriteGate(() => {
     persistRow(row);
   }, "provider-auth:needs-reauth");
-  await stampHeld(id, copy.queueMessage);
   emitTransition(row);
   return { provider: id, status: "needs_reauth", transitioned: current?.status !== "needs_reauth", persisted: true };
 }
@@ -432,8 +339,6 @@ export async function recordProviderAuthOk(provider: string, options: RecordProv
   // Steady state: a healthy provider refreshes often. Touch the row at most
   // every 6h unless the account label, saved credential, or probe time changed.
   if (!options.force && alreadyOk && !labelChanged && !credentialChanged && !probeChanged && recentOk(current)) {
-    // Re-run clearing so a crash between persistRow and clearHeld converges.
-    await clearHeld(id);
     return { provider: id, status: "ok", transitioned: false, persisted: false };
   }
   const transitioned = !alreadyOk;
@@ -454,7 +359,6 @@ export async function recordProviderAuthOk(provider: string, options: RecordProv
   await withSqliteWriteGate(() => {
     persistRow(row);
   }, "provider-auth:ok");
-  await clearHeld(id);
   if (notify) emitTransition(row);
   return { provider: id, status: "ok", transitioned, persisted: true };
 }

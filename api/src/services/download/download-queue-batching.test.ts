@@ -221,6 +221,8 @@ test("WAIT_QUEUE_LIST_SQL joins SelectedAcquisitionPlans instead of running a co
 
 test("queue page executes a constant number of SQL queries for 10 vs 100 items and resolves batched fields", () => {
   DownloadQueueQueryService.invalidateSnapshots();
+  // The first read also looks which tables there are.
+  DownloadQueueQueryService.getQueue({ limit: 1, offset: 0 });
   const page10 = countQueries(() => DownloadQueueQueryService.getQueue({ limit: 10, offset: 0 }));
   DownloadQueueQueryService.invalidateSnapshots();
   const page100 = countQueries(() => DownloadQueueQueryService.getQueue({ limit: 100, offset: 0 }));

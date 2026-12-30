@@ -12,16 +12,19 @@ import {
     ChevronUp24Regular,
     DoorArrowLeft24Regular,
     Open24Regular,
+    PlugConnected24Regular,
     ArrowImport24Filled,
     ChevronDown24Filled,
     ChevronUp24Filled,
     DoorArrowLeft24Filled,
     Open24Filled,
+    PlugConnected24Filled,
     bundleIcon,
 } from "@fluentui/react-icons";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { ConnectServiceDialog } from "@/components/providers/ConnectServiceDialog";
 import { EmptyState } from "@/components/ui/ContentState";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
@@ -43,6 +46,7 @@ import { getProviderCapabilitySummary } from "./providerCapabilities";
 
 const ArrowImport24 = bundleIcon(ArrowImport24Filled, ArrowImport24Regular);
 const Open24 = bundleIcon(Open24Filled, Open24Regular);
+const PlugConnected24 = bundleIcon(PlugConnected24Filled, PlugConnected24Regular);
 const DoorArrowLeft24 = bundleIcon(DoorArrowLeft24Filled, DoorArrowLeft24Regular);
 const ChevronDown24 = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
 const ChevronUp24 = bundleIcon(ChevronUp24Filled, ChevronUp24Regular);
@@ -56,16 +60,13 @@ function DeezerArlStatus({
     row: ProviderAuthHealth | undefined;
     className: string;
 }) {
-    const href = row?.href || "/auth?provider=deezer#deezer-arl";
-    const linkLabel = row?.settingsLabel || "Go to Deezer ARL";
     const age = row?.credentialAgeDays;
     return (
         <Caption1 className={className}>
             {row?.accountLabel ? `${row.accountLabel}. ` : null}
             {age != null ? `ARL saved ${age} days ago. ` : null}
             {row?.ageWarning ? `${row.ageWarning} ` : null}
-            {row?.status === "needs_reauth" && row.banner ? `${row.banner}. ` : null}
-            <Link to={href}>{linkLabel}</Link>
+            {row?.status === "needs_reauth" ? row.banner : null}
         </Caption1>
     );
 }
@@ -186,9 +187,10 @@ export const ProvidersSettingsSection = () => {
     } | null>(null);
     const [disconnectingProviderId, setDisconnectingProviderId] = useState<string | null>(null);
 
-    const openProviderAuth = () => navigate("/auth", {
-        state: { mode: "add-provider", from: { pathname: "/settings/streaming-providers" } },
-    });
+    // In the address, so that a link from anywhere opens it and going back closes it.
+    const [searchParams] = useSearchParams();
+    const connecting = searchParams.get("connect");
+    const connect = (serviceId: string) => navigate(`/settings/streaming-providers?connect=${encodeURIComponent(serviceId)}`);
 
     const handleDisconnectProvider = async (providerId: string, providerName: string) => {
         setDisconnectingProviderId(providerId);
@@ -356,6 +358,16 @@ export const ProvidersSettingsSection = () => {
                             Import artists
                         </Button>
                     ) : null}
+                    {provider.management.canAuthenticate ? (
+                        <Button
+                            appearance="subtle"
+                            className={styles.actionButton}
+                            icon={<PlugConnected24 />}
+                            onClick={() => connect(provider.id)}
+                        >
+                            Renew login
+                        </Button>
+                    ) : null}
                     {provider.management.canDisconnect ? (
                         <Button
                             appearance="subtle"
@@ -387,13 +399,13 @@ export const ProvidersSettingsSection = () => {
                                     title="No service connected"
                                     description="Connect one to see what it has and to download it."
                                     minHeight="180px"
-                                    actions={<Button appearance="primary" onClick={openProviderAuth} icon={<Open24 />}>Add service</Button>}
+                                    actions={<Button appearance="primary" onClick={() => connect("")} icon={<Open24 />}>Add service</Button>}
                                 />
                             ) : (
                                 <>
                                     {activeProviders.map(renderProviderRow)}
                                     <div className={styles.addRow}>
-                                        <Button appearance="outline" icon={<Open24 />} onClick={openProviderAuth}>
+                                        <Button appearance="outline" icon={<Open24 />} onClick={() => connect("")}>
                                             Add service
                                         </Button>
                                     </div>
@@ -403,6 +415,13 @@ export const ProvidersSettingsSection = () => {
                     )}
                 </SettingsLoaded>
             </SettingsSection>
+
+            <ConnectServiceDialog
+                services={providers}
+                serviceId={providersQuery.isSuccess ? connecting : null}
+                onChoose={connect}
+                onClose={() => navigate("/settings/streaming-providers", { replace: true })}
+            />
 
             <ConfirmDialog
                 open={disconnectTarget !== null}

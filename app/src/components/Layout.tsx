@@ -282,35 +282,10 @@ const useStyles = makeStyles({
       [pageMarginCssVariable]: tokens.spacingHorizontalXXXL,
     },
   },
-  authMain: {
-    height: "100dvh",
-    paddingTop: "env(safe-area-inset-top)",
-    paddingRight: "env(safe-area-inset-right)",
-    paddingBottom: "env(safe-area-inset-bottom)",
-    paddingLeft: "env(safe-area-inset-left)",
-    display: "flex",
-    flexDirection: "column",
-    [breakpointMedia.medium]: {
-      paddingTop: "env(safe-area-inset-top)",
-      paddingRight: "env(safe-area-inset-right)",
-      paddingBottom: "env(safe-area-inset-bottom)",
-      paddingLeft: "env(safe-area-inset-left)",
-    },
-  },
   wrapper: {
     minHeight: "100vh",
     position: "relative",
     zIndex: 1,
-  },
-  authWrapper: {
-    position: "fixed",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: "100dvh",
-    minHeight: "100dvh",
-    overflow: "hidden",
   },
   skipLink: {
     position: "fixed",
@@ -354,7 +329,6 @@ const Layout = () => {
   const { isDarkMode } = useTheme();
   const { stats } = useQueueStatus();
   const { unmappedFiles, health } = useNavBadges();
-  const isAuthRoute = location.pathname === "/auth";
   const badges = useMemo(
     () => ({ queue: stats.downloading + stats.pending, unmapped: unmappedFiles, health }),
     [stats.downloading, stats.pending, unmappedFiles, health],
@@ -428,101 +402,85 @@ const Layout = () => {
     <>
       <ScrollRestoration />
       <UltraBlurBackground />
-      {!isAuthRoute ? (
-        <a className={styles.skipLink} href="#main-content">
-          Skip to main content
-        </a>
-      ) : null}
-      <div className={mergeClasses(styles.wrapper, isAuthRoute && styles.authWrapper)}>
-        {!isAuthRoute ? (
-          <header ref={appBarRef} className={styles.header}>
-            <ChromeBackdrop className={mergeClasses(styles.headerBackdrop, paneBeside && styles.headerBackdropBesidePane)} />
-            <div className={styles.headerInner}>
-              {compactSearch && searchOpen ? (
-                <>
-                  <Tooltip content="Close search" relationship="label">
-                    <Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => setSearchOpen(false)} />
+      <a className={styles.skipLink} href="#main-content">
+        Skip to main content
+      </a>
+      <div className={styles.wrapper}>
+        <header ref={appBarRef} className={styles.header}>
+          <ChromeBackdrop className={mergeClasses(styles.headerBackdrop, paneBeside && styles.headerBackdropBesidePane)} />
+          <div className={styles.headerInner}>
+            {compactSearch && searchOpen ? (
+              <>
+                <Tooltip content="Close search" relationship="label">
+                  <Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => setSearchOpen(false)} />
+                </Tooltip>
+                <div className={styles.searchSection}>
+                  <div className={styles.searchContainer}>
+                    <GlobalSearch />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className={styles.headerRow}>
+                  <Tooltip content="Toggle navigation" relationship="label">
+                    <Hamburger
+                      onClick={toggleNavigation}
+                      aria-expanded={navExpanded}
+                      {...restoreFocusTargetAttributes}
+                    />
                   </Tooltip>
+                  <NavLink
+                    to="/"
+                    end
+                    className={mergeClasses(styles.logoSection, styles.logoLink)}
+                    aria-label="Discogenius library"
+                  >
+                    <img src={logo} alt="" className={styles.logo} />
+                    <span className={styles.logoTitle}>Discogenius</span>
+                  </NavLink>
+                </div>
+
+                {compactSearch ? (
+                  <div className={styles.compactActions}>
+                    <ProviderAuthNotice />
+                    <Tooltip content="Search" relationship="label">
+                      <Button appearance="subtle" icon={<Search20Regular />} onClick={() => setSearchOpen(true)} />
+                    </Tooltip>
+                  </div>
+                ) : (
                   <div className={styles.searchSection}>
                     <div className={styles.searchContainer}>
                       <GlobalSearch />
                     </div>
                   </div>
-                </>
-              ) : (
-                <>
-                  <div className={styles.headerRow}>
-                    <Tooltip content="Toggle navigation" relationship="label">
-                      <Hamburger
-                        onClick={toggleNavigation}
-                        aria-expanded={navExpanded}
-                        {...restoreFocusTargetAttributes}
-                      />
-                    </Tooltip>
-                    <NavLink
-                      to="/"
-                      end
-                      className={mergeClasses(styles.logoSection, styles.logoLink)}
-                      aria-label="Discogenius library"
-                    >
-                      <img src={logo} alt="" className={styles.logo} />
-                      <span className={styles.logoTitle}>Discogenius</span>
-                    </NavLink>
-                  </div>
-
-                  {compactSearch ? (
-                    <div className={styles.compactActions}>
-                      <ProviderAuthNotice />
-                      <Tooltip content="Search" relationship="label">
-                        <Button appearance="subtle" icon={<Search20Regular />} onClick={() => setSearchOpen(true)} />
-                      </Tooltip>
-                    </div>
-                  ) : (
-                    <div className={styles.searchSection}>
-                      <div className={styles.searchContainer}>
-                        <GlobalSearch />
-                      </div>
-                    </div>
-                  )}
-                  {compactSearch ? null : <ProviderAuthNotice />}
-                </>
-              )}
-            </div>
-          </header>
-        ) : null}
-
-        {isAuthRoute ? (
-          <main
-            id="main-content"
-            ref={mainRef}
-            tabIndex={-1}
-            className={mergeClasses(styles.main, styles.authMain)}
-          >
-            <OfflineNotice />
-            <Outlet />
-          </main>
-        ) : (
-          <div className={styles.bodyShell}>
-            {inlinePane ? (
-              <AppNavDrawer type="inline" open badges={badges} onOpenChange={setPaneExpanded} />
-            ) : (
-              <AppNavDrawer type="overlay" open={overlayOpen} badges={badges} onOpenChange={setOverlayOpen} />
+                )}
+                {compactSearch ? null : <ProviderAuthNotice />}
+              </>
             )}
-            {showRail ? <AppNavRail badges={badges} /> : null}
-            <div className={mergeClasses(styles.contentLayer, paneBeside && styles.contentLayerBesidePane)}>
-              <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
-                <OfflineNotice />
-                <Outlet />
-              </main>
-              {playerBar && paneBeside ? (
-                <div className={styles.playerEdge} aria-hidden="true">
-                  <div className={styles.playerCorner}><ChromeBackdrop /></div>
-                </div>
-              ) : null}
-            </div>
           </div>
-        )}
-        {isAuthRoute ? null : playerBar}
+        </header>
+
+        <div className={styles.bodyShell}>
+          {inlinePane ? (
+            <AppNavDrawer type="inline" open badges={badges} onOpenChange={setPaneExpanded} />
+          ) : (
+            <AppNavDrawer type="overlay" open={overlayOpen} badges={badges} onOpenChange={setOverlayOpen} />
+          )}
+          {showRail ? <AppNavRail badges={badges} /> : null}
+          <div className={mergeClasses(styles.contentLayer, paneBeside && styles.contentLayerBesidePane)}>
+            <main id="main-content" ref={mainRef} tabIndex={-1} className={styles.main}>
+              <OfflineNotice />
+              <Outlet />
+            </main>
+            {playerBar && paneBeside ? (
+              <div className={styles.playerEdge} aria-hidden="true">
+                <div className={styles.playerCorner}><ChromeBackdrop /></div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+        {playerBar}
 
         <div className={styles.visuallyHidden} role="status" aria-live="polite" aria-atomic="true">
           {routeAnnouncement}

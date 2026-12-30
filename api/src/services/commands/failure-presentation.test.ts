@@ -20,6 +20,8 @@ const LIVE = {
   restartImport: "Dedicated download worker restarted before the attempt completed; import execution may have partially mutated library files and was not replayed",
   curationRestart: "Command stopped after 3 execution attempt(s): Discogenius process restarted while command was running",
   refreshStalled: "Command stopped after 3 execution attempt(s): worker stopped: Command watchdog recovered progress stopped",
+  otherMusic: "No song of this album could be imported. Love Is a Bird: Other music: the file lasts 146 s, the song 158 s",
+  probeTimeout: "ffprobe timed out probing 121018158.flac after 2 attempts: Command failed: ffprobe -v error -select_streams a",
   upgradesBusy: "Command stopped after 3 execution attempt(s): sqlite busy: database is locked",
 };
 
@@ -41,6 +43,9 @@ test("live failures read as a cause and a next step, and keep the original text"
     [LIVE.restartImport, "tidal", "interrupted", "Import was interrupted before it finished"],
     [LIVE.curationRestart, null, "interrupted", "Interrupted by an app restart"],
     [LIVE.refreshStalled, null, "interrupted", "Stopped because it made no progress"],
+    [LIVE.otherMusic, "deezer", "unavailable", "Deezer delivered other music than it lists"],
+    ["No song of this album could be imported. 404: file is empty (0 bytes)", "deezer", "import", "No song of this album could be imported"],
+    [LIVE.probeTimeout, "tidal", "storage", "Reading or writing an audio file took too long"],
     [LIVE.upgradesBusy, null, "unknown", "The database stayed busy, so this was stopped"],
   ];
   for (const [error, provider, category, summary] of cases) {
@@ -56,7 +61,7 @@ test("live failures read as a cause and a next step, and keep the original text"
 
 test("an expired sign-in links to that provider's sign-in page", () => {
   const failure = presentFailure("Deezer ARL is invalid or expired.", { provider: "deezer" });
-  assert.equal(failure?.action?.href, "/auth?provider=deezer#deezer-arl");
+  assert.equal(failure?.action?.href, "/settings/streaming-providers?connect=deezer");
 });
 
 test("an unrecognised failure keeps its own words without tool prefixes", () => {

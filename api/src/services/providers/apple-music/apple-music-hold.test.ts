@@ -85,7 +85,7 @@ test("wrapper unreachable sets Apple to non-ok, holds jobs, and reports in /api/
   await auth.recordProviderAuthOk("apple-music", { force: true });
   assert.equal(auth.providerNeedsReauth("apple-music"), false);
 
-  const albumWaitId = enqueueAppleJob("1440904699", "Blondie Greatest Hits");
+  enqueueAppleJob("1440904699", "Blondie Greatest Hits");
   enqueueAppleJob("1440904918", "One Way Or Another", "track");
 
   // Probe wrapper with simulated unreachable ports
@@ -116,8 +116,7 @@ test("wrapper unreachable sets Apple to non-ok, holds jobs, and reports in /api/
   const claimed = admitNextPage();
   assert.equal(claimed.claimed, null);
 
-  const heldRow = dbModule.db.prepare("SELECT payload FROM DownloadQueue WHERE id = ?").get(albumWaitId) as { payload: string };
-  assert.match(heldRow.payload, /Waiting for the Apple Music decryption wrapper/);
+  assert.equal(auth.authHoldMessages().get("apple-music"), "Waiting for the Apple Music decryption wrapper");
 });
 
 test("recovery when wrapper answers again clears hold, updates lastOkAt, and resumes Apple downloads", async () => {
@@ -146,7 +145,7 @@ test("recovery when wrapper answers again clears hold, updates lastOkAt, and res
     assert.notEqual(rowAfter?.lastOkAt, lastOkBefore);
   }
 
-  // Held payload is cleared and job can now be claimed
+  // The job can be claimed again
   const claimed = admitNextPage();
   assert.ok(claimed.claimed);
   assert.equal(claimed.claimed.wait.provider, "apple-music");

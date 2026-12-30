@@ -101,9 +101,8 @@ describe("material custom properties", () => {
       "--dg-fill-smoke": "rgba(0, 0, 0, 0.3)",
       "--dg-stroke-card": "rgba(255, 255, 255, 0.07)",
       "--dg-stroke-surface": "rgba(117, 117, 117, 0.4)",
-      "--dg-material-acrylic-luminosity": "rgba(44, 44, 44, 0.38)",
+      "--dg-material-acrylic-luminosity": "rgba(44, 44, 44, 0.89)",
       "--dg-material-acrylic-pane-luminosity": "rgba(22, 22, 22, 0.5)",
-      "--dg-material-acrylic-filter": "blur(30px) contrast(50%) brightness(35%) saturate(300%)",
     });
     expect(declarations(light)).toMatchObject({
       "--dg-fill-base": "#F3F3F3",
@@ -112,7 +111,6 @@ describe("material custom properties", () => {
       "--dg-fill-card-secondary": "rgba(246, 246, 246, 0.5)",
       "--dg-material-acrylic-luminosity": "rgba(252, 252, 252, 0.89)",
       "--dg-material-acrylic-pane-luminosity": "rgba(243, 243, 243, 0.5)",
-      "--dg-material-acrylic-filter": "blur(30px) saturate(125%)",
     });
   });
 

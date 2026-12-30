@@ -27,9 +27,7 @@ Status: pending | in progress | decided | revisit
 - pending: the artist background for Plex. It is said to read `artist-background.jpg`; not confirmed, so not written.
 - later, 3.x: player, one file per recording, OpenSubsonic, apps (ADR-22 in `PRODUCT_VISION.md`).
 - pending: live-verify Plex artist refresh after a new music video (ADR-6 in `PRODUCT_VISION.md`) on a real server.
-- pending: split `Auth.tsx` in two. Connecting or renewing a service in Settings becomes a dialog on the
-  settings page, as the *arr apps do it (`.ref_sonarr/frontend/src/Settings/DownloadClients`). The full-screen
-  page stays for the first run, with the other first choices (folders, quality, release types) as steps.
+- pending: a first run that asks for the folders, a service, the quality and the release types, one step at a time.
 - pending: a YouTube Music login that lasts. Chrome on Windows ties the Google login to the computer, so a copied
   one ends within hours; one from Firefox is not tied, how long it lasts is not measured. The TV login of
   ytmusicapi is broken since 2025; watch https://github.com/sigma67/ytmusicapi/pull/1039. It would cover search and

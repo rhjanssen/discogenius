@@ -45,7 +45,7 @@ Acquisition plans are mono-provider. Provider priority compares complete plans; 
 3. Register the backend; expose diagnostics.
 4. Register in `registry.ts`.
 5. Nothing provider-private leaks into `commands/` or catalog services.
-6. Auth page lists it, a real download on Bastille or Bakermat works, `yarn ci` is green, grep shows no new core→private imports.
+6. Settings > Streaming services > Add service lists it, a real download on Bastille or Bakermat works, `yarn ci` is green, grep shows no new core→private imports.
 
 ## References
 

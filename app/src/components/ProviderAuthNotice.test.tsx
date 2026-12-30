@@ -10,7 +10,7 @@ vi.mock("@/hooks/useGlobalEvents", () => ({ useGlobalEvents: () => null }));
 
 type Provider = Awaited<ReturnType<typeof api.getProviderAuthHealth>>["providers"][number];
 const provider = (id: string, values: Partial<Provider> = {}) => ({
-  provider: id, status: "needs_reauth", banner: `Sign in to ${id} again`, held: 3, href: `/auth?provider=${id}`, ...values,
+  provider: id, status: "needs_reauth", banner: `Sign in to ${id} again`, held: 3, href: `/settings/streaming-providers?connect=${id}`, ...values,
 }) as Provider;
 
 function CurrentLocation() {
@@ -42,7 +42,7 @@ describe("ProviderAuthNotice", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sign in to tidal again" }));
     expect(screen.getByText("3 albums are waiting for TIDAL to reconnect.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "Reconnect" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/auth?provider=tidal");
+    expect(screen.getByTestId("location")).toHaveTextContent("/settings/streaming-providers?connect=tidal");
   });
 
   it("puts several services behind one button", async () => {

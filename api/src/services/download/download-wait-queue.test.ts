@@ -781,7 +781,6 @@ test("retrying a failed history job strips transient failure state and preserves
         artist: "Bastille",
         downloadState: { state: "failed", message: "stale error" },
         downloadImportHandoff: { stagedDir: "/tmp/old" },
-        authHold: { reason: "expired" },
         failedProvider: "deezer",
         progress: 42,
         currentTrack: "Old Track",
@@ -804,7 +803,6 @@ test("retrying a failed history job strips transient failure state and preserves
     const parsedPayload = waitRow.payload as Record<string, unknown>;
     assert.equal(parsedPayload.downloadState, undefined);
     assert.equal(parsedPayload.downloadImportHandoff, undefined);
-    assert.equal(parsedPayload.authHold, undefined);
     assert.equal(parsedPayload.failedProvider, undefined);
     assert.equal(parsedPayload.progress, undefined);
     assert.equal(parsedPayload.currentTrack, undefined);

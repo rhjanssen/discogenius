@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.70.0] - 2026-12-30
+
+### Changed
+
+- Connecting a streaming service happens in a dialog on the settings page. The separate page for
+  it is gone. A connected service has a button to renew its login.
+- When no song of an album can be imported, the message says why. A disk that is too slow is no
+  longer reported as a problem with the network.
+- The list of available playlists needs fewer reads from the disk.
+- When a service needs a new sign-in, the app no longer writes that on every waiting download, and
+  removes it from all of them afterwards. With thousands of albums waiting that kept other work back.
+- In the dark theme menus and pop-ups let far less of the page through, close to what Windows does.
+
+### Fixed
+
+- The app bar and the navigation left the screen when a dialog opened on a page that was scrolled down.
+- A cover that still had to be written is no longer forgotten when the library is offline for a moment.
+
 ## [2.69.0] - 2026-12-30
 
 ### Changed

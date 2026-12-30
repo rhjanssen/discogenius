@@ -91,7 +91,6 @@ function enqueueWaitFromJob(job: CommandModel, position: "front" | "back" = "fro
   const {
     downloadState: _downloadState,
     downloadImportHandoff: _downloadImportHandoff,
-    authHold: _authHold,
     failedProvider: _failedProvider,
     progress: _progress,
     currentTrack: _currentTrack,

@@ -40,7 +40,8 @@ import { compareVideoOffersByQualityThenProvider } from "../music/video-offer-re
 import { SharedRead } from "../../utils/shared-read.js";
 import { formatDisambiguatedTitle } from "../../utils/display-title.js";
 import { acquisitionWaitMessage } from "../music/acquisition-download-command.js";
-import { authHoldMessageFromPayload } from "../providers/provider-auth-state.js";
+import { normalizeProviderId } from "../providers/provider-auth-error.js";
+import { authHoldMessages } from "../providers/provider-auth-state.js";
 
 type QueueJobRow = {
   id: number;
@@ -225,6 +226,7 @@ type QueueMetadataBatch = {
   canonicalAlbumMetadata: Map<number, QueueMetadata>;
   providerItemMetadata: Map<string, QueueMetadata>;
   videoRecordingIds: Map<string, string>;
+  authHoldMessages: Map<string, string>;
 };
 
 function resolveAlbumImagesBatch(albumMbids: string[]): Map<string, string | null> {
@@ -884,6 +886,7 @@ function loadQueueMetadataBatch(jobs: QueueJobRow[]): QueueMetadataBatch {
     canonicalAlbumMetadata: resolveCanonicalAlbumMetadataBatch(canonicalRequests, artworkPreference),
     providerItemMetadata: resolveProviderItemMetadataBatch(providerRequests, artworkPreference),
     videoRecordingIds: resolveVideoRecordingIdsBatch(videoRequests),
+    authHoldMessages: authHoldMessages(),
   };
 }
 
@@ -1576,7 +1579,7 @@ export class DownloadQueueQueryService {
         : getOptionalNumber(job.payload?.volumeNumber) ?? undefined,
       trackProgress: typeof downloadState.trackProgress === "number" ? downloadState.trackProgress : undefined,
       trackStatus: getOptionalString(downloadState.trackStatus) as QueueItemContract["trackStatus"] | undefined,
-      statusMessage: authHoldMessageFromPayload(job.payload?.authHold)
+      statusMessage: (job.status === "queued" && provider ? metadataBatch.authHoldMessages.get(normalizeProviderId(provider)) : undefined)
         ?? getOptionalString(downloadState.statusMessage)
         ?? acquisitionWaitMessage(job.payload?.acquisitionWaitReason),
       state: getOptionalString(downloadState.state) as QueueItemContract["state"] | undefined,

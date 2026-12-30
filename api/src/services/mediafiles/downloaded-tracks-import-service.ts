@@ -1262,7 +1262,10 @@ export function reconcileImportedDownload(
     if (type === "album") {
         const processedIds = organizeResult.processedTrackIds;
         if (processedIds.length === 0) {
-            throw new Error(`No tracks were successfully organized for album ${providerId}`);
+            const causes = (organizeResult.trackGaps ?? []).slice(0, 3).map((gap) => `${gap.title}: ${gap.cause}`);
+            throw new Error(causes.length > 0
+                ? `No song of this album could be imported. ${causes.join("; ")}`
+                : `No tracks were successfully organized for album ${providerId}`);
         }
 
         const expected = organizeResult.expectedTracks || 0;

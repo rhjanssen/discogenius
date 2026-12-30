@@ -671,7 +671,7 @@ function tableHeapReads(table: string, sql: string): string[] {
     .map((op) => `${op.opcode}(p1=${op.p1},p2=${op.p2})`);
 }
 
-test("provider auth heldCount and stampHeld use idx_download_queue_unclaimed_provider without opening the DownloadQueue heap", async () => {
+test("provider auth heldCount uses idx_download_queue_unclaimed_provider without opening the DownloadQueue heap", async () => {
   db.exec("DELETE FROM ProviderAuthState");
   db.exec("DELETE FROM DownloadQueue");
   db.prepare(`
@@ -688,13 +688,9 @@ test("provider auth heldCount and stampHeld use idx_download_queue_unclaimed_pro
     await recordProviderAuthOk("tidal");
   });
   const countSql = [...statements].find((sql) => /COUNT\(\*\) AS count\s+FROM DownloadQueue/i.test(sql));
-  const stampSql = [...statements].find((sql) => /SELECT id\s+FROM DownloadQueue[\s\S]*authHold\.provider/i.test(sql) && /NOT IN/i.test(sql));
   assert.ok(countSql, "expected heldCount query");
-  assert.ok(stampSql, "expected stampHeld query");
   assert.match(explain(countSql).join("\n"), /idx_download_queue_unclaimed_provider/);
   assert.deepEqual(tableHeapReads("DownloadQueue", countSql), []);
-  assert.match(explain(stampSql).join("\n"), /idx_download_queue_unclaimed_provider/);
-  assert.deepEqual(tableHeapReads("DownloadQueue", stampSql), []);
 });
 
 test("health offer-bugs check seeks config primary key range instead of scanning config", () => {

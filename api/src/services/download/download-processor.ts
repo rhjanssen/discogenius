@@ -2746,7 +2746,7 @@ export class DownloadProcessor {
                     console.error("[DOWNLOAD-PROCESSOR] Failed to record provider auth:", recordError instanceof Error ? recordError.message : "unknown");
                 }
                 await withSqliteWriteGate(() => {
-                    DownloadWaitQueue.releaseForAuthHold(job.id, authError.provider);
+                    DownloadWaitQueue.releaseForAuthHold(job.id);
                 }, "download:auth-hold");
                 await this.cleanupDownloadSourcePath(entry.downloadPath);
             } else if (error instanceof AcquisitionPlanInUseError
