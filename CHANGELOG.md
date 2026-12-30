@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.68.0] - 2026-12-31
+
+### Changed
+
+- Settings are one page on a wide window. The list of categories follows along while you scroll
+  and goes to a category when you choose it. Two columns where there is room. A phone still
+  shows the list first and one category at a time.
+- Plex and Jellyfin have their logo in the settings.
+- A refresh of an artist is much faster when little changed. A new rating or web link no
+  longer leads to a comparison of every song, and the credits of the songs are asked for per
+  32 albums instead of per album. On a test copy, 1,181 albums of U2 without changes went from
+  33 to 8 seconds.
+- With the public metadata server, an album that is out for longer than a month is asked for
+  once in 60 days, as in Lidarr, instead of at every refresh of its artist. Refreshing an
+  artist by hand still asks for everything.
+
+### Fixed
+
+- An edition that MusicBrainz moved to another album stayed under the old one for good. It now
+  moves too, with its files, your choice for it and a waiting download.
+
 ## [2.67.0] - 2026-12-30
 
 ### Changed

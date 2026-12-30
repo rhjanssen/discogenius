@@ -18,20 +18,18 @@ const SETTINGS_SECTIONS = [
 ] as const;
 
 test.describe('Settings page', () => {
-  test('desktop: every category opens beside the list, without moving the page', async ({ page }) => {
+  test('desktop: one page with every category, and a list that goes to each and follows along', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${baseURL}/settings`, { waitUntil: 'domcontentloaded' });
     const nav = page.getByRole('navigation', { name: 'Settings sections' });
-    await expect(page.getByRole('heading', { name: 'Media management', level: 2 })).toBeVisible();
+    await expect(page.locator('main section')).toHaveCount(SETTINGS_SECTIONS.length);
     const top = (await nav.boundingBox())!.y;
 
     for (const [id, label] of SETTINGS_SECTIONS) {
       await nav.getByRole('link', { name: label, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`/settings/${id}$`));
-      await expect(page.locator('main section')).toHaveCount(1);
-      await expect(page.locator(`#${id}`).getByRole('heading', { name: label, level: 2 })).toBeVisible();
-      expect((await nav.boundingBox())!.y, label).toBe(top);
-      expect(await page.evaluate(() => window.scrollY), label).toBe(0);
+      await expect(page.locator(`#${id}`).getByRole('heading', { name: label, level: 2 })).toBeInViewport();
+      expect(Math.abs((await nav.boundingBox())!.y - top), label).toBeLessThanOrEqual(1);
     }
   });
 
