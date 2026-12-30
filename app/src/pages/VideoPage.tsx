@@ -45,7 +45,7 @@ import {
 import { useToast } from "@/hooks/useToast";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
-import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
+import { useArtworkAmbience } from "@/hooks/useArtworkAmbience";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import type { Artist } from "@/hooks/useLibrary";
 import type { LibraryFilesListResponseContract, VideoDetailContract } from "@contracts/media";
@@ -346,10 +346,7 @@ const VideoPage = () => {
         return files.find((file) => file.file_type === "video");
     }, [filesData]);
     const coverUrl = video ? (mediaCoverSrc(video) || null) : undefined;
-    useArtworkBrandColor({
-        artworkUrl: coverUrl,
-        deriveBrandFromArtwork: true,
-    });
+    useArtworkAmbience(coverUrl);
     const { heroProps: ultraBlurHeroProps } = useUltraBlurHero(coverUrl);
 
     // Toggle monitor mutation

@@ -73,7 +73,7 @@ import { StatusFilters, defaultStatusFilters, matchesStatusFilters } from "@/uti
 import { parseWimpLinks } from "@/utils/wimpLinks";
 import { formatMetadataAttribution } from "@/utils/date";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
-import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
+import { useArtworkAmbience } from "@/hooks/useArtworkAmbience";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { getAlbumPath, navigateToAlbumTrack } from "@/utils/albumNavigation";
 import { navigateToVideo } from "@/utils/videoNavigation";
@@ -385,10 +385,7 @@ const ArtistPage = () => {
       }) || null)
     : undefined;
   const [artistPictureFailed, setArtistPictureFailed] = useState(false);
-  useArtworkBrandColor({
-    artworkUrl: artistPictureFailed ? null : artistPictureUrl,
-    deriveBrandFromArtwork: true,
-  });
+  useArtworkAmbience(artistPictureFailed ? null : artistPictureUrl);
   const { heroProps: ultraBlurHeroProps } = useUltraBlurHero(
     artistPictureFailed ? null : artistPictureUrl,
   );

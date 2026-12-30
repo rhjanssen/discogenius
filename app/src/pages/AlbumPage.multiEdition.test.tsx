@@ -134,7 +134,6 @@ function albumPageFixture(): AlbumPageContract {
       cover: null,
       cover_art_url: null,
       provider_cover_id: null,
-      vibrant_color: null,
       release_date: "2003-10-20",
       type: "ALBUM",
       album_type: "ALBUM",

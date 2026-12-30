@@ -19,6 +19,11 @@ All notable changes to this project are documented in this file.
   once, next to the field.
 - The navigation pane has the standard Fluent width.
 
+### Fixed
+
+- The accent colour follows the song that plays, as the background already did. It stayed on
+  the default colour on every page without artwork of its own.
+
 ## [2.65.2] - 2026-12-30
 
 The changes of 2.65.1, for which no Docker image was published: a test of the release

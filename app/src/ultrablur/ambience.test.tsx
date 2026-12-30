@@ -3,20 +3,20 @@ import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 
-const setting = vi.hoisted(() => ({ artworkColors: "both" }));
+const setting = vi.hoisted(() => ({ artworkColors: "both", accent: null as string | null }));
 
 vi.mock("@/ultrablur/renderUltraBlurBitmap", () => ({
   renderUltraBlurDataUrl: (colors: UltraBlurColors) => `data:image/png;bake=${colors.topLeft}`,
 }));
 
 vi.mock("@/providers/themeContext", () => {
-  const setBrandKeyColor = () => undefined;
+  const setBrandKeyColor = (color: string | null) => { setting.accent = color; };
   return { useTheme: () => ({ isDarkMode: false, artworkColors: setting.artworkColors, setBrandKeyColor }) };
 });
 
 import { UltraBlurProvider } from "@/providers/UltraBlurProvider";
 import { useUltraBlurContext } from "@/providers/UltraBlurContext";
-import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
+import { useArtworkAmbience } from "@/hooks/useArtworkAmbience";
 import { seedUltraBlurColorCache } from "@/ultrablur/useUltraBlur";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
 import { ULTRABLUR_FADE_MS } from "@/ultrablur/useUltraBlurLayers";
@@ -33,7 +33,7 @@ function Shell() {
 }
 
 function ArtworkPage({ cover }: { cover: string | null | undefined }) {
-  useArtworkBrandColor({ artworkUrl: cover, deriveBrandFromArtwork: true });
+  useArtworkAmbience(cover);
   return null;
 }
 
@@ -119,15 +119,19 @@ describe("UltraBlur ambience", () => {
     act(() => play(albumCover));
     advance(ULTRABLUR_FADE_MS + 100);
     expect(layers()).toEqual([[albumBake, "1"]]);
+    expect(setting.accent).toBe("#445566");
 
     go("/artist");
     advance(ULTRABLUR_FADE_MS + 100);
     expect(layers()).toEqual([[artistBake, "1"]]);
+    expect(setting.accent).toBe("#112233");
 
     go("/library");
+    expect(setting.accent).toBe("#445566");
     act(() => play(undefined));
     advance(ULTRABLUR_FADE_MS + 100);
     expect(layers()).toEqual([]);
+    expect(setting.accent).toBeNull();
   });
 
   it("takes the colours of the page only, or of what is playing only", () => {

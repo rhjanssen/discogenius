@@ -38,7 +38,7 @@ import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorState } from "@/components/ui/ContentState";
 import { PageLoading } from "@/components/loading/PageLoading";
-import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
+import { useArtworkAmbience } from "@/hooks/useArtworkAmbience";
 import { useToast } from "@/hooks/useToast";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { formatRelativeTime } from "@/pages/activity/activityUtils";
@@ -84,7 +84,7 @@ export default function PlaylistPage() {
   const fallbackCovers = explicitImage ? [] : derivePlaylistCovers(playlist?.tracks);
   const useCollage = !explicitImage && fallbackCovers.length >= 4;
   const primaryImage = explicitImage ?? fallbackCovers[0] ?? null;
-  useArtworkBrandColor({ artworkUrl: playlist && primaryImage, deriveBrandFromArtwork: true });
+  useArtworkAmbience(playlist && primaryImage);
   const { heroProps } = useUltraBlurHero(useCollage ? null : primaryImage);
   const failed = (title: string) => (reason: Error) => toast({ title, description: reason.message, variant: "destructive" });
   const follow = useMutation({

@@ -72,7 +72,7 @@ import { useQueuedAction } from "@/hooks/useQueuedAction";
 import { parseWimpLinks } from "@/utils/wimpLinks";
 import { formatDdMonthYyyy, formatMetadataAttribution } from "@/utils/date";
 import { dispatchLibraryUpdated } from "@/utils/appEvents";
-import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
+import { useArtworkAmbience } from "@/hooks/useArtworkAmbience";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { getAlbumRouteTrackTarget } from "@/utils/albumNavigation";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
@@ -466,15 +466,7 @@ const AlbumPage = () => {
   const albumArtworkUrl = album
     ? (albumCanonicalArtworkUrl && !coverImageFailed ? albumCanonicalArtworkUrl : null)
     : undefined;
-  useArtworkBrandColor({
-    artworkUrl: albumArtworkUrl,
-    brandKeyColor: album?.vibrant_color ?? null,
-    // MusicBrainz-canonical albums have no provider vibrant_color, so derive
-    // the accent from the cover like the artist/video pages do — otherwise
-    // brand-driven UI (seekbar, buttons) stays on the default orange while
-    // UltraBlur already shows the artwork tint.
-    deriveBrandFromArtwork: true,
-  });
+  useArtworkAmbience(albumArtworkUrl);
   const { heroProps: ultraBlurHeroProps } = useUltraBlurHero(albumArtworkUrl);
 
   useEffect(() => {
