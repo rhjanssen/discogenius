@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.68.1] - 2026-12-30
+
+### Fixed
+
+- Deezer has part of the older music as MP3 only, but still showed it as FLAC for albums that
+  were stored before 2.65.0. Every download of it failed and the song stayed missing. After
+  such a refusal the app now reads which quality Deezer has, so that the next search picks
+  another service or the MP3.
+- A song that Deezer delivered was thrown away and fetched three times when Deezer no longer
+  knew the album around it.
+- A YouTube Music login that Chrome ties to your computer stops working within hours when it is
+  copied. The app now refuses such a login right away and explains how to do it with Firefox.
+  It also no longer tries again with a session that YouTube ended.
+- An album whose original cover is larger than 32 MB got no cover. It now gets the 1200 pixel
+  copy.
+- The warning about songs that play as a preview but do not download names the songs.
+
 ## [2.68.0] - 2026-12-30
 
 ### Changed
