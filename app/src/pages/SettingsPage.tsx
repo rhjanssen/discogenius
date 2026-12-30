@@ -1,7 +1,7 @@
-import { Fragment, type ComponentType } from "react";
-import { Link, Nav, NavItem, NavSectionHeader, Title1, makeStyles, tokens } from "@fluentui/react-components";
+import { Fragment, useEffect, useRef, useState, type ComponentType } from "react";
+import { Link, Nav, NavItem, NavSectionHeader, Title1, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { ChevronLeft20Regular, ChevronRight20Regular } from "@fluentui/react-icons";
-import { Navigate, useParams } from "react-router-dom";
+import { Navigate, useLocation, useNavigationType, useParams } from "react-router-dom";
 import { appBarHeightCssVariable, pageInsetTopDesktop, playerHeightCssVariable } from "@/components/ui/sharedLayoutStyles";
 import { breakpointMedia, useBreakpoint } from "@/hooks/useBreakpoint";
 import { useNavigateTo } from "@/hooks/useNavigateTo";
@@ -23,13 +23,15 @@ interface SettingsCategory {
     id: string;
     label: string;
     Panel: ComponentType;
+    /** Too much for half the width of the page. */
+    wide?: boolean;
 }
 
 const GROUPS: Array<{ label: string; categories: SettingsCategory[] }> = [
     {
         label: "Library",
         categories: [
-            { id: "media-management", label: "Media management", Panel: MediaManagementSettingsSection },
+            { id: "media-management", label: "Media management", Panel: MediaManagementSettingsSection, wide: true },
             { id: "metadata", label: "Metadata", Panel: MetadataFilesSettingsSection },
             { id: "metadata-source", label: "Metadata source", Panel: MetadataSourceSettingsSection },
         ],
@@ -46,8 +48,8 @@ const GROUPS: Array<{ label: string; categories: SettingsCategory[] }> = [
     {
         label: "Connections",
         categories: [
-            { id: "streaming-providers", label: "Streaming services", Panel: ProvidersSettingsSection },
-            { id: "media-servers", label: "Media servers", Panel: MediaServersSettingsSection },
+            { id: "streaming-providers", label: "Streaming services", Panel: ProvidersSettingsSection, wide: true },
+            { id: "media-servers", label: "Media servers", Panel: MediaServersSettingsSection, wide: true },
             { id: "notifications", label: "Notifications", Panel: NotificationsSettingsSection },
         ],
     },
@@ -61,6 +63,8 @@ const GROUPS: Array<{ label: string; categories: SettingsCategory[] }> = [
 ];
 
 const CATEGORIES = GROUPS.flatMap((group) => group.categories);
+
+const readingLine = `calc(var(${appBarHeightCssVariable}, 48px) + ${pageInsetTopDesktop})`;
 
 const useStyles = makeStyles({
     layout: {
@@ -82,7 +86,7 @@ const useStyles = makeStyles({
         [breakpointMedia.expanded]: {
             width: "220px",
             position: "sticky",
-            top: `calc(var(${appBarHeightCssVariable}, 48px) + ${pageInsetTopDesktop})`,
+            top: readingLine,
             maxHeight: `calc(100dvh - var(${appBarHeightCssVariable}, 48px) - var(${playerHeightCssVariable}, 0px) - ${pageInsetTopDesktop} - ${tokens.spacingVerticalM})`,
             overflowY: "auto",
         },
@@ -108,14 +112,25 @@ const useStyles = makeStyles({
     panel: {
         flex: "1 1 auto",
         minWidth: 0,
-        maxWidth: "820px",
-        width: "100%",
         display: "flex",
         flexDirection: "column",
         gap: tokens.spacingVerticalM,
-        // The section title lines up with the "Settings" title beside it.
-        [breakpointMedia.expanded]: { paddingTop: tokens.spacingVerticalXS },
     },
+    all: {
+        flex: "1 1 auto",
+        minWidth: 0,
+        maxWidth: "1200px",
+        display: "grid",
+        // Two short categories side by side where there is room for both.
+        gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))",
+        alignItems: "start",
+        columnGap: tokens.spacingHorizontalXXXL,
+        rowGap: tokens.spacingVerticalXXXL,
+        // The section title lines up with the "Settings" title beside it.
+        paddingTop: tokens.spacingVerticalXS,
+    },
+    category: { minWidth: 0, scrollMarginTop: readingLine },
+    wide: { gridColumn: "1 / -1" },
     back: {
         display: "inline-flex",
         alignItems: "center",
@@ -126,8 +141,59 @@ const useStyles = makeStyles({
 });
 
 /**
- * Windows Settings: a list of categories with the open one beside it. Without
- * room for both, `/settings` is the list and each category a page of its own.
+ * Keeps the open category at the top while the ones above it still load, until
+ * somebody scrolls. From then on it answers which category is being read.
+ */
+function useReadCategory(opened: string | undefined, enabled: boolean) {
+    const first = opened ?? CATEGORIES[0].id;
+    const container = useRef<HTMLDivElement>(null);
+    const [read, setRead] = useState(first);
+    const { key } = useLocation();
+    // Going back restores the place where somebody was, not the top of a category.
+    const placeRestored = useNavigationType() === "POP" && key !== "default";
+
+    useEffect(() => {
+        const node = container.current;
+        if (!enabled || !node) return;
+        let held = placeRestored ? undefined : opened;
+        const hold = () => {
+            if (held) document.getElementById(`settings-${held}`)?.scrollIntoView({ block: "start" });
+        };
+        const release = () => { held = undefined; };
+        const follow = () => {
+            if (held) return;
+            const { scrollHeight, clientHeight, scrollTop } = document.documentElement;
+            const line = Number.parseFloat(getComputedStyle(node.children[0]).scrollMarginTop) || 0;
+            let current = CATEGORIES[0].id;
+            let currentTop = -Infinity;
+            CATEGORIES.forEach(({ id }, index) => {
+                const top = node.children[index].getBoundingClientRect().top;
+                // Of two side by side, the first.
+                if (top <= line + 1 && top > currentTop) [current, currentTop] = [id, top];
+            });
+            const atEnd = scrollTop > 0 && scrollTop + clientHeight >= scrollHeight - 2;
+            setRead(atEnd ? CATEGORIES[CATEGORIES.length - 1].id : current);
+        };
+        setRead(first);
+        hold();
+        const sizes = new ResizeObserver(hold);
+        sizes.observe(node);
+        const gestures = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+        gestures.forEach((gesture) => window.addEventListener(gesture, release, { passive: true }));
+        window.addEventListener("scroll", follow, { passive: true });
+        return () => {
+            sizes.disconnect();
+            gestures.forEach((gesture) => window.removeEventListener(gesture, release));
+            window.removeEventListener("scroll", follow);
+        };
+    }, [enabled, first, key, opened, placeRestored]);
+
+    return { container, read };
+}
+
+/**
+ * One page with every setting, beside a list of categories that follows along.
+ * Without room for both, `/settings` is the list and each category a page of its own.
  */
 const SettingsPage = () => {
     const styles = useStyles();
@@ -135,17 +201,16 @@ const SettingsPage = () => {
     const navigateTo = useNavigateTo();
     const sideBySide = useBreakpoint() === "expanded";
     const open = CATEGORIES.find((category) => category.id === section);
+    const { container, read } = useReadCategory(open?.id, sideBySide);
 
     if (section && !open) return <Navigate to="/settings" replace />;
 
-    const shown = open ?? (sideBySide ? CATEGORIES[0] : undefined);
-
     return (
         <div className={styles.layout} data-testid="settings-layout">
-            {sideBySide || !shown ? (
+            {sideBySide || !open ? (
                 <nav className={styles.nav} aria-label="Settings sections">
                     <Title1 as="h1">Settings</Title1>
-                    <Nav selectedValue={shown?.id} className={styles.list}>
+                    <Nav selectedValue={sideBySide ? read : ""} className={styles.list}>
                         {GROUPS.map((group) => (
                             <Fragment key={group.label}>
                                 <NavSectionHeader role="heading" aria-level={2}>{group.label}</NavSectionHeader>
@@ -162,18 +227,22 @@ const SettingsPage = () => {
                     </Nav>
                 </nav>
             ) : null}
-            {shown ? (
+            {sideBySide ? (
+                <div ref={container} className={styles.all}>
+                    {CATEGORIES.map(({ id, Panel, wide }) => (
+                        <div key={id} id={`settings-${id}`} className={mergeClasses(styles.category, wide && styles.wide)}>
+                            <Panel />
+                        </div>
+                    ))}
+                </div>
+            ) : open ? (
                 <div className={styles.panel}>
-                    {sideBySide ? null : (
-                        <>
-                            <h1 className="visually-hidden">{shown.label} settings</h1>
-                            <Link href="/settings" onClick={navigateTo("/settings")} appearance="subtle" className={styles.back}>
-                                <ChevronLeft20Regular />
-                                Settings
-                            </Link>
-                        </>
-                    )}
-                    <shown.Panel key={shown.id} />
+                    <h1 className="visually-hidden">{open.label} settings</h1>
+                    <Link href="/settings" onClick={navigateTo("/settings")} appearance="subtle" className={styles.back}>
+                        <ChevronLeft20Regular />
+                        Settings
+                    </Link>
+                    <open.Panel key={open.id} />
                 </div>
             ) : null}
         </div>

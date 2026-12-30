@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.68.0] - 2026-12-31
+
+### Changed
+
+- Settings are one page on a wide window. The list of categories follows along while you scroll
+  and goes to a category when you choose it; short categories sit side by side. A phone still
+  shows the list first and one category at a time.
+- Plex and Jellyfin have their logo in the settings.
+
 ## [2.67.0] - 2026-12-30
 
 ### Changed

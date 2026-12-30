@@ -7,6 +7,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "@/services/api";
 import SettingsPage from "./SettingsPage";
 
+const breakpoint = vi.hoisted(() => ({ current: "compact" }));
+vi.mock("@/hooks/useBreakpoint", async (original) => ({ ...await original<object>(), useBreakpoint: () => breakpoint.current }));
 vi.mock("@/providers/themeContext", () => ({ useTheme: () => ({ theme: "system", setTheme: vi.fn() }) }));
 vi.mock("@/hooks/useGlobalEvents", () => ({ useGlobalEvents: () => null }));
 vi.mock("@/providers/appAuthContext", () => ({ useAppAuth: () => ({ isAuthActive: false, signOut: vi.fn() }) }));
@@ -27,13 +29,14 @@ function renderSettings(path: string) {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  breakpoint.current = "compact";
   vi.spyOn(api, "getQualityConfig").mockResolvedValue({ audio_quality: "max" } as never);
   vi.spyOn(api, "getMetadataConfig").mockResolvedValue({} as never);
   vi.spyOn(api, "getPathConfig").mockResolvedValue({ env_overrides: {} } as never);
   vi.spyOn(api, "getNamingConfig").mockResolvedValue({} as never);
 });
 
-it("asks the server only for what the open category edits", async () => {
+it("asks the server only for what the open category edits, when each is a page of its own", async () => {
   const providers = vi.spyOn(api, "getStreamingProviders").mockReturnValue(new Promise(() => undefined));
   vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: monitoring });
   renderSettings("/settings/monitoring");
@@ -151,6 +154,23 @@ it.each([
   expect(await screen.findByRole(role, { name })).toBeInTheDocument();
   expect((await axe.run(screen.getByTestId("settings-layout"), { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
 }, 30_000);
+
+it("shows every category on one page on a wide window, and keeps the opened one at the top", async () => {
+  breakpoint.current = "expanded";
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const shown: string[] = [];
+  Element.prototype.scrollIntoView = function () { shown.push(this.id); };
+  vi.spyOn(api, "getMonitoringStatus").mockResolvedValue({ running: true, checking: false, config: monitoring });
+  vi.spyOn(api, "getAppReleaseInfo").mockResolvedValue({ version: "2.33.0" } as never);
+  vi.spyOn(api, "getNotificationsConfig").mockResolvedValue({ enabled: false, service: "ntfy", url: "", token_configured: false });
+  renderSettings("/settings/notifications");
+  for (const name of ["Media management", "Monitoring", "Notifications", "About"]) {
+    expect(await screen.findByRole("heading", { name, level: 2 })).toBeInTheDocument();
+  }
+  expect(shown).toEqual(["settings-notifications"]);
+  fireEvent.click(screen.getByRole("link", { name: "About" }));
+  await waitFor(() => expect(shown).toEqual(["settings-notifications", "settings-about"]));
+});
 
 it("names both metadata modes clearly and moves host transport details into a help popover", async () => {
   vi.spyOn(api, "getCatalogConfig").mockResolvedValue({ source: "musicbrainz", musicbrainz_host: "192.168.1.100" } as never);

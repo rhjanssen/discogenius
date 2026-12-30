@@ -1,4 +1,4 @@
-// Central registry of streaming-provider brand marks. TIDAL ships a white
+// Central registry of the brand marks of streaming services and media servers. TIDAL ships a white
 // monochrome glyph, so it renders as a theme-tinted mask and stays visible on
 // both light and dark surfaces; every other provider has a full-colour logo and
 // renders as a plain image. Keys cover the hyphenated and underscored ids we
@@ -21,6 +21,8 @@ const PROVIDER_MARKS: Record<string, ProviderMarkAsset> = {
     "youtube-music": { src: "/assets/images/youtube_icon.svg", monochrome: false, badgeFill: true },
     deezer: { src: "/assets/images/deezer_icon.svg", monochrome: false },
     soundcloud: { src: "/assets/images/soundcloud_icon.svg", monochrome: false, badgeFill: true },
+    plex: { src: "/assets/images/plex_icon.svg", monochrome: false },
+    jellyfin: { src: "/assets/images/jellyfin_icon.svg", monochrome: false },
 };
 
 export function providerKey(provider?: string | null): string {
