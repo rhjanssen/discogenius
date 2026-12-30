@@ -16,7 +16,9 @@ function uuids(ids: string[]): string[] {
   return [...new Set(ids.map((id) => String(id || "").trim().toLowerCase()).filter((id) => UUID.test(id)))];
 }
 
-function chunks(ids: string[]): string[][] {
+/** Sorted, so that the rows of one entity come in the same order whatever else is asked for. */
+function chunks(unsorted: string[]): string[][] {
+  const ids = [...unsorted].sort();
   const out: string[][] = [];
   for (let index = 0; index < ids.length; index += BATCH) out.push(ids.slice(index, index + BATCH));
   return out;

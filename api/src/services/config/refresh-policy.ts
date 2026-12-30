@@ -98,6 +98,21 @@ export function shouldRefreshAlbum(options: {
   return false;
 }
 
+/**
+ * Whether a stored album is asked for again in this refresh of its artist. A
+ * recent release is, always. An older one has a day of its own in every period
+ * of ALBUM_HARD_REFRESH_DAYS, and is asked for when that day passed since the
+ * previous refresh, so the albums of one artist do not all come due together.
+ */
+export function isStoredAlbumDue(album: { id: number; releaseDate: string | null }, previousRefresh: string | null, now = Date.now()): boolean {
+  const previous = parseTimestamp(previousRefresh);
+  if (previous === null) return true;
+  const release = parseTimestamp(album.releaseDate);
+  if (release !== null && now - release <= RECENT_RELEASE_DAYS * DAY_MS) return true;
+  const period = (time: number) => Math.floor((time / DAY_MS + album.id) / ALBUM_HARD_REFRESH_DAYS);
+  return period(now) > period(previous);
+}
+
 export function shouldRefreshTrackSet(options: {
   albumId: string | number;
   fallbackLastScanned?: string | null;

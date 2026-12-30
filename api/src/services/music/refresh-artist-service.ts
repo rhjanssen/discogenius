@@ -14,6 +14,7 @@ import { RefreshVideoService } from "./refresh-video-service.js";
 import { type RefreshOptions, type ArtistRefreshResult } from "./scan-types.js";
 import {
     ALBUM_HARD_REFRESH_DAYS,
+    isStoredAlbumDue,
     shouldRefreshArtist,
     shouldRefreshVideos,
 } from "../config/refresh-policy.js";
@@ -301,15 +302,18 @@ export class RefreshArtistService {
         }
     }
 
-    private static async hydrateScopedReleaseGroups(artistMbid: string, options?: RefreshOptions): Promise<void> {
+    private static async hydrateScopedReleaseGroups(artistMbid: string, previousRefresh: string | null, options?: RefreshOptions): Promise<void> {
         const includeCredited = this.artistAllowsCreditedScope(artistMbid);
         const filtering = getConfigSection("filtering");
         const releaseGroups = db.prepare(`
             SELECT
+                rg.id,
                 rg.mbid,
                 rg.artist_mbid,
                 rg.primary_type,
                 rg.secondary_types,
+                rg.first_release_date,
+                rg.content_hash IS NOT NULL AS stored,
                 CASE WHEN EXISTS (
                     SELECT 1 FROM LibraryAlbums la WHERE la.release_group_id = rg.id
                 ) OR EXISTS (
@@ -319,17 +323,26 @@ export class RefreshArtistService {
             WHERE rg.mbid IN (${ARTIST_ALBUM_MBIDS_SQL})
             ORDER BY rg.mbid ASC
         `).all(artistMbid, includeCredited ? 1 : 0, artistMbid) as Array<{
+            id: number;
             mbid: string;
             artist_mbid: string;
             primary_type: string | null;
             secondary_types: string | null;
+            first_release_date: string | null;
+            stored: number;
             preserved: number;
         }>;
 
         // Reconcile every eligible release group in scope. Excluded release
         // types and Various Artists compilations stay lightweight stubs until
         // opened on demand or monitored; content_hash skips unchanged payloads.
+        // A catalogue that answers one album at a time is only asked for the
+        // albums that are due: a large artist has more than a thousand.
+        const { catalogProviderRegistry } = await import("../catalog/index.js");
+        const answersInBatches = typeof catalogProviderRegistry.getActive().getReleaseGroupDetails === "function";
         const releaseGroupMbids = releaseGroups
+            .filter((releaseGroup) => answersInBatches || releaseGroup.stored === 0
+                || isStoredAlbumDue({ id: releaseGroup.id, releaseDate: releaseGroup.first_release_date }, previousRefresh))
             .filter((releaseGroup) => {
                 if (releaseGroup.preserved === 1) return true;
                 if (String(releaseGroup.artist_mbid || "").trim().toLowerCase() === VARIOUS_ARTISTS_MBID) {
@@ -1744,7 +1757,8 @@ export class RefreshArtistService {
             artistMbid = catalogSync.artistMbid;
             await yieldToEventLoop();
             if (artistMbid) {
-                await this.hydrateScopedReleaseGroups(artistMbid, options);
+                const askedFor = options.forceUpdate === true || options.trigger === CommandTrigger.Manual;
+                await this.hydrateScopedReleaseGroups(artistMbid, askedFor ? null : lastScanned, options);
                 await yieldToEventLoop();
                 if (this.isVideoLibraryEnabled()) {
                     options.progress?.({ kind: "status", message: `syncing catalog relations for ${artistId}` });

@@ -2118,6 +2118,45 @@ test("RefreshArtist respects primary_only credited_scope and skips hydrating exc
   assert.deepEqual(hydratedMbids, ["rg-studio-keep"], "only included primary release groups are hydrated");
 });
 
+test("a catalogue that answers per album is asked for new and due albums, unless the user asks for a refresh", async () => {
+  const { CommandTrigger } = await import("../commands/command-trigger.js");
+  const { servarrMetadata } = await import("../metadata/servarr-metadata.js");
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const { db } = dbModule;
+  const artistMbid = "aaaa1111-1111-4111-8111-11111111a060";
+  const service = refreshServiceModule.RefreshArtistService as any;
+  const original = { active: catalogProviderRegistry.getActive, artist: servarrMetadata.syncArtist, albums: servarrMetadata.syncArtistReleaseGroups, meta: service.refreshArtistMetadata };
+  db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, 'Sixty Albums')").run(artistMbid);
+  db.prepare("INSERT INTO LibraryArtists (library_id, artist_metadata_id) SELECT (SELECT MIN(id) FROM Libraries), id FROM ArtistMetadata WHERE mbid = ?").run(artistMbid);
+  const album = db.prepare("INSERT INTO Albums (mbid, artist_mbid, title, primary_type, secondary_types, first_release_date, content_hash) VALUES (?, ?, 'Album', 'Album', '[]', '1987-03-09', ?)");
+  for (let index = 0; index < 60; index++) album.run(`rg-sixty-${index}`, artistMbid, "stored");
+  album.run("rg-sixty-new", artistMbid, null);
+
+  let asked: string[] = [];
+  let answersInBatches = false;
+  catalogProviderRegistry.getActive = () => (answersInBatches ? { getReleaseGroupDetails: async () => [] } : {}) as any;
+  servarrMetadata.syncArtist = async () => ({ id: artistMbid, artistname: "Sixty Albums", sortname: "Sixty Albums", images: [], Albums: [] });
+  servarrMetadata.syncArtistReleaseGroups = async (_artist: string, mbids: string[]) => { asked = [...mbids]; };
+  service.refreshArtistMetadata = async () => undefined;
+  const refresh = async (options: object) => {
+    db.prepare("UPDATE LibraryArtists SET metadata_last_checked_at = datetime('now', '-40 days') WHERE artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE mbid = ?)").run(artistMbid);
+    await service.refreshArtist(artistMbid, options);
+    return asked.length;
+  };
+  try {
+    assert.equal(await refresh({}), 41, "forty of the sixty stored albums in forty days, and the new one");
+    assert.ok(asked.includes("rg-sixty-new"));
+    assert.equal(await refresh({ trigger: CommandTrigger.Manual }), 61);
+    answersInBatches = true;
+    assert.equal(await refresh({}), 61);
+  } finally {
+    catalogProviderRegistry.getActive = original.active;
+    servarrMetadata.syncArtist = original.artist;
+    servarrMetadata.syncArtistReleaseGroups = original.albums;
+    service.refreshArtistMetadata = original.meta;
+  }
+});
+
 test("the few searches a service allows go to the albums that no service has yet", async () => {
   const { ProviderRateLimitError } = await import("../providers/provider-request-state.js");
   const artistMbid = "aaaa1111-1111-4111-8111-11111111a001";

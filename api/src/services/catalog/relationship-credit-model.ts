@@ -39,6 +39,25 @@ export type RelationshipBundle = {
   works: RecordingWorkLink[];
 };
 
+/** The part of a bundle about these recordings and releases, in the order they are given. */
+export function selectRelationshipBundle(bundle: RelationshipBundle, recordingMbids: string[], releaseMbids: string[]): RelationshipBundle {
+  const queried = (supplied: string[], wanted: string[]) => {
+    const known = new Set(supplied);
+    return [...new Set(wanted.map(mbid))].filter((id) => known.has(id));
+  };
+  const queriedRecordingMbids = queried(bundle.queriedRecordingMbids, recordingMbids);
+  const queriedReleaseMbids = queried(bundle.queriedReleaseMbids, releaseMbids);
+  const recordings = new Set(queriedRecordingMbids);
+  const works = bundle.works.filter((work) => recordings.has(work.recordingMbid));
+  const entities = { recording: recordings, release: new Set(queriedReleaseMbids), work: new Set(works.map((work) => work.workMbid)) };
+  return {
+    queriedRecordingMbids,
+    queriedReleaseMbids,
+    credits: bundle.credits.filter((credit) => entities[credit.scope].has(credit.entityMbid)),
+    works,
+  };
+}
+
 export type MbArtistRelationRow = {
   entity_mbid: string;
   /** The relation itself. Everyone with the same kind of credit shares one `link` row. */

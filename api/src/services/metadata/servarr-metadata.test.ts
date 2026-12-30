@@ -213,6 +213,49 @@ test("an unchanged album compares its stored credits only when the catalogue's c
   }
 });
 
+test("the credits of a batch of albums are asked for once, and each album keeps its own", async () => {
+  resetCatalog();
+  const { db } = dbModule;
+  const { catalogProviderRegistry } = await import("../catalog/index.js");
+  const original = catalogProviderRegistry.getActive;
+  const [release] = DOOM_DAYS_PAYLOAD.Releases;
+  const album = (n: number) => ({
+    ...DOOM_DAYS_PAYLOAD, id: `rg-${n}`, artistid: "artist-mbid",
+    Releases: [{ ...release, Id: `rel-${n}`, Tracks: [{ ...release.Tracks[0], Id: `trk-${n}`, RecordingId: `rec-${n}` }] }],
+  });
+  const composers: Record<string, string> = { "rec-1": "Dan Smith", "rec-2": "Mark Crew" };
+  let asked = 0;
+  catalogProviderRegistry.getActive = () => ({
+    getReleaseGroupDetails: async () => [1, 2].map((n) => ({ releaseGroupMbid: `rg-${n}`, detail: album(n) })),
+    getRelationshipBundle: async (recordings: string[], releases: string[]) => {
+      asked++;
+      return {
+        queriedRecordingMbids: recordings, queriedReleaseMbids: releases, works: [],
+        credits: recordings.map((entityMbid) => ({
+          scope: "recording", entityMbid, role: "composer", attribute: "", artistMbid: `mbid-${composers[entityMbid]}`,
+          creditedName: composers[entityMbid], sortName: null, order: 0, mediumPosition: null,
+        })),
+      };
+    },
+  }) as any;
+  const refresh = () => servarrMetadataModule.servarrMetadata.syncArtistReleaseGroups("artist-mbid", ["rg-1", "rg-2"]);
+  const stored = () => db.prepare(`
+    SELECT rec.mbid || ': ' || credit.credited_name FROM CatalogRelationshipCredits credit
+    JOIN Recordings rec ON rec.id = credit.recording_id ORDER BY rec.mbid
+  `).pluck().all();
+  try {
+    await refresh();
+    assert.deepEqual(stored(), ["rec-1: Dan Smith", "rec-2: Mark Crew"]);
+    assert.equal(asked, 1);
+    composers["rec-2"] = "Mark E. Crew";
+    db.prepare("UPDATE CatalogRelationshipCredits SET credited_name = 'Marked' WHERE credited_name = 'Dan Smith'").run();
+    await refresh();
+    assert.deepEqual(stored(), ["rec-1: Marked", "rec-2: Mark E. Crew"], "only the album whose credits changed is compared");
+  } finally {
+    catalogProviderRegistry.getActive = original;
+  }
+});
+
 test("syncArtistReleaseGroups reports progress for each batch so long hydrations emit work", async () => {
   resetCatalog();
   const { catalogProviderRegistry } = await import("../catalog/index.js");
@@ -1225,6 +1268,62 @@ test("unchanged catalog hash does not hide incorrect stored track positions", as
   db.prepare("UPDATE Tracks SET position=9 WHERE mbid='trk-1'").run();
   await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
   assert.equal((db.prepare("SELECT position FROM Tracks WHERE mbid='trk-1'").get() as { position: number }).position, 1);
+});
+
+test("a new rating updates the album alone, and a new link of an edition nothing", async () => {
+  resetCatalog(); const { db } = dbModule;
+  const sync = async (change: object, link: string) => {
+    const [release] = DOOM_DAYS_PAYLOAD.Releases;
+    fetchReturning({ ...DOOM_DAYS_PAYLOAD, ...change, Releases: [{ ...release, ExternalUrls: [link] }] });
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");
+  };
+  const album = () => db.prepare("SELECT title, ratings FROM Albums WHERE mbid = 'rg-skip'").get();
+  await sync({ rating: { Count: 1, Value: 8 } }, "https://example.org/1");
+  db.prepare("UPDATE Tracks SET title = 'untouched'").run();
+
+  await sync({ rating: { Count: 2, Value: 9 } }, "https://example.org/1");
+  assert.deepEqual(album(), { title: "Doom Days", ratings: JSON.stringify({ Count: 2, Value: 9 }) });
+  assert.equal(db.prepare("SELECT title FROM Tracks").pluck().get(), "untouched");
+
+  const changes = db.prepare("SELECT total_changes()").pluck().get();
+  await sync({ rating: { Count: 2, Value: 9 } }, "https://example.org/2");
+  assert.equal(db.prepare("SELECT total_changes()").pluck().get(), changes);
+});
+
+test("an edition that MusicBrainz put under another album takes its choice, files and waiting download along", async () => {
+  resetCatalog(); const { db } = dbModule;
+  const sync = async (id: string) => {
+    fetchReturning({ ...DOOM_DAYS_PAYLOAD, id, title: id });
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup(id, "artist-mbid");
+  };
+  await sync("rg-old");
+  const ids = db.prepare("SELECT id AS edition, release_group_id AS album FROM AlbumEditions").get() as { edition: number; album: number };
+  const library = db.prepare("SELECT id FROM Libraries ORDER BY id LIMIT 1").pluck().get();
+  db.prepare("INSERT INTO LibraryAlbums(library_id,release_group_id,selection_mode,locked,decision,curation_version) VALUES(?,?,'manual',1,'user',1)").run(library, ids.album);
+  db.prepare("INSERT INTO LibraryEditions(library_id,edition_id,selection_mode,curation_version) VALUES(?,?,'auto',1)").run(library, ids.edition);
+  const artist = db.prepare("SELECT id FROM ArtistMetadata WHERE mbid='artist-mbid'").pluck().get();
+  db.prepare(`INSERT INTO TrackFiles(artist_metadata_id,library_id,release_group_id,album_edition_id,file_path,relative_path,library_root,filename,extension,file_type,canonical_release_group_mbid,canonical_release_mbid)
+    VALUES(?,?,?,?,'/music/1.flac','1.flac','/music','1.flac','flac','track','rg-old','rel-1')`).run(artist, library, ids.album, ids.edition);
+  const payload = JSON.stringify({ releaseMbid: "rel-1", releaseGroupMbid: "rg-old", albumId: "rg-old" });
+  db.prepare("INSERT INTO DownloadQueue(ref_key,media_kind,command_name,edition_id,album_id,payload,queue_order) VALUES('moved','album','DownloadAlbum',?,'rg-old',?,1)").run(ids.edition, payload);
+  const running = db.prepare("INSERT INTO commands(name,payload,status) VALUES('DownloadAlbum',?,'started')").run(payload).lastInsertRowid;
+  const albums = () => ({
+    edition: db.prepare("SELECT release_group_mbid FROM AlbumEditions").pluck().get(),
+    file: db.prepare("SELECT album.mbid || '=' || file.canonical_release_group_mbid FROM TrackFiles file JOIN Albums album ON album.id=file.release_group_id").pluck().get(),
+    waiting: db.prepare("SELECT album_id || '=' || json_extract(payload,'$.releaseGroupMbid') FROM DownloadQueue").pluck().get(),
+    chosen: db.prepare(`SELECT album.mbid || ' ' || chosen.decision FROM LibraryEditions monitored JOIN AlbumEditions edition ON edition.id=monitored.edition_id
+      JOIN LibraryAlbums chosen ON chosen.release_group_id=edition.release_group_id JOIN Albums album ON album.id=chosen.release_group_id`).pluck().get(),
+  });
+  const under = (id: string) => ({ edition: id, file: `${id}=${id}`, waiting: `${id}=${id}`, chosen: `${id} user` });
+  try {
+    await sync("rg-new");
+    assert.deepEqual(albums(), under("rg-old"), "a running download still writes to the old album");
+    db.prepare("UPDATE commands SET status='completed' WHERE id=?").run(running);
+    await sync("rg-new");
+    assert.deepEqual(albums(), under("rg-new"));
+  } finally {
+    for (const table of ["TrackFiles", "DownloadQueue", "commands", "LibraryEditions", "LibraryAlbums"]) db.prepare(`DELETE FROM ${table}`).run();
+  }
 });
 
 test("catalog reconciliation prunes unreferenced removed tracks even without a position collision", async () => {
