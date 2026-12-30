@@ -540,6 +540,29 @@ test("polled health reuses one snapshot for ten seconds, then collects a fresh o
   assert.ok(Date.parse(refreshed.checkedAt) > Date.parse(first.checkedAt));
 });
 
+test("the warning about tracks that preview but do not download names them", () => {
+  const item = dbModule.db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('deezer', 'track', ?, ?)");
+  const bug = dbModule.db.prepare("INSERT INTO config (key, value, description, updated_at) VALUES (?, ?, 'bug', ?)");
+  try {
+    for (const [index, title] of ["Roundabout", "Cans and Brahms", "Mood for a Day", "Heart of the Sunrise"].entries()) {
+      item.run(`bug-${index}`, title);
+      bug.run(
+        `download.offer_bug.deezer.track.bug-${index}`,
+        JSON.stringify({ provider: "deezer", entityType: "track", providerId: `bug-${index}` }),
+        `2026-12-30 12:0${index}:00`,
+      );
+    }
+    const issue = healthModule.collectHealthDiagnosticsSnapshot().issues.find((entry) => entry.scope === "downloads.offerBugs");
+    assert.equal(
+      issue?.message,
+      '4 tracks play as a preview, but the download keeps failing: "Heart of the Sunrise", "Mood for a Day", "Cans and Brahms" and 1 more',
+    );
+  } finally {
+    dbModule.db.prepare("DELETE FROM config WHERE key LIKE 'download.offer_bug.%'").run();
+    dbModule.db.prepare("DELETE FROM ProviderItems WHERE provider_id LIKE 'bug-%'").run();
+  }
+});
+
 test("damaged TrackFiles emit one files.damaged warning without making health unhealthy", async () => {
   const { getConfigSection, updateConfig } = await import("../config/config.js");
   healthModule.recordDatabaseIntegrity({ quickCheck: ["ok"], foreignKeyViolationCount: 0, foreignKeySample: [] }, 1);

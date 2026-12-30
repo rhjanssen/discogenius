@@ -704,7 +704,8 @@ test("health offer-bugs check seeks config primary key range instead of scanning
     const bugSql = [...statements].find((sql) => /download\.offer_bug\./.test(sql));
     assert.ok(bugSql, "expected offer bug config count query");
     const plan = explain(bugSql).join("\n");
-    assert.match(plan, /SEARCH config USING COVERING INDEX sqlite_autoindex_config_1 \(key>\? AND key<\?\)/);
+    assert.match(plan, /SEARCH bug USING INDEX sqlite_autoindex_config_1 \(key>\? AND key<\?\)/);
+    assert.match(plan, /SEARCH item USING INDEX \S+ \(provider=\? AND entity_type=\? AND provider_id=\?\)/);
   });
 });
 

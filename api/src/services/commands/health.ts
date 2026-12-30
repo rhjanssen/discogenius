@@ -1142,15 +1142,26 @@ export function collectHealthDiagnosticsSnapshot(
     importCheck,
     providerAuthCheck,
     safeCheck("downloads.offerBugs", "Download failures after a working preview", () => {
-      const row = db.prepare(
-        "SELECT COUNT(*) AS count FROM config WHERE key >= 'download.offer_bug.' AND key < 'download.offer_bug/'",
-      ).get() as { count: number };
-      const count = Number(row?.count) || 0;
+      const rows = db.prepare(`
+        SELECT item.title
+        FROM config bug
+        LEFT JOIN ProviderItems item
+          ON item.provider = json_extract(bug.value, '$.provider')
+         AND item.entity_type = json_extract(bug.value, '$.entityType')
+         AND item.provider_id = json_extract(bug.value, '$.providerId')
+        WHERE bug.key >= 'download.offer_bug.' AND bug.key < 'download.offer_bug/'
+        ORDER BY bug.updated_at DESC
+      `).all() as Array<{ title: string | null }>;
+      const count = rows.length;
+      const named = rows.filter((row) => row.title).slice(0, 3).map((row) => `"${row.title}"`);
+      const names = named.length > 0
+        ? `: ${named.join(", ")}${count > named.length ? ` and ${count - named.length} more` : ""}`
+        : "";
       return {
         scope: "downloads.offerBugs",
         status: count > 0 ? "warning" : "ok",
         message: count > 0
-          ? `${count === 1 ? "One track plays" : `${count} tracks play`} as a preview, but the download keeps failing`
+          ? `${count === 1 ? "One track plays" : `${count} tracks play`} as a preview, but the download keeps failing${names}`
           : "No track that plays fails to download",
         details: { count },
       };
