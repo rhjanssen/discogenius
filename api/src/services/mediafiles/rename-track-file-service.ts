@@ -45,19 +45,6 @@ import {
   type RenameTableName,
 } from "./rename-track-file-paths.js";
 
-type RenamePhysicalMove = {
-  sourcePath: string;
-  destinationPath: string;
-  sourceRoot: string | null;
-};
-
-type StagedRenameDeletion = {
-  originalPath: string;
-  stagedPath: string;
-  sourceRoot: string | null;
-  id: number;
-};
-
 async function commitRenameRecords(
   dbUpdates: Array<{ sql: string; args: unknown[] }>,
   historyEvents: Array<Parameters<typeof recordHistoryEvent>[0]>,
@@ -627,14 +614,10 @@ export class RenameTrackFileService {
     preloadExpectedPathIdentities(rows, pathCache);
 
     const fileEvents: RenameFileEvent[] = [];
-    const physicalMoves: RenamePhysicalMove[] = [];
-    const stagedDeletions: StagedRenameDeletion[] = [];
 
     for (const id of effectiveIds) {
       const dbUpdates: Array<{ sql: string; args: unknown[] }> = [];
       const historyEvents: Array<Parameters<typeof recordHistoryEvent>[0]> = [];
-      let pendingMove: RenamePhysicalMove | null = null;
-      let pendingDeletion: StagedRenameDeletion | null = null;
       let pendingIntent: string | null = null;
       try {
         const row = rowMap.get(id);
@@ -669,6 +652,10 @@ export class RenameTrackFileService {
           reason: "rename file",
         };
         const renameFolders = [path.dirname(resolvedFilePath), path.dirname(expectedPath)];
+        const removeEmptySourceFolders = () => {
+          const sourceRoot = resolveLibraryRootPath(row.library_root, resolvedFilePath);
+          if (sourceRoot) result.cleanedDirectories += removeEmptyParents(path.dirname(resolvedFilePath), sourceRoot);
+        };
 
         // Checked before the same-path skip. Windows comparison folds case, so
         // a case-only difference would otherwise be stored and never renamed.
@@ -849,12 +836,6 @@ export class RenameTrackFileService {
             }
             const stagedIdentity = sidecarFileIdentity(stagedPath);
             const destinationIdentity = sidecarFileIdentity(expectedPath);
-            pendingDeletion = {
-              originalPath: resolvedFilePath,
-              stagedPath,
-              sourceRoot: resolveLibraryRootPath(row.library_root, resolvedFilePath),
-              id,
-            };
             if (audioProof) {
               // Preserve exact extra-file identities and all their library links.
               // The expanded rename selection will move these sidecars afterward.
@@ -892,12 +873,11 @@ export class RenameTrackFileService {
                 throw new Error("Duplicate sidecar changed before commit; preserving the source");
               }
             });
-            stagedDeletions.push(pendingDeletion);
-            pendingDeletion = null;
             result.renamed++;
             await FileMutationJournal.recoverOne(pendingIntent!);
             FileMutationJournal.releaseLiveOwner(pendingIntent!);
             pendingIntent = null;
+            removeEmptySourceFolders();
             return;
           }
 
@@ -938,18 +918,12 @@ export class RenameTrackFileService {
                 eventType: HISTORY_EVENT_TYPES.TrackFileRenamed,
                 data: { fromPath: resolvedFilePath, toPath: alternate, fileType: row.file_type, reason: "kept-different-lyric" },
               });
-              pendingMove = {
-                sourcePath: resolvedFilePath,
-                destinationPath: alternate,
-                sourceRoot: resolveLibraryRootPath(row.library_root, resolvedFilePath),
-              };
               await commitRenameRecords(dbUpdates, historyEvents, pendingIntent);
-              physicalMoves.push(pendingMove);
-              pendingMove = null;
               result.renamed++;
               await FileMutationJournal.recoverOne(pendingIntent);
               FileMutationJournal.releaseLiveOwner(pendingIntent);
               pendingIntent = null;
+              removeEmptySourceFolders();
               return;
             }
           }
@@ -978,11 +952,6 @@ export class RenameTrackFileService {
 
         pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, expectedPath);
         await FileMutationJournal.move(pendingIntent);
-        pendingMove = {
-          sourcePath: resolvedFilePath,
-          destinationPath: expectedPath,
-          sourceRoot: resolveLibraryRootPath(row.library_root, resolvedFilePath),
-        };
 
         const root = resolveLibraryRootPath(null, expectedPath)
           || resolveLibraryRootPath(row.library_root, resolvedFilePath)
@@ -1048,12 +1017,11 @@ export class RenameTrackFileService {
 
         await commitRenameRecords(dbUpdates, historyEvents, pendingIntent);
         fileEvents.push(fileEvent);
-        physicalMoves.push(pendingMove);
-        pendingMove = null;
         result.renamed++;
         await FileMutationJournal.recoverOne(pendingIntent);
         FileMutationJournal.releaseLiveOwner(pendingIntent);
         pendingIntent = null;
+        removeEmptySourceFolders();
         } catch (error) {
           const rollbackErrors: string[] = [];
           if (pendingIntent) {
@@ -1081,25 +1049,6 @@ export class RenameTrackFileService {
         if (FileMutationJournal.hasPending({ ignoreLiveOwners: true })) break;
       }
       await yieldRenameLoop();
-    }
-
-    for (const deletion of stagedDeletions) {
-      try {
-        if (deletion.sourceRoot) {
-          result.cleanedDirectories += removeEmptyParents(path.dirname(deletion.originalPath), deletion.sourceRoot);
-        }
-      } catch (error) {
-        result.errors.push({
-          id: deletion.id,
-          error: `Database committed but duplicate cleanup failed for ${deletion.stagedPath}: `
-            + `${error instanceof Error ? error.message : String(error)}`,
-        });
-      }
-    }
-    for (const move of physicalMoves) {
-      if (move.sourceRoot) {
-        result.cleanedDirectories += removeEmptyParents(path.dirname(move.sourcePath), move.sourceRoot);
-      }
     }
 
     for (const event of fileEvents) {

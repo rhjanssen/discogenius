@@ -7,7 +7,8 @@ import { withMediaFileLock } from "./media-file-lock.js";
 
 /** Long enough for a multi-hour recording at low priority; only a hung encoder reaches it. */
 export const TRANSCODE_TIMEOUT_MS = 60 * 60_000;
-const ABANDONED_REWRITE_AGE_MS = 24 * 60 * 60_000;
+/** Nothing still works on a temporary file or empty folder this old. */
+export const ABANDONED_AGE_MS = 24 * 60 * 60_000;
 
 export function mediaRewritePath(originalPath: string, kind: "tags" | "rewrite" = "rewrite"): string {
   return path.join(path.dirname(originalPath), `.discogenius-${kind}-${randomUUID()}${path.extname(originalPath)}`);
@@ -26,7 +27,7 @@ function isRewriteWorkingCopy(name: string): boolean {
 /** Delete a working copy in the library that no rewrite can still be using. */
 export function removeAbandonedRewrite(filePath: string): boolean {
   if (!isRewriteWorkingCopy(path.basename(filePath))) return false;
-  if (Date.now() - fs.lstatSync(filePath).mtimeMs < ABANDONED_REWRITE_AGE_MS) return false;
+  if (Date.now() - fs.lstatSync(filePath).mtimeMs < ABANDONED_AGE_MS) return false;
   fs.rmSync(filePath, { force: true });
   return true;
 }

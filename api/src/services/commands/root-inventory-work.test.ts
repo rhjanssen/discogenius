@@ -263,6 +263,25 @@ test("working copies of a rewrite that was killed go after a day; a running one 
         [".discogenius-rewrite-" + id + ".flac", ".discogenius-tag-undo-" + id + ".bin", ".discogenius-tags-mine.flac", ".hidden.flac"]);
 });
 
+test("folders that have been empty for a day go with Remove stray files on; the library folder itself stays", async () => {
+    const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60_000);
+    const age = (...folders: string[]) => folders.forEach(folder => fs.utimesSync(folder, twoDaysAgo, twoDaysAgo));
+    const emptied = path.join(root, "Gone Artist", "Old Album"), fresh = path.join(root, "Artist", "Being Imported");
+    const old = path.join(root, "Artist", "Old Album");
+    for (const folder of [emptied, fresh, old]) fs.mkdirSync(folder, { recursive: true });
+    wav(path.join(root, "Artist", "Album", "track.wav"));
+    age(emptied, old, config.Config.getSpatialPath());
+
+    await finish();
+    assert.equal(fs.existsSync(emptied), true);
+
+    config.updateConfig("monitoring", { remove_stray_files: true });
+    try { await finish(); } finally { config.updateConfig("monitoring", { remove_stray_files: false }); }
+    assert.equal(fs.existsSync(path.join(root, "Gone Artist")), false);
+    assert.deepEqual(fs.readdirSync(path.join(root, "Artist")).sort(), ["Album", "Being Imported"]);
+    assert.equal(fs.existsSync(config.Config.getSpatialPath()), true);
+});
+
 test("an empty media file is a leftover to clean up, not a file to review", async () => {
     const empty = path.join(root, "Artist", "11 - Rattler.flac");
     fs.mkdirSync(path.dirname(empty)); fs.writeFileSync(empty, "");

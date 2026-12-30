@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - Renaming moves an album's own `album.nfo` along with its tracks. It stayed behind and was copied instead, so every renamed album left a folder holding only that file. The step that made those copies, and looked up every track for it, is gone; the daily folder scan already writes the files each folder should have.
+- A rename removes the old folder as soon as its last file has moved, not after the whole artist, so an interrupted rename no longer leaves empty folders. With **Remove stray files** on, the daily folder scan also removes folders that have been empty for a day.
 - Hidden working copies (`.discogenius-tags-…`, `.discogenius-rewrite-…`) that a kill or power cut left in an album folder are removed by the daily folder scan. They stayed there for good, each as large as the track.
 - An import that was cut off after its files were in place, for one by an update or a stop, is finished at the next start. It was reported as failed with "0 exact offer contexts", and the album was downloaded again.
 - A playlist asks again the next day for a track whose download failed, from another source when the first one turned out bad. It asked once and never again. A track you deleted yourself stays away.
