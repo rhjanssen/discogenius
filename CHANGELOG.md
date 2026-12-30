@@ -22,6 +22,9 @@ All notable changes to this project are documented in this file.
 
 - An edition that MusicBrainz moved to another album stayed under the old one for good. It now
   moves too, with its files, your choice for it and a waiting download.
+- Every start of a download first looked up all other sources of the album, which stopped the
+  progress of the other downloads, for 27 seconds on a busy disk. They are now looked up only
+  after a source failed.
 
 ## [2.67.0] - 2026-12-30
 
