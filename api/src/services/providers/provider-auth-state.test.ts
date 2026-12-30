@@ -95,8 +95,8 @@ test("needs_reauth holds unclaimed rows once, and a valid login resumes them onc
     assert.equal(events.length, 1);
     assert.equal(events[0]?.banner, "Sign in to Tidal again");
     assert.equal(events[0]?.held, 2);
-    assert.equal(auth.authHoldMessage("Tidal"), "Waiting for Tidal login");
-    assert.equal(auth.authHoldMessage("deezer"), undefined);
+    assert.equal(auth.authHoldMessages().get("tidal"), "Waiting for Tidal login");
+    assert.equal(auth.authHoldMessages().get("deezer"), undefined);
     assert.equal(auth.providerNeedsReauth("tidal"), true);
     assert.equal(auth.providerNeedsReauth("deezer"), false);
     const stamped = dbModule.db.prepare(
@@ -118,7 +118,7 @@ test("needs_reauth holds unclaimed rows once, and a valid login resumes them onc
     assert.equal(events.length, 2);
     assert.equal(events[1]?.status, "ok");
     assert.equal(events[1]?.banner, null);
-    assert.equal(auth.authHoldMessage("tidal"), undefined);
+    assert.equal(auth.authHoldMessages().get("tidal"), undefined);
     assert.equal(auth.providerNeedsReauth("tidal"), false);
 
     const quiet = await auth.recordProviderAuthOk("tidal");

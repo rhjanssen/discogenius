@@ -246,7 +246,7 @@ function admitNextPage() {
 
     const payload = JSON.parse(waitRow.payload);
     assert.equal(payload.provider, "tidal", "Payload provider must remain tidal");
-    assert.equal(auth.authHoldMessage("tidal"), "Waiting for Tidal token refresh");
+    assert.equal(auth.authHoldMessages().get("tidal"), "Waiting for Tidal token refresh");
     assert.equal(auth.providerNeedsReauth("tidal"), true);
 
     assert.equal(admitNextPage().claimed, null);
@@ -259,7 +259,7 @@ function admitNextPage() {
     });
 
     assert.equal(auth.providerNeedsReauth("tidal"), false);
-    assert.equal(auth.authHoldMessage("tidal"), undefined);
+    assert.equal(auth.authHoldMessages().get("tidal"), undefined);
 
     const resumed = admitNextPage();
     assert.ok(resumed.claimed);

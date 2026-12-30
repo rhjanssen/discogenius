@@ -147,10 +147,9 @@ export function queueHoldMessage(provider: string, lastError?: string | null): s
   return providerAuthCopy(provider, error).queueMessage;
 }
 
-/** What a waiting download of this service is waiting for, if its login is the reason. */
-export function authHoldMessage(provider: string | null | undefined): string | undefined {
-  const row = provider ? readRow(provider) : null;
-  return row?.status === "needs_reauth" ? providerAuthCopy(row.provider, row.last_error).queueMessage : undefined;
+/** Per service that needs a new sign-in: what its waiting downloads are waiting for. */
+export function authHoldMessages(): Map<string, string> {
+  return new Map(readRowsNeedingReauth().map(({ provider, last_error }) => [provider, providerAuthCopy(provider, last_error).queueMessage]));
 }
 
 export function resetProviderAuthCacheForTests(): void {
@@ -180,17 +179,20 @@ function readRow(provider: string): ProviderAuthRow | null {
   }
 }
 
-/** One indexed read per schedule. Not a write, and not cached across threads. */
-export function providersNeedingReauth(): string[] {
+function readRowsNeedingReauth(): Array<{ provider: string; last_error: string | null }> {
   if (!authTableReady()) return [];
   try {
-    const rows = db.prepare(`
-      SELECT provider FROM ProviderAuthState WHERE status = 'needs_reauth'
-    `).all() as Array<{ provider: string }>;
-    return rows.map((row) => row.provider);
+    return db.prepare(`
+      SELECT provider, last_error FROM ProviderAuthState WHERE status = 'needs_reauth'
+    `).all() as Array<{ provider: string; last_error: string | null }>;
   } catch {
     return [];
   }
+}
+
+/** One indexed read per schedule. Not a write, and not cached across threads. */
+export function providersNeedingReauth(): string[] {
+  return readRowsNeedingReauth().map((row) => row.provider);
 }
 
 export function providerNeedsReauth(provider: string): boolean {
