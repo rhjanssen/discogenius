@@ -1,11 +1,11 @@
 import type { UltraBlurColors } from "@/ultrablur/colors";
-import { getBrandTokensFromPalette } from "@/theme/fluentThemeDesigner";
+import { getArtworkBrand } from "@/theme/theme";
 
 /**
  * Plexamp-inspired UltraBlur bake.
  *
  * Hue/chroma identity comes from k-means corner colours. Luminance is normalised
- * through Fluent's brand ramp (`getBrandTokensFromPalette`) so cover brightness
+ * through Fluent's brand ramp (`getArtworkBrand`) so cover brightness
  * does not drive wash brightness:
  *  - dark → brand step 40 (rich, saturated)
  *  - light → a little of brand step 80 on white paper, which stays calmer than a lot of a bright tint
@@ -89,7 +89,7 @@ function themeToneCorner(
   const key = hex.startsWith("#") ? hex : `#${hex}`;
   let remapped = key;
   try {
-    const brand = getBrandTokensFromPalette(key);
+    const brand = getArtworkBrand(key);
     remapped = brand[step] || key;
   } catch {
     remapped = key;
@@ -133,7 +133,7 @@ export function ultraBlurWashExtremes(
   })));
 }
 
-const BAKE_CACHE_VERSION = "ub14";
+const BAKE_CACHE_VERSION = "ub15";
 const bakeCache = new Map<string, string>();
 
 /**

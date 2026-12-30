@@ -11,6 +11,7 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
 let trackQuery: typeof import("./track-query-service.js");
+let lists: typeof import("../../test-support/library-lists.js");
 let configModule: typeof import("../config/config.js");
 
 before(async () => {
@@ -18,6 +19,7 @@ before(async () => {
   dbModule.initDatabase();
   configModule = await import("../config/config.js");
   trackQuery = await import("./track-query-service.js");
+  lists = await import("../../test-support/library-lists.js");
 });
 
 beforeEach(() => {
@@ -288,7 +290,7 @@ test("tracklist remoteOffers include stereo and spatial from different providers
   assert.equal(detail.files[0]?.library_slot, "stereo");
   assert.equal(detail.files[0]?.source_provider, "tidal");
 
-  const stereo = trackQuery.listTracks({
+  const stereo = lists.listTracks({
     limit: 20,
     offset: 0,
     monitored: true,
@@ -298,7 +300,7 @@ test("tracklist remoteOffers include stereo and spatial from different providers
   });
   assert.deepEqual(stereo.items.map((track) => track.id), ["track-1"]);
 
-  const spatial = trackQuery.listTracks({
+  const spatial = lists.listTracks({
     limit: 20,
     offset: 0,
     monitored: true,

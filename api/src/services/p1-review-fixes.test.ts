@@ -22,7 +22,7 @@ const { transcodeForQualityProfile } = await import("./mediafiles/quality-profil
 const { conformExistingTrackFile } = await import("./mediafiles/library-quality-conform.js");
 const { normalizeComparableText, stringSimilarity } = await import("./mediafiles/import-matching-utils.js");
 const { lookupAcoustIdDetailed, generateFingerprint } = await import("./mediafiles/fingerprint.js");
-const { listTracks } = await import("./music/track-query-service.js");
+const { listTracks } = await import("../test-support/library-lists.js");
 const { deleteArtistFromLibrary } = await import("./music/artist-delete-service.js");
 
 const ffmpeg = resolveFfmpegBinary();

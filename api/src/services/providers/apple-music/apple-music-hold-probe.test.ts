@@ -71,7 +71,7 @@ test("hold probe: startup grace does not restart a wrapper that is still binding
     portsOpen: async () => false,
     loginStatus: async () => ({ status: "failed", message: "ports 10020, 20020 not answering" }),
     hasSession: () => true,
-    now: () => Date.now(),
+    now: () => Date.now() + 60_000,
     requestRestart: () => (restarts++, true),
     readAuth: () => ({
       provider: "apple-music",

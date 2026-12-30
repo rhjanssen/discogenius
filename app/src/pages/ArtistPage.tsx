@@ -62,7 +62,6 @@ import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { PageLoading } from "@/components/loading/PageLoading";
 import { CompletionProgressPill } from "@/components/ui/CompletionProgressPill";
 import { artistCompletion } from "@/utils/artistDisplay";
-import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock";
 import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
 import { CardCarousel, CardGrid } from "@/components/cards/CardCollection";
@@ -80,6 +79,7 @@ import { navigateToVideo } from "@/utils/videoNavigation";
 import { isSpatialAudioQuality } from "@/utils/spatialAudio";
 import { DetailActions, type DetailAction } from "@/components/media/DetailActions";
 import { useDetailActionButtonClass } from "@/components/media/detailStyles";
+import { AboutSection } from "@/components/media/AboutSection";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { DataGrid } from "@/components/DataGrid";
 import { albumQualities } from "@/utils/albumSelectedQualityOffers";
@@ -146,7 +146,8 @@ const useStyles = makeStyles({
   },
   libraryState: {
     display: "flex",
-    alignItems: "center",
+    // The words share a line; the bar hangs below its own.
+    alignItems: "baseline",
     gap: tokens.spacingHorizontalM,
     color: tokens.colorNeutralForeground2,
   },
@@ -236,7 +237,6 @@ const ArtistPage = () => {
   // State
   const [syncing, setSyncing] = useState(false);
   const [curating, setCurating] = useState(false);
-  const [bioExpanded, setBioExpanded] = useState(false);
   const [monitorOverride, setMonitorOverride] = useState<boolean | null>(() => (
     artistId ? getOptimisticMonitorState('artist', artistId) ?? null : null
   ));
@@ -580,9 +580,7 @@ const ArtistPage = () => {
       await api.processMonitoredItems(artistId);
       await Promise.allSettled([
         queryClient.invalidateQueries({ queryKey: ["queue"] }),
-        queryClient.invalidateQueries({ queryKey: ["queueDetails"] }),
         queryClient.refetchQueries({ queryKey: ["queue"] }),
-        queryClient.refetchQueries({ queryKey: ["queueDetails"] }),
       ]);
       dispatchActivityRefresh();
     } catch (error) {
@@ -1113,6 +1111,7 @@ const ArtistPage = () => {
     <div className={styles.container}>
         {fileActions.dialogs}
         <DetailHeader
+          centered
           artwork={
             <DetailArtwork
               circle
@@ -1130,14 +1129,6 @@ const ArtistPage = () => {
                 <Text size={200}>{artistInfo?.status === "ended" ? "Ended" : "Active"}</Text>
                 {completion && <CompletionProgressPill {...completion} title={completion.label} />}
               </div>
-            )}
-            {artistBio && (
-              <ExpandableMetadataBlock
-                content={parseWimpLinks(artistBio, navigate)}
-                attribution={bioAttribution}
-                expanded={bioExpanded}
-                onToggle={() => setBioExpanded(!bioExpanded)}
-              />
             )}
           </div>
           <DetailActions actions={actions} menuActions={menuActions} />
@@ -1164,6 +1155,10 @@ const ArtistPage = () => {
             icon={<FolderSync24 />}
             minHeight="220px"
           />
+        )}
+
+        {artistBio && !(contentLoading && modules.length === 0) && (
+          <AboutSection key={artistId} attribution={bioAttribution}>{parseWimpLinks(artistBio, navigate)}</AboutSection>
         )}
 
         {artistInfoOpen && (

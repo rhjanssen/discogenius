@@ -236,10 +236,7 @@ describe("PlayerProvider", () => {
     const audio = container.querySelector("audio")!;
     fireEvent.timeUpdate(audio, { target: { currentTime: 60 } });
     expect(within(full).getByText("-2:00")).toBeInTheDocument();
-    fireEvent.click(within(full).getByRole("button", { hidden: true, name: "Forward 30 seconds" }));
-    expect(audio.currentTime).toBe(90);
-    fireEvent.click(within(full).getByRole("button", { hidden: true, name: "Back 10 seconds" }));
-    expect(audio.currentTime).toBe(80);
+    expect(within(full).queryByRole("slider", { hidden: true, name: "Volume" })).not.toBeInTheDocument();
 
     fireEvent.click(within(full).getByRole("button", { hidden: true, name: "Minimise player" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

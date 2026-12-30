@@ -173,7 +173,6 @@ export const tidalBadgeColorLight = {
 export const materialVariables = {
     fillBase: "--dg-fill-base",
     fillLayer: "--dg-fill-layer",
-    fillLayerAlt: "--dg-fill-layer-alt",
     fillCard: "--dg-fill-card",
     fillCardSecondary: "--dg-fill-card-secondary",
     fillCardTertiary: "--dg-fill-card-tertiary",
@@ -272,8 +271,8 @@ export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken
         return {
             ...shared,
             fillSolidBase: fill("#202020"),
-            fillLayer: fill("#3A3A3A", 0.3),
-            fillLayerAlt: fill("#3A3A3A", 0.45),
+            // WinUI's #3A3A3A at 30 % is as light on the neutral base, but greys the colours of artwork.
+            fillLayer: fill("#FFFFFF", 0.05),
             fillCard: fill("#FFFFFF", 0.05),
             fillCardSecondary: fill("#FFFFFF", 0.03),
             fillCardTertiary: fill("#FFFFFF", 0.07),
@@ -293,7 +292,6 @@ export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken
         ...shared,
         fillSolidBase: fill("#F3F3F3"),
         fillLayer: fill("#FFFFFF", 0.5),
-        fillLayerAlt: fill("#FFFFFF", 0.7),
         fillCard: fill("#FFFFFF", 0.7),
         fillCardSecondary: fill("#F6F6F6", 0.5),
         fillCardTertiary: fill("#FFFFFF"),
@@ -321,7 +319,7 @@ const fillCss = ({ color, alpha }: MaterialFill) => (alpha === 1 ? color : rgba(
 
 /** Fills that let the base show through; reduced transparency flattens them onto the base. */
 const translucentFills: MaterialToken[] = [
-    "fillLayer", "fillLayerAlt", "fillCard", "fillCardSecondary", "fillCardTertiary", "fillLayerOnAcrylic",
+    "fillLayer", "fillCard", "fillCardSecondary", "fillCardTertiary", "fillLayerOnAcrylic",
     "fillControl", "fillControlHover", "fillControlPressed", "fillSelected",
 ];
 
@@ -485,7 +483,7 @@ export function createDiscogeniusTheme(brand: BrandVariants, mode: "light" | "da
         ...base,
         ...statusColors(base, mode),
         ...states,
-        colorBrandForeground1: brand[130],
+        colorBrandForeground1: brand[140],
         colorBrandForeground2: brand[140],
         // WinUI's dark accent fill: light, with black text. Fluent web keeps it
         // dark (brand[70]), which disappears into an UltraBlur wash of the same hue.

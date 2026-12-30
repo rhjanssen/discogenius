@@ -37,6 +37,10 @@ import {
   Video24Filled,
   ArrowDownload24Filled,
   MoreHorizontal24Filled,
+  ChevronDown24Regular,
+  ChevronDown24Filled,
+  ChevronUp24Regular,
+  ChevronUp24Filled,
   bundleIcon
 } from "@fluentui/react-icons";
 import { Link } from "react-router-dom";
@@ -73,6 +77,8 @@ import {
 
 const ArrowClockwise24 = bundleIcon(ArrowClockwise24Filled, ArrowClockwise24Regular);
 const ArrowUp24 = bundleIcon(ArrowUp24Filled, ArrowUp24Regular);
+const ChevronDown24 = bundleIcon(ChevronDown24Filled, ChevronDown24Regular);
+const ChevronUp24 = bundleIcon(ChevronUp24Filled, ChevronUp24Regular);
 const CheckmarkCircle24 = bundleIcon(CheckmarkCircle24Filled, CheckmarkCircle24Regular);
 const Delete24 = bundleIcon(Delete24Filled, Delete24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
@@ -527,6 +533,7 @@ const QueueList = () => {
     const [activeBulkAction, setActiveBulkAction] = useState<string | null>(null);
     const [isSelectionMode, setIsSelectionMode] = useState(false);
     const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [openGroupIds, setOpenGroupIds] = useState<ReadonlySet<string>>(new Set());
     const desktopAutoLoad = useBreakpoint() === "expanded";
     const activeSentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -1188,7 +1195,11 @@ const QueueList = () => {
                                 || (group.status !== 'downloading' && activeStage === 'import'));
                             const isDownloading = group.status === 'downloading' && !isImportPending;
                             const isImporting = isDownloading && (activeStage === 'import' || prog?.state === 'importing');
-                            const shouldRenderGroupedTrackRows = group.type === 'album' && groupedTrackItems.length > 0;
+                            const progressTracks = group.type === 'album' && groupedTrackItems.length === 0 && isDownloading
+                                ? prog?.tracks ?? []
+                                : [];
+                            const hasTrackRows = group.type === 'album' && (groupedTrackItems.length > 0 || progressTracks.length > 0);
+                            const isGroupOpen = hasTrackRows && openGroupIds.has(group.id);
                             const groupError = firstItem?.error || (isFailed ? prog?.statusMessage : undefined);
                             const groupNavPath = getQueueGroupNavPath(group.type, firstItem);
                             const qualityOffers = queueProviderOffers({
@@ -1378,6 +1389,20 @@ const QueueList = () => {
                                                  )
                                         )}
                                         <div className={styles.downloadActions} data-queue-control="true">
+                                            {hasTrackRows ? (
+                                                <Button
+                                                    size="small"
+                                                    appearance="subtle"
+                                                    icon={isGroupOpen ? <ChevronUp24 /> : <ChevronDown24 />}
+                                                    aria-expanded={isGroupOpen}
+                                                    aria-label={`Tracks of ${group.title}`}
+                                                    onClick={() => setOpenGroupIds((open) => {
+                                                        const next = new Set(open);
+                                                        if (!next.delete(group.id)) next.add(group.id);
+                                                        return next;
+                                                    })}
+                                                />
+                                            ) : null}
                                             {isPendingReorderable ? (
                                                 <Menu>
                                                         <MenuTrigger disableButtonEnhancement>
@@ -1440,7 +1465,7 @@ const QueueList = () => {
                                         ) : null}
                                     </div>
 
-                                    {shouldRenderGroupedTrackRows && groupedTrackItems.map(item => {
+                                    {isGroupOpen && groupedTrackItems.map(item => {
                                         const itemProg = mergeProgressSnapshots(getEmbeddedQueueItemProgress(item), getProgress(item.id));
                                         const matchedTrack = group.type === 'album' ? findProgressTrackState(item.title, prog?.tracks, item.providerId) : undefined;
                                         const albumTrackIndex = group.type === 'album'
@@ -1523,18 +1548,17 @@ const QueueList = () => {
                                         );
                                     })}
 
-                                    {group.type === 'album' && groupedTrackItems.length === 0 && isDownloading && prog && prog.tracks && prog.tracks.length > 0 && (
+                                    {isGroupOpen && prog && progressTracks.length > 0 && (
                                         <div>
-                                            {prog.tracks.map((t, idx) => {
-                                                const tracks = prog.tracks || [];
-                                                const visualStatus = inferAlbumTrackStatus(idx, prog, tracks, t.status);
+                                            {progressTracks.map((t, idx) => {
+                                                const visualStatus = inferAlbumTrackStatus(idx, prog, progressTracks, t.status);
                                                 const isTrackDownloading = visualStatus === 'downloading';
                                                 const isTrackCompleted = visualStatus === 'completed';
                                                 const isTrackFailed = visualStatus === 'error';
                                                 const trackLabel = formatQueueTrackNumber(
                                                     t.trackNum,
                                                     t.volumeNum,
-                                                    tracks,
+                                                    progressTracks,
                                                     idx + 1,
                                                 );
 

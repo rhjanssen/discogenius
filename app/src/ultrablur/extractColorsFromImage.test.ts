@@ -38,6 +38,15 @@ describe("UltraBlur colours of a cover", () => {
     expect(Math.min(...gaps)).toBeGreaterThan(20);
   });
 
+  it("gives a colour that fills most of the cover more of the background than a small one", () => {
+    const colors = extractUltraBlurColorsFromImage(coverOf((x, y) => (
+      x < 27 && y > 63 ? [200, 60, 30] : x < 27 && y < 27 ? [150, 20, 30] : [30, 170, 150]
+    )))!;
+    expect(hue(colors.topRight)).toBeCloseTo(171, -1);
+    expect(hue(colors.bottomRight)).toBeCloseTo(171, -1);
+    expect(hue(colors.bottomLeft)).toBeCloseTo(11, -1);
+  });
+
   it("puts a colour in the corner where the cover has it", () => {
     const colors = extractUltraBlurColorsFromImage(coverOf((x, y) => (
       y < size / 2 ? (x < size / 2 ? [200, 40, 40] : [40, 160, 60]) : (x < size / 2 ? [40, 80, 200] : [210, 170, 40])

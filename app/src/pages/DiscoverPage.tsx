@@ -87,7 +87,7 @@ function Shelf<Item>({ title, description, items, isLoading, renderCard }: Shelf
     <Section title={title} description={description}>
       {items?.length
         ? <div ref={scrollRef} className={gridStyles.carousel}>{items.map(renderCard)}</div>
-        : <CardGridSkeleton cards={8} layout="carousel" />}
+        : <CardGridSkeleton layout="carousel" />}
     </Section>
   );
 }

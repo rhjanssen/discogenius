@@ -26,7 +26,8 @@ const { CommandQueueManager } = await import("../services/commands/command-queue
 const { CommandNames } = await import("../services/commands/command-names.js");
 const { servarrMetadata } = await import("../services/metadata/servarr-metadata.js");
 const { catalogProviderRegistry } = await import("../services/catalog/index.js");
-const { listTracks, getTrackDetail } = await import("../services/music/track-query-service.js");
+const { getTrackDetail } = await import("../services/music/track-query-service.js");
+const { listAlbums, listTracks } = await import("../test-support/library-lists.js");
 const { listVideos, getVideoDetail, getAlbumAssociatedVideos } = await import("../services/music/video-query-service.js");
 const { ProviderArtistIdentityService } = await import("../services/metadata/provider-artist-identity-service.js");
 const { replayReleases, staleReleaseIds } = await import("../services/music/matcher-replay-service.js");
@@ -231,9 +232,9 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     ArtistQueryService.listArtists({ limit: 50, offset: 0, sort: "addedAt", dir: "desc" });
   } },
   { path: "album list", run: () => {
-    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true, sort: "popularity" });
-    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true, libraryFilter: "spatial", locked: false });
-    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: false });
+    listAlbums({ limit: 50, offset: 0, monitored: true, sort: "popularity" });
+    listAlbums({ limit: 50, offset: 0, monitored: true, libraryFilter: "spatial", locked: false });
+    listAlbums({ limit: 50, offset: 0, monitored: false });
   } },
   { path: "album page", run: async () => {
     await AlbumQueryService.getAlbumPage("plan-rg");
@@ -986,7 +987,7 @@ test("download-state completion queries use covering index idx_track_files_audio
   assert.deepEqual(tableHeapReads("TrackFiles", artistCompletionSql), [], "getArtistDownloadStats must not open TrackFiles heap");
 
   const listStatements = await captureStatements(() => {
-    AlbumQueryService.listAlbums({ limit: 50, offset: 0, monitored: true });
+    listAlbums({ limit: 50, offset: 0, monitored: true });
   });
   const qualitiesSql = [...listStatements].find((sql) => /AS file_count/i.test(sql) && /FROM[\s\S]*TrackFiles/i.test(sql));
   assert.ok(qualitiesSql, "expected getAlbumLocalQualitiesMap query in AlbumQueryService.listAlbums");

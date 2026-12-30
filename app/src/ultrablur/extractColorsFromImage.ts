@@ -2,8 +2,8 @@ import type { UltraBlurColors } from "@/ultrablur/colors";
 
 /**
  * The colours of a picture: k-means over its chromatic pixels (skip near-white /
- * near-black / grey) in a simple Lab-ish space. The background takes four diverse
- * colours that cover some ground, each in the corner nearest to it. The accent is
+ * near-black / grey) in a simple Lab-ish space. The background takes the colours that
+ * cover some ground, the largest more than once, each in the corner nearest to it. The accent is
  * the most telling one, which may be a detail.
  *
  * Corner-region averages fail on white-bordered art (Bastille "&") because the
@@ -12,13 +12,11 @@ import type { UltraBlurColors } from "@/ultrablur/colors";
 
 type RGB01 = { r: number; g: number; b: number };
 type Lab = { L: number; a: number; b: number };
-type Point = { lab: Lab; rgb: RGB01; w: number; sat: number; luma: number; x: number; y: number };
+type Point = { lab: Lab; rgb: RGB01; w: number; x: number; y: number };
 type Placed = { rgb: RGB01; x: number; y: number };
 type Cluster = Placed & {
   center: Lab;
   totalW: number;
-  avgSat: number;
-  avgLuma: number;
   pixels: number;
   /** Centre of its pixels, as a share of the width and height. */
   x: number;
@@ -32,6 +30,8 @@ const MIN_CHROMA = 0.08;
 const MIN_SAT = 0.12;
 const NEAR_WHITE = 0.92;
 const NEAR_BLACK = 0.06;
+/** Two colours nearer to each other than this only differ in lightness and strength. */
+const SAME_TINT = 0.05;
 /** Share of the coloured pixels a colour needs for a corner of the background. */
 const MIN_CORNER_SHARE = 0.02;
 /** How much the size of a colour counts for the accent, beside how strong it is. */
@@ -117,7 +117,7 @@ function collectPoints(data: Uint8ClampedArray, width: number, height: number): 
       const lumaW = 1 - Math.min(1, Math.abs(luma - 0.55) / 0.55);
       const weight = (0.15 + 0.85 * satW * (0.4 + 0.6 * lumaW)) * (a / 255);
 
-      points.push({ lab: rgbToLab(rgb), rgb, w: weight, sat, luma, x: x / (width - 1), y: y / (height - 1) });
+      points.push({ lab: rgbToLab(rgb), rgb, w: weight, x: x / (width - 1), y: y / (height - 1) });
       if (points.length >= MAX_SAMPLES) return points;
     }
   }
@@ -195,8 +195,6 @@ function kmeans(points: Point[], k: number, iters: number): Cluster[] {
     center,
     rgb: { r: 0, g: 0, b: 0 },
     totalW: 0,
-    avgSat: 0,
-    avgLuma: 0,
     pixels: 0,
     x: 0,
     y: 0,
@@ -215,8 +213,6 @@ function kmeans(points: Point[], k: number, iters: number): Cluster[] {
     clusters[bestIdx].rgb.r += p.rgb.r * p.w;
     clusters[bestIdx].rgb.g += p.rgb.g * p.w;
     clusters[bestIdx].rgb.b += p.rgb.b * p.w;
-    clusters[bestIdx].avgSat += p.sat * p.w;
-    clusters[bestIdx].avgLuma += p.luma * p.w;
     clusters[bestIdx].x += p.x * p.w;
     clusters[bestIdx].y += p.y * p.w;
     clusters[bestIdx].totalW += p.w;
@@ -232,54 +228,29 @@ function kmeans(points: Point[], k: number, iters: number): Cluster[] {
         g: c.rgb.g / c.totalW,
         b: c.rgb.b / c.totalW,
       },
-      avgSat: c.avgSat / c.totalW,
-      avgLuma: c.avgLuma / c.totalW,
       x: c.x / c.totalW,
       y: c.y / c.totalW,
     }));
 }
 
+/** The colours for the four corners: a colour that fills most of the picture gets more than one, a small one still gets its own. */
 function pickFour(clusters: Cluster[]): Placed[] {
   const total = clusters.reduce((sum, c) => sum + c.pixels, 0);
-  const scored = clusters
-    .filter((c) => c.pixels >= total * MIN_CORNER_SHARE)
-    .map((c) => {
-      const lPenalty = 1 - Math.min(1, Math.abs(c.avgLuma - 0.55) / 0.55);
-      const score = c.totalW * (0.35 + 0.65 * c.avgSat) * (0.55 + 0.45 * lPenalty);
-      return { ...c, score };
-    })
-    .sort((a, b) => b.score - a.score);
-
-  if (scored.length === 0) return [];
-
-  const candidates = scored.slice(0, Math.min(10, scored.length));
-  const chosen: typeof candidates = [candidates[0]];
-
-  while (chosen.length < 4 && chosen.length < candidates.length) {
-    let bestIdx = -1;
-    let bestMinD = -1;
-    for (let i = 1; i < candidates.length; i += 1) {
-      const cand = candidates[i];
-      if (chosen.includes(cand)) continue;
-      let minD = Infinity;
-      for (const ch of chosen) {
-        minD = Math.min(minD, tintDist2(cand.center, ch.center));
-      }
-      if (minD > bestMinD) {
-        bestMinD = minD;
-        bestIdx = i;
-      }
-    }
-    if (bestIdx === -1) break;
-    chosen.push(candidates[bestIdx]);
+  const tints: Array<{ cluster: Cluster; pixels: number; corners: number }> = [];
+  for (const cluster of [...clusters].sort((a, b) => b.pixels - a.pixels)) {
+    const same = tints.find((tint) => tintDist2(tint.cluster.center, cluster.center) < SAME_TINT ** 2);
+    if (same) same.pixels += cluster.pixels;
+    else tints.push({ cluster, pixels: cluster.pixels, corners: 0 });
   }
-
-  const colors: Placed[] = [...chosen];
-  while (colors.length < 4 && colors.length > 0) {
-    const last = colors[colors.length - 1];
-    colors.push({ ...last, rgb: mixRgb(last.rgb, { r: 0, g: 0, b: 0 }, 0.18 + 0.06 * colors.length) });
-  }
-  return colors;
+  const shown = tints.filter((tint) => tint.pixels >= total * MIN_CORNER_SHARE);
+  if (shown.length === 0) return [];
+  // Sainte-Laguë, as for the seats of a parliament; the root helps the small colours.
+  const claim = (tint: { pixels: number; corners: number }) => Math.sqrt(tint.pixels) / (2 * tint.corners + 1);
+  return Array.from({ length: 4 }, () => {
+    const next = shown.reduce((a, b) => (claim(b) > claim(a) ? b : a));
+    next.corners += 1;
+    return next.cluster;
+  });
 }
 
 function pickAccent(clusters: Cluster[]): string | null {

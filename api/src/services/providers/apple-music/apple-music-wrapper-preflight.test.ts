@@ -12,7 +12,7 @@ function snap(portsOpen: boolean): AppleMusicDownloaderCapabilitySnapshot {
     downloaderConfigExists: true, downloaderWorkingDirectory: "/tmp",
   };
 }
-const fast = { initialTimeoutMs: 1, restartTimeoutMs: 30, pollMs: 1, now: Date.now() + 60_000 };
+const fast = { initialTimeoutMs: 1, restartTimeoutMs: 30, pollMs: 1, now: Date.now() + 120_000 };
 
 test("open ports: no restart requested", async () => {
   let restarts = 0;

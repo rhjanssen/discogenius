@@ -21,7 +21,7 @@ const { LibraryStatsQueryService } = await import("../services/music/library-sta
 const { readLibraryStats } = await import("../services/music/library-stats-reader.js");
 const { DownloadQueueQueryService } = await import("../services/download/download-queue-query-service.js");
 const { ArtistQueryService } = await import("../services/music/artist-query-service.js");
-const { listTracks } = await import("../services/music/track-query-service.js");
+const { listTracks } = await import("../test-support/library-lists.js");
 const { collectHealthDiagnosticsSnapshot } = await import("../services/commands/health.js");
 const { ProviderArtistIdentityService } = await import("../services/metadata/provider-artist-identity-service.js");
 

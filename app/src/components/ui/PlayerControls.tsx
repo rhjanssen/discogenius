@@ -1,22 +1,24 @@
 import { Button, Slider, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import {
   Next24Filled,
-  Next32Filled,
+  Next28Filled,
   Pause24Filled,
-  Pause32Filled,
+  Pause28Filled,
   Play24Filled,
-  Play32Filled,
+  Play28Filled,
   Previous24Filled,
-  Previous32Filled,
+  Previous28Filled,
   Speaker120Regular,
   Speaker220Regular,
   SpeakerMute20Regular,
 } from "@fluentui/react-icons";
 import { AppTooltip } from "@/components/ui/AppTooltip";
-import { largeIcon } from "@/components/ui/largeIcon";
 import type { AudioPlayback } from "@/hooks/useAudioPlayback";
 import { breakpointMedia } from "@/hooks/useBreakpoint";
 import { formatDurationSeconds } from "@/utils/format";
+
+/** Fluent squeezes every icon of a button into 20 px. */
+const largeIcon = { "& .fui-Button__icon": { width: "28px", height: "28px" } } as const;
 
 const useStyles = makeStyles({
   button: {
@@ -25,12 +27,12 @@ const useStyles = makeStyles({
     ":hover": { color: tokens.colorNeutralForeground2BrandHover },
     ":active": { color: tokens.colorNeutralForeground2BrandPressed },
   },
-  large: { minWidth: "56px", height: "56px", ...largeIcon },
+  large: { minWidth: "48px", height: "48px", ...largeIcon },
   // A tint of the accent, so the symbol is what stands out.
   main: {
     ...largeIcon,
-    minWidth: "64px",
-    height: "64px",
+    minWidth: "56px",
+    height: "56px",
     color: tokens.colorNeutralForeground1,
     backgroundColor: `color-mix(in srgb, ${tokens.colorBrandBackground} 35%, transparent)`,
     ":hover": { color: tokens.colorNeutralForeground1, backgroundColor: `color-mix(in srgb, ${tokens.colorBrandBackground} 50%, transparent)` },
@@ -53,11 +55,7 @@ const useStyles = makeStyles({
     "@media (hover: none)": { display: "none" },
   },
   volumeSlider: {
-    flex: 1,
-    minWidth: 0,
-  },
-  volumeSliderCompact: {
-    flex: "0 0 auto",
+    flexShrink: 0,
     width: "68px",
     minWidth: "68px",
     [breakpointMedia.expanded]: {
@@ -77,7 +75,7 @@ export function PlayPauseButton({ playback: { isPlaying, toggle }, large }: { pl
       aria-label={isPlaying ? "Pause playback" : "Resume playback"}
       data-testid={isPlaying ? "playback-pause" : "playback-resume"}
       className={large ? styles.main : styles.button}
-      icon={large ? (isPlaying ? <Pause32Filled /> : <Play32Filled />) : (isPlaying ? <Pause24Filled /> : <Play24Filled />)}
+      icon={large ? (isPlaying ? <Pause28Filled /> : <Play28Filled />) : (isPlaying ? <Pause24Filled /> : <Play24Filled />)}
       onClick={toggle}
     />
   );
@@ -90,7 +88,7 @@ export function PreviousButton({ onClick, large }: { onClick: () => void; large?
       appearance="subtle"
       aria-label="Previous track"
       className={mergeClasses(styles.button, large && styles.large)}
-      icon={large ? <Previous32Filled /> : <Previous24Filled />}
+      icon={large ? <Previous28Filled /> : <Previous24Filled />}
       onClick={onClick}
     />
   );
@@ -104,7 +102,7 @@ export function NextButton({ onClick, large }: { onClick?: () => void; large?: b
       appearance="subtle"
       aria-label="Next track"
       className={mergeClasses(styles.button, large && styles.large)}
-      icon={large ? <Next32Filled /> : <Next24Filled />}
+      icon={large ? <Next28Filled /> : <Next24Filled />}
       disabled={!onClick}
       onClick={onClick}
     />
@@ -118,12 +116,9 @@ export function PlayerTime({ seconds, remaining }: { seconds: number; remaining?
 
 export interface VolumeControlProps {
   playback: Pick<AudioPlayback, "volume" | "muted" | "setVolume" | "toggleMute">;
-  className?: string;
-  /** Compact fixed slider width for the bottom player bar so transport controls never crowd. */
-  compact?: boolean;
 }
 
-export function VolumeControl({ playback: { volume, muted, setVolume, toggleMute }, className, compact }: VolumeControlProps) {
+export function VolumeControl({ playback: { volume, muted, setVolume, toggleMute } }: VolumeControlProps) {
   const styles = useStyles();
   const volumePercent = muted ? 0 : Math.round(volume * 100);
   const isMuted = muted || volumePercent === 0;
@@ -135,7 +130,7 @@ export function VolumeControl({ playback: { volume, muted, setVolume, toggleMute
       : <Speaker220Regular />;
 
   return (
-    <div className={mergeClasses(styles.volume, className)}>
+    <div className={styles.volume}>
       <AppTooltip content={tooltip} relationship="label">
         <Button
           appearance="subtle"
@@ -149,7 +144,7 @@ export function VolumeControl({ playback: { volume, muted, setVolume, toggleMute
       </AppTooltip>
       <Slider
         size="small"
-        className={mergeClasses(styles.volumeSlider, compact && styles.volumeSliderCompact)}
+        className={styles.volumeSlider}
         aria-label="Volume"
         aria-valuetext={`${volumePercent}%`}
         min={0}

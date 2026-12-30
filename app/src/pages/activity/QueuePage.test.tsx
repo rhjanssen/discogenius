@@ -94,6 +94,7 @@ beforeEach(() => {
   Object.assign(queue, { isPaused: false, downloadsDisabled: false, waitMessage: null, progressByJobId: new Map() });
   queueFeed.queueItems = [];
   vi.clearAllMocks();
+  queue.getProgress.mockReset();
 });
 afterEach(cleanup);
 
@@ -119,6 +120,29 @@ describe("QueuePage", () => {
     expect(pause.getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByText("Downloads are disabled")).toBeTruthy();
     expect(screen.getByText(/DISCOGENIUS_DISABLE_DOWNLOADS=1/)).toBeTruthy();
+  });
+});
+
+describe("QueueList tracks of an album", () => {
+  it("shows a downloading album as one row until its tracks are opened", () => {
+    queue.getProgress.mockReturnValue({
+      progress: 40,
+      state: "downloading",
+      tracks: [{ title: "Pompeii", trackNum: 1, status: "completed" }, { title: "Things We Lost in the Fire", trackNum: 2, status: "downloading" }],
+    });
+    renderQueueList([makeQueueItem({ id: 100, title: "Bad Blood", status: "downloading" })]);
+
+    const toggle = screen.getByRole("button", { name: "Tracks of Bad Blood" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("progressbar", { name: "Download progress for Bad Blood" })).toBeTruthy();
+    expect(screen.queryByText("Pompeii")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Pompeii")).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(screen.queryByText("Pompeii")).toBeNull();
   });
 });
 

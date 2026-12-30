@@ -1,154 +1,107 @@
 <p align="center">
-  <img src="app/public/assets/images/logo.png" alt="Discogenius" width="280" />
+  <img src="app/public/assets/images/logo.png" alt="" width="180" />
 </p>
 
 <h1 align="center">Discogenius</h1>
 
+<p align="center">Follow your favourite artists. Keep their music on your own server.</p>
+
 <p align="center">
-  A self-hosted music collection manager for streaming libraries.
-  MusicBrainz identity, curated discographies, and downloads from your
-  streaming providers.
+  <a href="https://github.com/rhjanssen/discogenius/releases"><img src="https://img.shields.io/github/v/release/rhjanssen/discogenius?style=flat-square" alt="Latest release" /></a>
+  <a href="https://hub.docker.com/r/rhjanssen/discogenius"><img src="https://img.shields.io/docker/pulls/rhjanssen/discogenius?style=flat-square" alt="Docker pulls" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/rhjanssen/discogenius/releases">
-    <img src="https://img.shields.io/github/v/release/rhjanssen/discogenius?style=flat-square&logo=github" alt="GitHub Release" />
-  </a>
-  <a href="https://hub.docker.com/r/rhjanssen/discogenius">
-    <img src="https://img.shields.io/docker/pulls/rhjanssen/discogenius?style=flat-square&logo=docker" alt="Docker Pulls" />
-  </a>
-  <a href="https://github.com/rhjanssen/discogenius">
-    <img src="https://img.shields.io/github/stars/rhjanssen/discogenius?style=flat-square&logo=github" alt="GitHub Stars" />
-  </a>
+  <img src=".github/discogenius-demo.webp" alt="A tour of Discogenius: Discover, the library, an artist, an album and the player" width="100%" />
 </p>
 
-> [!WARNING]
-> Discogenius is **not** affiliated with Amazon Music, Apple Music, Deezer,
-> Google/YouTube, SoundCloud, Spotify, TIDAL, MusicBrainz/MetaBrainz, or Lidarr.
-> Provider tools and credentials are yours to use lawfully — **do not** use
-> Discogenius to distribute or pirate music.
+If you know [Lidarr](https://lidarr.audio), you know the idea: pick the artists you like, and
+their albums appear in your music folder, named and tagged. Discogenius gets them from the
+streaming services you have an account with, instead of from Usenet or torrents.
 
-## Features
+## What it does
 
-- Monitor artists and download missing albums, tracks, and music videos
-- MusicBrainz-canonical catalog with stereo, spatial, and video library slots
-- Streaming providers for availability and downloads (TIDAL, Apple Music,
-  YouTube Music, Deezer, SoundCloud)
-- Organize, rename, retag, and import existing libraries
-- Quality profiles, upgrades, and a command queue with scheduling
+- **Follows artists.** New albums and singles are downloaded when they come out. You choose
+  whether you also want live albums, remixes, compilations or music videos.
+- **Keeps every song once.** A single goes when its album is there, and a greatest hits album is
+  only kept for songs you have nowhere else.
+- **Follows playlists**, and brings in only the songs that are on them.
+- **Helps you find music**, with playlists made from what you play and what other people listen to.
+- **Looks after your files.** It names, tags and sorts them, adds covers, lyrics and ReplayGain,
+  and replaces them when a better version turns up. It can take over a library you already have.
+- **Plays your music** in the browser, and tells Plex or Jellyfin when something changed.
 
-## Demo
+It works with TIDAL, Apple Music, Deezer and YouTube Music. SoundCloud is experimental. You need
+your own account, and you get the quality that account gives you, up to hi-res and Dolby Atmos.
 
-<p align="center">
-  <img src=".github/discogenius-demo.gif" alt="Discogenius demo" width="100%" />
-</p>
+## Get started
 
-## Getting started
+You need [Docker](https://docs.docker.com/get-started/get-docker/).
 
-### Docker (recommended)
+1. Make a folder for Discogenius and save
+   [`docker-compose.example.yml`](docker-compose.example.yml) in it as `docker-compose.yml`.
+2. Open the file and change `./library` to the folder where your music should go. On Linux or a
+   NAS, set `PUID` and `PGID` to the user who owns that folder. If you don't use Apple Music, remove
+   the `apple-music-wrapper` part.
+3. Start it:
 
-Copy [`docker-compose.example.yml`](docker-compose.example.yml), set paths /
-PUID / PGID, then:
+   ```bash
+   docker compose up -d
+   ```
+
+4. Open <http://localhost:3737>, connect a streaming service, and search for an artist to follow.
+
+By default only the computer it runs on can open Discogenius. To reach it from other devices, put
+this in a file named `.env` next to the compose file, and start it again:
 
 ```bash
+BIND_ADDRESS=0.0.0.0
+ADMIN_PASSWORD=choose-a-password
+```
+
+### Updating
+
+```bash
+docker compose pull
 docker compose up -d
 ```
 
-```yaml
-services:
-  discogenius:
-    image: rhjanssen/discogenius:latest
-    container_name: discogenius
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - PORT=${PORT:-3737}
-      - DISCOGENIUS_BIND_IP=0.0.0.0
-      - TZ=Etc/UTC
-      - DB_PATH=/data/discogenius.db
-    ports:
-      - ${DISCOGENIUS_BIND_IP:-127.0.0.1}:${PORT:-3737}:${PORT:-3737}
-    volumes:
-      - /path/to/config:/config
-      - discogenius_db:/data
-      - /path/to/downloads:/downloads
-      - /path/to/library:/library
-    restart: unless-stopped
+Read the [release notes](CHANGELOG.md) first. Discogenius is still changing a lot, and now and then
+a version needs a new database. Your music and your logins stay, but what you follow and your
+settings start again. Don't use `docker compose down -v`: that deletes the database.
 
-volumes:
-  discogenius_db:
-```
+### Good to know
 
-Open [http://localhost:3737](http://localhost:3737).
+- Put the database on an SSD if you can. A large library on a busy hard disk makes pages slow.
+- With **Remove unmonitored files** on, Discogenius deletes music you no longer follow. It is off
+  by default, and there is a recycle bin.
 
-| Volume | Purpose |
-| --- | --- |
-| `/config` | Settings, provider tokens, and backups |
-| `/data` | SQLite database on Docker-managed storage |
-| `/downloads` | Temporary download workspace |
-| `/library` | Your music library roots |
+## Built with AI
 
-Put the database on an SSD if you can. With a large library on a hard disk that is
-also downloading, a page you have not opened for a while can take seconds.
+Nearly all of this code is written by AI coding agents. I decide what gets built, try it on my own
+library, and have them test and review each other's work. There are over four thousand automated
+tests, but no team of developers has read every line. Expect bugs, and keep a backup of music you
+can't get again.
 
-Apple Music downloads also need the `apple-music-wrapper` service from the
-example compose file. Remove that service if you will not use Apple Music
-downloads.
+## Where the data comes from
 
-Lyrics that a streaming service does not have come from [LRCLIB](https://lrclib.net).
-Set `DISCOGENIUS_LRCLIB_URL` to use your own copy, or set it to nothing to turn
-that off.
+Artists, albums and songs come from [MusicBrainz](https://musicbrainz.org), and covers from the
+[Cover Art Archive](https://coverartarchive.org) or your streaming service. Popularity and
+suggestions come from [ListenBrainz](https://listenbrainz.org), and missing lyrics from
+[LRCLIB](https://lrclib.net). Downloads use [tiddl](https://github.com/oskvr37/tiddl),
+[streamrip](https://github.com/nathom/streamrip),
+[apple-music-downloader](https://github.com/zhaarey/apple-music-downloader) and
+[yt-dlp](https://github.com/yt-dlp/yt-dlp). Lidarr, Aurral, Jellyfin and MusicBrainz Picard were
+the examples for much of the design.
 
-**Updates:**
+Discogenius is not connected to any of these projects or to the streaming services. Downloading may
+be against the terms of your service; that is your own responsibility. Don't share what you
+download, and buy a record or a concert ticket now and then.
 
-```bash
-docker compose pull && docker compose up -d
-```
+## Help and development
 
-Prefer a pinned tag (for example `rhjanssen/discogenius:2.38.0`) on hosts that
-cache `latest` aggressively.
+Found a bug or missing something? [Open an issue](https://github.com/rhjanssen/discogenius/issues).
 
-> **Note:** Image upgrades that bump the SQLite schema currently need a fresh
-> `/data` database volume. Library files and provider credentials in `/config`
-> can stay, but app settings, monitoring choices, match decisions, and history
-> stored in the database are lost. Back up first. `docker compose down -v`
-> removes the database volume; do not run it as part of an ordinary update.
-> Prefer soak/test deployments until schema migrations ship.
-
-### From source
-
-Requires Node.js 22+ and Yarn 1.22.x.
-
-```bash
-yarn install
-yarn dev          # API + app
-yarn ci           # lint, typecheck, api tests, build
-```
-
-## Documentation
-
-| Doc | Contents |
-| --- | --- |
-| [docs/README.md](docs/README.md) | Documentation map |
-| [CHANGELOG.md](CHANGELOG.md) | Release history |
-| [docs/EXTERNAL_DEPENDENCIES.md](docs/EXTERNAL_DEPENDENCIES.md) | Provider tools and sidecars |
-| [AGENTS.md](AGENTS.md) | Contributor conventions |
-
-## Support
-
-Bugs and feature requests: [GitHub Issues](https://github.com/rhjanssen/discogenius/issues).
-
-## Contributing
-
-1. Fork and create a feature branch
-2. Keep changes focused
-3. Run `yarn ci` before opening a pull request
-4. Follow [AGENTS.md](AGENTS.md)
-
-## Disclaimers
-
-Provider integrations use official APIs, unofficial APIs, and third-party
-download tools. You are responsible for accounts, subscriptions, regional
-entitlements, and each service’s terms.
-
-This project includes AI-assisted code. Review carefully before production use.
+To work on the code you need Node.js 22 and Yarn 1.22. `yarn install` and `yarn dev` start it, and
+`yarn ci` runs every check. The [documentation](docs/README.md) explains how it is put together, and
+[AGENTS.md](AGENTS.md) has the rules for people and agents.

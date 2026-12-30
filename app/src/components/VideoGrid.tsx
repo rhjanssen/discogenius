@@ -117,7 +117,7 @@ const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, 
   if (loading) {
     return (
       <div className={styles.container}>
-        <CardGridSkeleton cards={6} isWide />
+        <CardGridSkeleton isWide />
       </div>
     );
   }

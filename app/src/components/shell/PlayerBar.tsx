@@ -320,7 +320,7 @@ export function PlayerBar({ track, src, hlsSrc, file, upNext, onPlay, onPrevious
             <PlayerTime seconds={duration} />
           </div>
           <div className={styles.actions}>
-            <VolumeControl playback={playback} compact />
+            <VolumeControl playback={playback} />
             <AppTooltip content="Lyrics" relationship="label">
               <Button appearance="subtle" icon={<Lyrics />} onClick={() => show("lyrics")} aria-label="Lyrics" />
             </AppTooltip>

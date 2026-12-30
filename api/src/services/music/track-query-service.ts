@@ -201,13 +201,6 @@ export interface ListTracksQuery {
   dir?: string;
 }
 
-interface TracksListResponse {
-  items: AlbumTrackContract[];
-  limit: number;
-  offset: number;
-  hasMore: boolean;
-}
-
 export interface TrackFileDetails extends LibraryFileContract {
   created_at?: string;
   modified_at?: string;
@@ -358,34 +351,7 @@ function planTrackQualitySql(
   )`;
 }
 
-function getTrackSelectSql(whereClause: string): string {
-  const selectedQuality = planTrackQualitySql("selected_plan_track", "selected_variant", "provider_track");
-  return `
-    SELECT
-      track.id AS track_row_id,
-      track.recording_id AS recording_row_id,
-      track.mbid AS id,
-      release_group.mbid AS album_id,
-      track.title,
-      CASE
-        WHEN provider_track.version IS NOT NULL
-          AND TRIM(provider_track.version) != ''
-          AND INSTR(LOWER(track.title), LOWER(TRIM(provider_track.version))) = 0
-        THEN TRIM(provider_track.version)
-        ELSE NULL
-      END AS version,
-      COALESCE(
-        ROUND(COALESCE(track.length_ms, recording.length_ms, 0) / 1000.0),
-        0
-      ) AS duration,
-      track.position AS track_number,
-      track.medium_position AS volume_number,
-      COALESCE(${selectedQuality}, '') AS quality,
-      (
-        SELECT GROUP_CONCAT(quality_value)
-        FROM (
-          SELECT quality_value
-          FROM (
+const PLANNED_QUALITY_SQL = `
             SELECT
               ${planTrackQualitySql("quality_plan_track", "quality_variant")} AS quality_value,
               CASE WHEN EXISTS (
@@ -414,34 +380,9 @@ function getTrackSelectSql(whereClause: string): string {
             WHERE quality_track.recording_id = track.recording_id
               AND quality_release.release_group_id = release_group.id
 
-            UNION ALL
+            UNION ALL`;
 
-            SELECT
-              COALESCE(
-                NULLIF(TRIM(quality_file.imported_quality), ''),
-                NULLIF(TRIM(quality_file.source_quality), ''),
-                NULLIF(TRIM(quality_file.quality), '')
-              ) AS quality_value,
-              CASE WHEN EXISTS (
-                SELECT 1
-                FROM json_each(COALESCE(file_quality_profile.allowed_source_formats, '[]')) allowed
-                WHERE allowed.value = 'spatial'
-              ) THEN 1 ELSE 0 END AS library_rank,
-              quality_file.id AS identity_rank
-            FROM TrackFiles quality_file
-            JOIN Libraries file_library
-              ON file_library.id = quality_file.library_id
-             AND file_library.enabled = 1
-            JOIN quality_profiles file_quality_profile
-              ON file_quality_profile.id = file_library.quality_profile_id
-            WHERE quality_file.track_id = track.id
-              AND (quality_file.file_class = 'audio' OR quality_file.file_type = 'track')
-          )
-          WHERE quality_value IS NOT NULL AND TRIM(quality_value) != ''
-          ORDER BY library_rank, identity_rank
-        )
-      ) AS quality_tags,
-      COALESCE((
+const REMOTE_OFFERS_SQL = `COALESCE((
         SELECT json_group_array(json_object(
           'slot', selected_offer.library_class,
           'provider', selected_offer.provider,
@@ -508,40 +449,9 @@ function getTrackSelectSql(whereClause: string): string {
             remote_library_release.updated_at DESC,
             remote_plan_track.id DESC
         ) selected_offer
-      ), '[]') AS remote_offers,
-      COALESCE(provider_track.explicit, 0) AS explicit,
-      CASE WHEN ${canonicalTrackMonitoredPredicate} THEN 1 ELSE 0 END AS is_monitored,
-      COALESCE((
-        SELECT MAX(library_group.locked)
-        FROM LibraryAlbums library_group
-        JOIN Libraries monitored_library
-          ON monitored_library.id = library_group.library_id
-         AND monitored_library.enabled = 1
-        WHERE library_group.release_group_id = release_group.id
-      ), 0) AS monitored_lock,
-      COALESCE(release.date, release_group.first_release_date) AS release_date,
-      COALESCE(recording.popularity, 0) AS popularity,
-      track.updated_at AS last_scanned,
-      track.updated_at AS created_at,
-      track.updated_at AS updated_at,
-      artist.name AS artist_name,
-      artist.mbid AS artist_id,
-      release_group.title AS album_title,
-      release_group.images AS album_images,
-      provider_album.cover_id AS album_cover,
-      recording.credits AS recording_credits,
-      provider_track.provider AS preview_provider,
-      provider_track.provider_id AS preview_provider_track_id,
-      track.mbid AS musicbrainz_track_id,
-      track.recording_mbid AS musicbrainz_recording_id,
-      track.release_mbid AS musicbrainz_release_id,
-      CASE WHEN ${canonicalTrackDownloadedPredicate} THEN 1 ELSE 0 END AS is_downloaded
-    
-    FROM Tracks track
-    JOIN AlbumEditions release ON release.id = track.album_edition_id
-    JOIN Albums release_group ON release_group.id = release.release_group_id
-    LEFT JOIN ArtistMetadata artist ON artist.id = release_group.artist_metadata_id
-    LEFT JOIN Recordings recording ON recording.id = track.recording_id
+      ), '[]')`;
+
+const SELECTED_PLAN_JOINS_SQL = `
     LEFT JOIN AcquisitionPlanTracks selected_plan_track
       ON selected_plan_track.id = (
         SELECT candidate_plan_track.id
@@ -583,7 +493,120 @@ function getTrackSelectSql(whereClause: string): string {
       ON selected_release_match.id = selected_source.provider_edition_match_id
      AND selected_release_match.match_state = 'accepted'
     LEFT JOIN ProviderItems provider_album
-      ON provider_album.id = selected_release_match.provider_edition_item_id
+      ON provider_album.id = selected_release_match.provider_edition_item_id`;
+
+const OWN_FILE_JOINS_SQL = `
+    LEFT JOIN TrackFiles own_file
+      ON own_file.id = (
+        SELECT candidate_file.id
+        FROM TrackFiles candidate_file
+        JOIN Libraries candidate_library
+          ON candidate_library.id = candidate_file.library_id
+         AND candidate_library.enabled = 1
+        WHERE candidate_file.track_id = track.id
+          AND candidate_file.file_class = 'audio'
+        ORDER BY candidate_file.id
+        LIMIT 1
+      )
+    LEFT JOIN ProviderItems provider_track
+      ON provider_track.id = own_file.provider_item_id`;
+
+/**
+ * The details of a track. With `downloaded` they describe its file: what a
+ * service offers takes three times the disk reads, and a list has no use for
+ * it once the file is there.
+ */
+function getTrackSelectSql(whereClause: string, downloaded = false): string {
+  const quality = downloaded
+    ? "COALESCE(NULLIF(TRIM(own_file.imported_quality), ''), own_file.quality)"
+    : planTrackQualitySql("selected_plan_track", "selected_variant", "provider_track");
+  return `
+    SELECT
+      track.id AS track_row_id,
+      track.recording_id AS recording_row_id,
+      track.mbid AS id,
+      release_group.mbid AS album_id,
+      track.title,
+      CASE
+        WHEN provider_track.version IS NOT NULL
+          AND TRIM(provider_track.version) != ''
+          AND INSTR(LOWER(track.title), LOWER(TRIM(provider_track.version))) = 0
+        THEN TRIM(provider_track.version)
+        ELSE NULL
+      END AS version,
+      COALESCE(
+        ROUND(COALESCE(track.length_ms, recording.length_ms, 0) / 1000.0),
+        0
+      ) AS duration,
+      track.position AS track_number,
+      track.medium_position AS volume_number,
+      COALESCE(${quality}, '') AS quality,
+      (
+        SELECT GROUP_CONCAT(quality_value)
+        FROM (
+          SELECT quality_value
+          FROM (
+            ${downloaded ? "" : PLANNED_QUALITY_SQL}
+
+            SELECT
+              COALESCE(
+                NULLIF(TRIM(quality_file.imported_quality), ''),
+                NULLIF(TRIM(quality_file.source_quality), ''),
+                NULLIF(TRIM(quality_file.quality), '')
+              ) AS quality_value,
+              CASE WHEN EXISTS (
+                SELECT 1
+                FROM json_each(COALESCE(file_quality_profile.allowed_source_formats, '[]')) allowed
+                WHERE allowed.value = 'spatial'
+              ) THEN 1 ELSE 0 END AS library_rank,
+              quality_file.id AS identity_rank
+            FROM TrackFiles quality_file
+            JOIN Libraries file_library
+              ON file_library.id = quality_file.library_id
+             AND file_library.enabled = 1
+            JOIN quality_profiles file_quality_profile
+              ON file_quality_profile.id = file_library.quality_profile_id
+            WHERE quality_file.track_id = track.id
+              AND (quality_file.file_class = 'audio' OR quality_file.file_type = 'track')
+          )
+          WHERE quality_value IS NOT NULL AND TRIM(quality_value) != ''
+          ORDER BY library_rank, identity_rank
+        )
+      ) AS quality_tags,
+      ${downloaded ? "'[]'" : REMOTE_OFFERS_SQL} AS remote_offers,
+      COALESCE(provider_track.explicit, 0) AS explicit,
+      CASE WHEN ${canonicalTrackMonitoredPredicate} THEN 1 ELSE 0 END AS is_monitored,
+      COALESCE((
+        SELECT MAX(library_group.locked)
+        FROM LibraryAlbums library_group
+        JOIN Libraries monitored_library
+          ON monitored_library.id = library_group.library_id
+         AND monitored_library.enabled = 1
+        WHERE library_group.release_group_id = release_group.id
+      ), 0) AS monitored_lock,
+      COALESCE(release.date, release_group.first_release_date) AS release_date,
+      COALESCE(recording.popularity, 0) AS popularity,
+      track.updated_at AS last_scanned,
+      track.updated_at AS created_at,
+      track.updated_at AS updated_at,
+      artist.name AS artist_name,
+      artist.mbid AS artist_id,
+      release_group.title AS album_title,
+      release_group.images AS album_images,
+      ${downloaded ? "provider_track" : "provider_album"}.cover_id AS album_cover,
+      recording.credits AS recording_credits,
+      provider_track.provider AS preview_provider,
+      provider_track.provider_id AS preview_provider_track_id,
+      track.mbid AS musicbrainz_track_id,
+      track.recording_mbid AS musicbrainz_recording_id,
+      track.release_mbid AS musicbrainz_release_id,
+      CASE WHEN ${canonicalTrackDownloadedPredicate} THEN 1 ELSE 0 END AS is_downloaded
+    FROM Tracks track
+    JOIN AlbumEditions release ON release.id = track.album_edition_id
+    JOIN Albums release_group ON release_group.id = release.release_group_id
+    LEFT JOIN ArtistMetadata artist ON artist.id = release_group.artist_metadata_id
+    LEFT JOIN Recordings recording ON recording.id = track.recording_id
+    ${downloaded ? OWN_FILE_JOINS_SQL : SELECTED_PLAN_JOINS_SQL}
     ${whereClause}
   `;
 }
@@ -880,7 +903,8 @@ const albumsMatchingSearchSql = `
   CROSS JOIN Albums album ON album.artist_mbid = artist.mbid
   WHERE search.title LIKE ? AND search.entity_type = 'artist'`;
 
-export function listTracks(input: ListTracksQuery): TracksListResponse {
+/** Which tracks are on a page. `readTracks` has their details. */
+export function selectTrackPage(input: ListTracksQuery): { ids: number[]; hasMore: boolean } {
   const where: string[] = [];
   const params: Array<string | number> = [];
 
@@ -1005,24 +1029,26 @@ export function listTracks(input: ListTracksQuery): TracksListResponse {
   const candidates = db.prepare(`${pageSql} LIMIT ? OFFSET ?`)
     .all(...params, input.limit + 1, input.offset) as Array<{ id: number }>;
   const hasMore = candidates.splice(input.limit).length > 0;
-  const candidateIds = candidates.map((candidate) => candidate.id);
-  const candidateMarks = candidateIds.map(() => "?").join(", ");
-  const detailRows = candidateIds.length === 0 ? [] : db.prepare(`
-    ${getTrackSelectSql(`WHERE track.id IN (${candidateMarks})`)}
-  `).all(...candidateIds) as TrackRow[];
+  return { ids: candidates.map((candidate) => candidate.id), hasMore };
+}
+
+export function readTracks(trackIds: number[]): AlbumTrackContract[] {
+  if (trackIds.length === 0) return [];
+  const marks = (ids: number[]) => ids.map(() => "?").join(", ");
+  const downloadedIds = new Set(db.prepare(`
+    SELECT track.id FROM Tracks track
+    WHERE track.id IN (${marks(trackIds)}) AND ${canonicalTrackDownloadedPredicate}
+  `).pluck().all(...trackIds) as number[]);
+  const detailRows = [true, false].flatMap((downloaded) => {
+    const ids = trackIds.filter((id) => downloadedIds.has(id) === downloaded);
+    return ids.length === 0 ? [] : db.prepare(
+      getTrackSelectSql(`WHERE track.id IN (${marks(ids)})`, downloaded),
+    ).all(...ids) as TrackRow[];
+  });
   const detailById = new Map(detailRows.map((row) => [Number(row.track_row_id), row]));
-  const rows = candidates
-    .map((candidate) => detailById.get(candidate.id))
-    .filter((row): row is TrackRow => row != null);
-
-  const items = hydrateTrackRows(rows);
-
-  return {
-    items,
-    limit: input.limit,
-    offset: input.offset,
-    hasMore,
-  };
+  return hydrateTrackRows(trackIds
+    .map((id) => detailById.get(id))
+    .filter((row): row is TrackRow => row != null));
 }
 
 export function getTrackDetail(trackId: string): AlbumTrackContract | null {

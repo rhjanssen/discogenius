@@ -3,7 +3,7 @@ import {
   deletionScopeFromRequest,
   scopeToOptions,
 } from "../../services/mediafiles/library-deletion-scope.js";
-import { runRead } from "../../services/database/read-workers.js";
+import { readInParts, runRead } from "../../services/database/read-workers.js";
 import { deleteTrackLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
 import {
   getTrackDetail,
@@ -54,7 +54,7 @@ router.get("/", async (req, res) => {
     const dirParam = (req.query.dir as string | undefined) || 'desc';
     const sortDir = dirParam.toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
-    res.json(await runRead("tracks", {
+    const input = {
       limit,
       offset,
       search,
@@ -66,7 +66,10 @@ router.get("/", async (req, res) => {
       qualityTier: qualityTierFilter,
       sort: sortParam,
       dir: sortDir,
-    }));
+    };
+    const { ids, hasMore } = await runRead("selectTracks", input);
+    const items = await readInParts(ids, (ids) => runRead("readTracks", ids));
+    res.json({ items, limit, offset, hasMore });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

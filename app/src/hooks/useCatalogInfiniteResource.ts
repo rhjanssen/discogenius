@@ -40,7 +40,7 @@ function normalizeCatalogPage<TItem>(response: unknown, offset: number): Catalog
 export function useCatalogInfiniteResource<TItem, TResponse = unknown>({
   queryKey,
   pageSize,
-  timeoutMs = 15_000,
+  timeoutMs = 45_000,
   staleTime = 30_000,
   enabled = true,
   fetchPage,

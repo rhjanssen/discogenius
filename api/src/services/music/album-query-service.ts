@@ -5,7 +5,7 @@ import {
     normalizeMusicBrainzReleaseGroupAlbum,
 } from "../metadata/musicbrainz-release-group-read-service.js";
 import type { AlbumTrackContract, AlbumVersionContract } from "../../contracts/media.js";
-import type { AlbumContract, AlbumsListResponseContract } from "../../contracts/catalog.js";
+import type { AlbumContract } from "../../contracts/catalog.js";
 import type { AlbumPageContract } from "../../contracts/pages.js";
 import { getAlbumAssociatedVideos } from "./video-query-service.js";
 import { getConfigSection } from "../config/config.js";
@@ -319,7 +319,8 @@ function normalizeReleaseGroupListRow(
 }
 
 export class AlbumQueryService {
-    static listAlbums(input: AlbumListQuery): AlbumsListResponseContract {
+    /** Which albums are on a page. `readAlbums` has their details. */
+    static selectAlbumPage(input: AlbumListQuery): { ids: number[]; hasMore: boolean } {
         // Page from the catalog we actually store (monitored artists plus
         // credited associates), then overlay LibraryAlbums for per-library
         // status. Monitoring cannot live on Albums because it is per library.
@@ -332,7 +333,6 @@ export class AlbumQueryService {
         const monitoredFilter = input.monitored;
         const downloadedFilter = input.downloaded;
         const libraryFilter = input.libraryFilter || "all";
-        const selectedProviderAlbumExpression = selectedProviderAlbumExpressionForFilter(libraryFilter);
         const sortDir = (input.dir || "desc").toLowerCase() === "asc" ? "ASC" : "DESC";
         const needsLibraryState = !fromMembership && albumListNeedsLibraryState(input);
         const sort = ["name", "scannedAt", "popularity"].includes(input.sort ?? "") ? input.sort! : "releaseDate";
@@ -439,23 +439,26 @@ export class AlbumQueryService {
             : `FROM Albums rg ${walk ? `INDEXED BY ${walk}` : ""}`;
         const candidateQuery = `
           ${libraryStateCte}
-          SELECT rg.id, rg.mbid, COALESCE(rg.popularity, 0) AS popularity
+          SELECT rg.id, COALESCE(rg.popularity, 0) AS popularity
           ${candidateFrom}
           ${whereClause}
           ${getReleaseGroupOrderBy(sort, sortDir)}
           LIMIT ? OFFSET ?
         `;
-        const candidates = db.prepare(candidateQuery).all(...params, limit + 1, offset) as Array<{ id: number; mbid: string }>;
+        const candidates = db.prepare(candidateQuery).all(...params, limit + 1, offset) as Array<{ id: number }>;
         const hasMore = candidates.splice(limit).length > 0;
-        const candidateIds = candidates.map((row) => row.id);
-        const candidateMbids = candidates.map((row) => String(row.mbid));
-        const candidateMarks = candidateIds.map(() => "?").join(", ");
-        const detailRows = candidateMbids.length === 0 ? [] : db.prepare(`
-          ${buildReleaseGroupDetailsSelect(pagedReleaseGroupIdsSql(candidateMarks), selectedProviderAlbumExpression)}
-        `).all(...candidateIds) as any[];
-        const detailByMbid = new Map(detailRows.map((row) => [String(row.mbid), row]));
-        const rows = candidateMbids
-            .map((mbid) => detailByMbid.get(mbid))
+        return { ids: candidates.map((row) => row.id), hasMore };
+    }
+
+    static readAlbums(albumIds: number[], libraryFilter = "all"): AlbumContract[] {
+        if (albumIds.length === 0) return [];
+        const detailRows = db.prepare(buildReleaseGroupDetailsSelect(
+            pagedReleaseGroupIdsSql(albumIds.map(() => "?").join(", ")),
+            selectedProviderAlbumExpressionForFilter(libraryFilter),
+        )).all(...albumIds) as any[];
+        const detailById = new Map(detailRows.map((row) => [Number(row.id), row]));
+        const rows = albumIds
+            .map((id) => detailById.get(id))
             .filter((row): row is any => row != null);
         const releaseGroupMbids = rows
             .map((row) => row.mbid == null ? null : String(row.mbid))
@@ -474,26 +477,21 @@ export class AlbumQueryService {
         }
         const localQualitiesMap = getAlbumLocalQualitiesMap(releaseGroupMbids, releaseGroupIdByMbid);
 
-        return {
-            items: rows.map((row) => {
-                const releaseGroupMbid = row.mbid == null ? null : String(row.mbid);
-                const stats = releaseGroupMbid ? downloadStats.get(releaseGroupMbid) : null;
-                return normalizeReleaseGroupListRow(
-                    row,
-                    {
-                        downloadedPercent: stats?.downloadedPercent ?? 0,
-                        isDownloaded: stats?.isDownloaded ?? false,
-                        totalTracks: stats?.totalTracks ?? 0,
-                        downloadedTracks: stats?.downloadedTracks ?? 0,
-                    },
-                    releaseGroupMbid ? albumArtists.get(releaseGroupMbid) : undefined,
-                    releaseGroupMbid ? localQualitiesMap.get(releaseGroupMbid) : undefined,
-                );
-            }),
-            limit,
-            offset,
-            hasMore,
-        };
+        return rows.map((row) => {
+            const releaseGroupMbid = row.mbid == null ? null : String(row.mbid);
+            const stats = releaseGroupMbid ? downloadStats.get(releaseGroupMbid) : null;
+            return normalizeReleaseGroupListRow(
+                row,
+                {
+                    downloadedPercent: stats?.downloadedPercent ?? 0,
+                    isDownloaded: stats?.isDownloaded ?? false,
+                    totalTracks: stats?.totalTracks ?? 0,
+                    downloadedTracks: stats?.downloadedTracks ?? 0,
+                },
+                releaseGroupMbid ? albumArtists.get(releaseGroupMbid) : undefined,
+                releaseGroupMbid ? localQualitiesMap.get(releaseGroupMbid) : undefined,
+            );
+        });
     }
 
     static getAlbum(albumId: string): AlbumContract | null {

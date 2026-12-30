@@ -43,6 +43,9 @@ const DEFAULT_STATS: QueueStatsSummary = {
   total: 0,
 };
 
+/** The server reports every step of every running job: the totals follow at most this often. */
+const EVENT_REFRESH_MS = 2_000;
+
 const STRUCTURAL_QUEUE_UPDATE_STATUSES = new Set<CommandStatusRaw>(["queued", "started", "completed", "failed", "cancelled"]);
 
 function getQueueGlobalJobEventData(data: unknown): QueueGlobalJobEventData | null {
@@ -111,7 +114,6 @@ function useQueueStatusContextValue(): QueueStatusContextType {
     // invalidateQueries already refetches active queries; a follow-up
     // refetchQueries would cancel that in-flight fetch and start a duplicate.
     void queryClient.invalidateQueries({ queryKey: ["queue"] });
-    void queryClient.invalidateQueries({ queryKey: ["queueDetails"] });
     void queryClient.invalidateQueries({ queryKey: ["queueHistoryFeed"] });
   }, [queryClient]);
 
@@ -150,8 +152,9 @@ function useQueueStatusContextValue(): QueueStatusContextType {
     }
   }, [applyQueueStatus]);
 
-  const scheduleStatusRefresh = useCallback((delay = 250) => {
+  const scheduleStatusRefresh = useCallback((delay: number) => {
     if (statusRefreshTimerRef.current) {
+      if (delay > 0) return;
       clearTimeout(statusRefreshTimerRef.current);
     }
 
@@ -176,10 +179,9 @@ function useQueueStatusContextValue(): QueueStatusContextType {
       return;
     }
 
+    // The lists listen to these events themselves, each at its own pace.
     if (shouldRefreshQueueStatusForGlobalEvent(lastGlobalEvent)) {
-      scheduleStatusRefresh(0);
-      invalidateQueueQueries();
-      dispatchActivityRefresh();
+      scheduleStatusRefresh(EVENT_REFRESH_MS);
     }
 
     const manualImportNotice = getManualImportTerminalNotice(lastGlobalEvent);
@@ -188,7 +190,7 @@ function useQueueStatusContextValue(): QueueStatusContextType {
       dispatchActivityRefresh();
       toastRef.current(manualImportNotice);
     }
-  }, [invalidateQueueQueries, lastGlobalEvent, queryClient, scheduleStatusRefresh]);
+  }, [lastGlobalEvent, queryClient, scheduleStatusRefresh]);
 
   useEffect(() => {
     let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;

@@ -2,7 +2,40 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [2.67.0] - 2026-12-30
+
+### Changed
+
+- A song list has one quality column: the quality of your file, or what the service offers
+  while there is no file. The info button of a song shows both.
+- The review of an album and the biography of an artist moved from the header to an About
+  section at the bottom of the page, in two columns on a wide window. The title now lines up with the top of the artwork and
+  the buttons with its bottom.
+- The full player is calmer: no 10 and 30 second buttons and no second volume slider, a
+  smaller cover, and the quality on a line of its own.
+- The background made from artwork is livelier. The largest colour of a cover fills more than
+  one corner, and the layer over it no longer greys the colours.
+- An album in the queue is one row with its total progress. A button shows its tracks.
+- A song list on an artist or album page shows the names of the artists without a picture. The
+  popular songs of an artist have an artist column only when somebody else is credited, such
+  as The Police with Sting.
+- The placeholders of a cover grid fill the window and line up with the covers that follow.
+- The readme is shorter and plainer, with a new recording of the interface.
+
+### Fixed
+
+- The Tracks and Albums lists open about three times faster on a hard disk. The details of a
+  page are read in three parts at once, and offers are left out for songs that have a file.
+- A list waits 45 seconds for a slow disk before it says that it failed. It gave up after 15
+  while the server was still reading.
+- YouTube Music keeps the cookies that YouTube renews during a download, as a browser does.
+  Every request used the ones of the moment you connected.
+- The player, the player bar and Up next name every credited artist, not only the first.
+- The queue page asks the server for its list once per change instead of several times a second.
+- The info window of a song no longer redraws without end while it is open.
+- After an update Apple Music no longer asks for attention while its decryption container is
+  still starting. It gets a minute and a half; on a busy hard disk 20 seconds was too short.
+- "Reconnected" shows as a plain message instead of a success.
 
 ## [2.66.0] - 2026-12-30
 
