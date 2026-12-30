@@ -28,8 +28,8 @@ import {
     commandWritesLibraryFiles,
     getCommandDefinition,
     getCommandTypesForQueueCategory,
+    RUN_ALONE_COMMAND_NAMES,
     type CommandDefinition,
-    
 } from './command-registry.js';
 import type { CommandBodyCommon } from './command-bodies.js';
 
@@ -40,10 +40,6 @@ export interface CanStartCommandOptions {
 }
 
 const RUN_ALONE_PATIENCE_MINUTES = 10;
-const RUN_ALONE_COMMAND_NAMES = Object.values(CommandNames).filter((name) => {
-    const definition = getCommandDefinition(name);
-    return definition.isExclusive || commandDiskScope(definition) === 'global';
-});
 
 const HEAVY_LIBRARY_FILE_PASSES: ReadonlySet<string> = new Set([
     CommandNames.ConvertLossless,

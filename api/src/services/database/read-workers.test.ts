@@ -69,10 +69,10 @@ test("the status of the queue does not wait for pages", async () => {
 });
 
 test("heavy reads do not head-of-line block interactive pages or status reads", async () => {
-  await runRead("derivativeMatches", 0, 1);
+  await runRead("derivativeMatches", "nobody");
   const finished: string[] = [];
   const heavy = Array.from({ length: 300 }, (_, index) =>
-    runRead("derivativeMatches", index * 10, index * 10 + 10).then(() => { finished.push("heavy"); }));
+    runRead("derivativeMatches", `nobody-${index}`).then(() => { finished.push("heavy"); }));
   await Promise.all([
     runRead("artists", { limit: 25, offset: 0 }).then(() => { finished.push("page"); }),
     runRead("queueCounts").then(() => { finished.push("status"); }),

@@ -197,14 +197,12 @@ async function commitReplayRelease(
  */
 export async function replayReleases(
   releaseIds: Iterable<number> | AsyncIterable<number>,
-  options?: { isCancelled?: () => boolean; yieldToEventLoop?: () => Promise<void> },
 ): Promise<{ replayed: number; inUse: number[] }> {
   const service = new ProviderReleaseIngestionService(db);
   const inUse: number[] = [];
   let replayed = 0;
   for await (const releaseId of releaseIds) {
-    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
-    await (options?.yieldToEventLoop ?? yieldToEventLoop)();
+    await yieldToEventLoop();
     try {
       const plan = service.prepareStoredReplay(releaseId);
       if (!plan) continue;
@@ -240,25 +238,6 @@ async function replayUntilDone(releaseIds: AsyncIterable<number>, inUseRetryMs: 
   return replayed;
 }
 
-/** Provider releases matched to a release they only imitate, with those matches marked for the replay to drop. */
-async function* imitatingReleaseIds(
-  options?: { isCancelled?: () => boolean; yieldToEventLoop?: () => Promise<void> },
-): AsyncGenerator<number> {
-  const last = (db.prepare("SELECT MAX(id) FROM ProviderItems").pluck().get() as number | null) ?? 0;
-  for (let after = 0; after < last; after += 5_000) {
-    if (options?.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
-    if (options?.yieldToEventLoop) await options.yieldToEventLoop();
-    const matches = await runRead("derivativeMatches", after, after + 5_000);
-    if (matches.length === 0) continue;
-    await withSqliteWriteGate(() => db.prepare(`
-      UPDATE ProviderTrackMatches SET matcher_version = 0,
-        recording_id = COALESCE((SELECT track.recording_id FROM Tracks track WHERE track.id = track_id), recording_id)
-      WHERE decision_source = 'automatic' AND provider_edition_match_id IN (SELECT value FROM json_each(?))
-    `).run(JSON.stringify(matches.map((match) => match.matchId))), "matcher-replay:derivative");
-    yield* new Set(matches.map((match) => match.releaseId));
-  }
-}
-
 /**
  * Bring every stored automatic match to the current matcher version, once per
  * version: matches written since are already current, so later starts have
@@ -274,14 +253,19 @@ export async function runStoredMatcherReplay(inUseRetryMs = IN_USE_RETRY_MS): Pr
 }
 
 /**
- * Drop the automatic matches with releases by somebody else. A catalogue refresh
- * can name the performers of an album only after it was matched. A release that a
- * download is using waits for the next housekeeping.
+ * Drop the automatic matches of an artist's albums with releases by somebody
+ * else. A catalogue refresh can name the performers of an album only after it
+ * was matched. A release that a download is using waits for the next refresh.
  */
-export async function dropImitatingReleases(
-  options?: { isCancelled?: () => boolean; yieldToEventLoop?: () => Promise<void> },
-): Promise<void> {
-  const { replayed } = await replayReleases(imitatingReleaseIds(options), options);
+export async function dropImitatingReleases(artistMbid: string): Promise<void> {
+  const matches = await runRead("derivativeMatches", artistMbid);
+  if (matches.length === 0) return;
+  await withSqliteWriteGate(() => db.prepare(`
+    UPDATE ProviderTrackMatches SET matcher_version = 0,
+      recording_id = COALESCE((SELECT track.recording_id FROM Tracks track WHERE track.id = track_id), recording_id)
+    WHERE decision_source = 'automatic' AND provider_edition_match_id IN (SELECT value FROM json_each(?))
+  `).run(JSON.stringify(matches.map((match) => match.matchId))), "matcher-replay:derivative");
+  const { replayed } = await replayReleases(new Set(matches.map((match) => match.releaseId)));
   if (replayed > 0) console.log(`[matcher-replay] ${replayed} release(s) by somebody else no longer stand in for the real album`);
 }
 

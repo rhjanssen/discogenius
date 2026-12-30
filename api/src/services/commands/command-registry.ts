@@ -818,3 +818,7 @@ export function runCommandByName(commandName: string): number {
   return findSystemTaskDefinitionByCommandName(commandName)?.run() ?? -1;
 }
 
+/** Commands that need the disk or the whole machine for themselves. */
+export const RUN_ALONE_COMMAND_NAMES = Object.values(COMMAND_DEFINITIONS)
+  .filter((definition) => definition.isExclusive || commandDiskScope(definition) === "global")
+  .map((definition) => definition.type);

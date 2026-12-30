@@ -270,7 +270,10 @@ test("a karaoke release matched long ago no longer stands in for the album, and 
   db.prepare("INSERT INTO Recordings (id, mbid, title) VALUES (8101, 'rec-relinked', 'Song')").run();
   db.prepare("UPDATE Tracks SET recording_mbid = 'rec-relinked' WHERE id = 8100").run();
 
-  await dropImitatingReleases();
+  await dropImitatingReleases("somebody-else");
+  assert.equal(db.prepare("SELECT match_state FROM ProviderEditionMatches WHERE edition_id = 801").pluck().get(), "accepted");
+
+  await dropImitatingReleases("artist-replay");
 
   assert.deepEqual(db.prepare(`
     SELECT edition_id, match_state, (SELECT COUNT(*) FROM ProviderTrackMatches t WHERE t.provider_edition_match_id = m.id) AS tracks

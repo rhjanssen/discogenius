@@ -29,6 +29,7 @@ import {
     type MusicBrainzReleaseGroupForMatching,
     type ProviderReleaseGroupMatch,
 } from "../metadata/provider-release-group-matcher.js";
+import { dropImitatingReleases } from "./matcher-replay-service.js";
 import { isByAnotherArtist, MIN_TRACKS_TO_COMPARE_LENGTHS } from "../metadata/derivative-release.js";
 import { ProviderArtistIdentityService, normalizeProviderArtist } from "../metadata/provider-artist-identity-service.js";
 import { streamingProviderManager } from "../providers/index.js";
@@ -2322,6 +2323,7 @@ export class RefreshArtistService {
         });
 
         await this.replayStaleTrackMatches(artistMbid);
+        if (artistMbid) await dropImitatingReleases(artistMbid);
 
         await this.refreshMissingAlbumReviews(artistMbid, options.forceUpdate === true);
         await this.precacheArtistMediaCovers(artistId, artistMbid);
