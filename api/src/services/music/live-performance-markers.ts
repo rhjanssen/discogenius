@@ -80,48 +80,38 @@ export function livePerformanceAudioSql(input: {
   return `(${parts.join(" OR ")})`;
 }
 
+/** A popular song is on hundreds of releases: this reads their tracks from one index. */
+const recordingOnAlbumSql = (recordingIdExpr: string, albumCondition: string) => `EXISTS (
+    SELECT 1
+    FROM Tracks _t
+    JOIN AlbumEditions _ar ON _ar.id = _t.album_edition_id
+    JOIN Albums _a ON _a.id = _ar.release_group_id
+    WHERE _t.recording_id = ${recordingIdExpr}
+      AND (${albumCondition})
+  )`;
+
+const NO_SECONDARY_TYPE_SQL = `_a.secondary_types IS NULL
+      OR TRIM(_a.secondary_types) = ''
+      OR _a.secondary_types = '[]'`;
+
+export const recordingOnLiveAlbumSql = (recordingIdExpr: string) => recordingOnAlbumSql(recordingIdExpr, `
+      LOWER(COALESCE(_a.secondary_types, '')) LIKE '%"live"%'
+      OR ${livePerformanceTitleSql("_a.title")}`);
+
+export const recordingOnNonLiveAlbumSql = (recordingIdExpr: string) => recordingOnAlbumSql(recordingIdExpr, `
+      ${NO_SECONDARY_TYPE_SQL}
+      OR LOWER(_a.secondary_types) NOT LIKE '%"live"%'`);
+
+export const recordingOnStudioAlbumSql = (recordingIdExpr: string) => recordingOnAlbumSql(recordingIdExpr, `
+      LOWER(COALESCE(_a.primary_type, '')) IN ('album', 'ep', 'single')
+      AND (${NO_SECONDARY_TYPE_SQL})`);
+
 /**
  * Recording appears on a live-marked album and on no non-live album.
  * Covers TV/session cuts that omit the word "live" but live only on BBC-style sets.
  */
-export function liveAlbumOnlyRecordingSql(
-  recordingIdExpr: string,
-  recordingMbidExpr: string,
-): string {
-  const onRecording = `(
-    _t.recording_id = ${recordingIdExpr}
-    OR (${recordingMbidExpr} IS NOT NULL AND _t.recording_mbid = ${recordingMbidExpr})
-  )`;
-  const liveAlbum = `(
-    LOWER(COALESCE(_a.secondary_types, '')) LIKE '%"live"%'
-    OR ${livePerformanceTitleSql("_a.title")}
-  )`;
-  const nonLiveAlbum = `(
-    _a.secondary_types IS NULL
-    OR TRIM(_a.secondary_types) = ''
-    OR _a.secondary_types = '[]'
-    OR LOWER(_a.secondary_types) NOT LIKE '%"live"%'
-  )`;
-  return `(
-    EXISTS (
-      SELECT 1
-      FROM Tracks _t
-      JOIN AlbumEditions _ar
-        ON _ar.id = _t.album_edition_id
-      JOIN Albums _a ON _a.mbid = _ar.release_group_mbid
-      WHERE ${onRecording}
-        AND ${liveAlbum}
-    )
-    AND NOT EXISTS (
-      SELECT 1
-      FROM Tracks _t
-      JOIN AlbumEditions _ar
-        ON _ar.id = _t.album_edition_id
-      JOIN Albums _a ON _a.mbid = _ar.release_group_mbid
-      WHERE ${onRecording}
-        AND ${nonLiveAlbum}
-    )
-  )`;
+export function liveAlbumOnlyRecordingSql(recordingIdExpr: string): string {
+  return `(${recordingOnLiveAlbumSql(recordingIdExpr)} AND NOT ${recordingOnNonLiveAlbumSql(recordingIdExpr)})`;
 }
 
 /**
@@ -130,11 +120,10 @@ export function liveAlbumOnlyRecordingSql(
 export function relatedAudioIsLiveSql(input: {
   trackTitleExpr: string;
   recordingIdExpr: string;
-  recordingMbidExpr: string;
 }): string {
   return `(
     ${livePerformanceTitleSql(input.trackTitleExpr)}
-    OR ${liveAlbumOnlyRecordingSql(input.recordingIdExpr, input.recordingMbidExpr)}
+    OR ${liveAlbumOnlyRecordingSql(input.recordingIdExpr)}
   )`;
 }
 
@@ -151,7 +140,6 @@ export function mainVideoMayFollowAudioRelationSql(input: {
   albumTitleExpr?: string;
   albumSecondaryExpr?: string;
   recordingIdExpr?: string;
-  recordingMbidExpr?: string;
 }): string {
   const audioIsLive = input.albumTitleExpr || input.albumSecondaryExpr
     ? livePerformanceAudioSql({
@@ -162,7 +150,6 @@ export function mainVideoMayFollowAudioRelationSql(input: {
     : relatedAudioIsLiveSql({
       trackTitleExpr: input.trackTitleExpr,
       recordingIdExpr: input.recordingIdExpr ?? "audio.id",
-      recordingMbidExpr: input.recordingMbidExpr ?? "audio.mbid",
     });
   return `(
     COALESCE(NULLIF(TRIM(${input.videoVariantExpr}), ''), 'video') NOT IN ('video', 'official')

@@ -421,6 +421,14 @@ test("the side files of a deleted album are read by folder, not from every folde
   for (const sql of reads) assert.match(explain(sql).join("\n"), /\(file_path>\? AND file_path<\?\)/);
 });
 
+test("whether a song is on a live album is read from one index of the tracks", async () => {
+  const { liveAlbumOnlyRecordingSql } = await import("../services/music/live-performance-markers.js");
+  const steps = explain(`SELECT ${liveAlbumOnlyRecordingSql("rec.id")} FROM Recordings rec WHERE rec.id = 1`)
+    .filter((step) => / _t /.test(step));
+  assert.equal(steps.length, 2);
+  for (const step of steps) assert.match(step, /COVERING INDEX idx_tracks_recording_release/);
+});
+
 test("the size of an artist on disk is added up without opening every file row", async () => {
   const statements = await captureStatements(() => ArtistStatisticsService.refreshAsync([artistId]));
   const sizes = [...statements].filter((sql) => /SUM\(COALESCE\(file_size/.test(sql));
