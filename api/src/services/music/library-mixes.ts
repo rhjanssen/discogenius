@@ -44,7 +44,7 @@ function artistsWithMusic(): Artist[] {
     SELECT artist.id, artist.mbid, artist.name, artist.images, artist.genres
     FROM ArtistMetadata artist
     WHERE artist.id IN (SELECT artist_metadata_id FROM LibraryArtists)
-      AND EXISTS (SELECT 1 FROM TrackFiles file WHERE file.artist_metadata_id = artist.id AND file.file_type = 'track')
+      AND EXISTS (SELECT 1 FROM TrackFiles file WHERE file.artist_metadata_id = artist.id AND (file.file_class = 'audio' OR file.file_type = 'track'))
   `).all() as Array<Omit<Artist, "genres"> & { genres: string | null }>;
   return rows.map((row) => ({ ...row, genres: parseJsonStringList(row.genres) }));
 }
