@@ -411,6 +411,16 @@ test("queueing an album looks for its waiting row by plan, not through the whole
   assert.match(explain(lookups[0]).join("\n"), /SEARCH plan [\s\S]*SEARCH queue USING INDEX idx_download_queue_plan/);
 });
 
+test("the side files of a deleted album are read by folder, not from every folder", async () => {
+  const { LibraryFilesService } = await import("../services/mediafiles/library-files.js");
+  const statements = await captureStatements(() => LibraryFilesService["releaseExtrasForDeletedTrackFiles"]({
+    deletedTrackFileIds: [], storedFilePaths: ["/library/music/Gone/Album/1.flac"], linkedExtras: [],
+  }));
+  const reads = [...statements].filter((sql) => /FROM (MetadataFiles|LyricFiles|ExtraFiles)/.test(sql));
+  assert.equal(reads.length, 3);
+  for (const sql of reads) assert.match(explain(sql).join("\n"), /\(file_path>\? AND file_path<\?\)/);
+});
+
 test("the size of an artist on disk is added up without opening every file row", async () => {
   const statements = await captureStatements(() => ArtistStatisticsService.refreshAsync([artistId]));
   const sizes = [...statements].filter((sql) => /SUM\(COALESCE\(file_size/.test(sql));

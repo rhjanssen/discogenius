@@ -8,6 +8,7 @@ import {
   emptyExtraDeletionResult,
   type ExtraDeletionResult,
   type LinkedExtraSnapshot,
+  selectFolderExtras,
 } from "../extras/files/extra-file-deletion.js";
 import { ExtraFileService, type ExtraFileTableName } from "../extras/files/extra-file-service.js";
 import {
@@ -247,62 +248,6 @@ function remainingSiblingTrackFilesOutsideGate(
     file_path: string;
   }>;
   return rows.filter((row) => storedDirectory(row.file_path) === normalizedDirectory);
-}
-
-/**
- * Folder-level extras (`track_file_id IS NULL`) in `normalizedDirectory`.
- * Uses `UNIQUE(file_path)` range seek + `idx_<table>_artist` (with `+track_file_id IS NULL`)
- * so SQLite never falls into the `idx_<table>_track_file (track_file_id IS NULL)` full scan.
- */
-function selectFolderExtrasOutsideGate(
-  table: ExtraFileTableName,
-  normalizedDirectory: string,
-  rawDirectories: readonly string[],
-  artistKeys: readonly string[],
-): ExtraDeleteRow[] {
-  const byId = new Map<number, ExtraDeleteRow>();
-  const rangeStmt = db.prepare(`
-    SELECT id, file_path, library_root, track_file_id
-    FROM ${table}
-    WHERE file_path >= ? AND file_path < ?
-  `);
-
-  for (const rawDir of rawDirectories) {
-    const trimmed = rawDir.replace(/[\\/]+$/, "");
-    if (!trimmed) continue;
-    const sep = trimmed.includes("\\") ? "\\" : "/";
-    const nextChar = String.fromCharCode(sep.charCodeAt(0) + 1);
-    for (const row of rangeStmt.all(`${trimmed}${sep}`, `${trimmed}${nextChar}`) as ExtraDeleteRow[]) {
-      if (row.track_file_id == null && storedDirectory(row.file_path) === normalizedDirectory) {
-        byId.set(row.id, row);
-      }
-    }
-    if (sep === "\\") {
-      const slashDir = trimmed.replaceAll("\\", "/");
-      for (const row of rangeStmt.all(`${slashDir}/`, `${slashDir}0`) as ExtraDeleteRow[]) {
-        if (row.track_file_id == null && storedDirectory(row.file_path) === normalizedDirectory) {
-          byId.set(row.id, row);
-        }
-      }
-    }
-  }
-
-  if (artistKeys.length > 0) {
-    const artistStmt = db.prepare(`
-      SELECT id, file_path, library_root, track_file_id
-      FROM ${table}
-      WHERE artist_id = ? AND +track_file_id IS NULL
-    `);
-    for (const artistKey of artistKeys) {
-      for (const row of artistStmt.all(artistKey) as ExtraDeleteRow[]) {
-        if (storedDirectory(row.file_path) === normalizedDirectory) {
-          byId.set(row.id, row);
-        }
-      }
-    }
-  }
-
-  return [...byId.values()];
 }
 
 type PlannedPhysicalExtra = ExtraCandidate & { resolvedPath: string };
@@ -659,7 +604,7 @@ async function deleteTrackFileRows(
 
         const mayRemovePhysicalFile = siblings.length === 0;
         for (const table of EXTRA_TABLES) {
-          for (const row of selectFolderExtrasOutsideGate(table, normalizedDir, [...rawDirs], artistKeyList)) {
+          for (const row of selectFolderExtras(table, normalizedDir, [...rawDirs], artistKeyList)) {
             const key = `${table}:${row.id}`;
             if (seenExtras.has(key)) continue;
             seenExtras.add(key);
