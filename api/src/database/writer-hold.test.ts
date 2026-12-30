@@ -111,17 +111,19 @@ test("changes that came in while a checkpoint waited are not copied with the mut
   try {
     await dbModule.withSqliteWriteGateAsyncForTests(async () => {
       write();
-      const written = walState().log;
       startWalMaintenance();
       const deadline = Date.now() + 15_000;
-      while (walState().checkpointed < written && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
+      while (!sqliteWriteMutexDiagnostics().waitingLabels.includes("wal:checkpoint")) {
+        assert.ok(Date.now() < deadline, "the checkpoint never asked for its turn");
+        await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      await new Promise((resolve) => setTimeout(resolve, 500));
       write();
     }, "test:rewrite");
     const deadline = Date.now() + 15_000;
-    while (fs.statSync(wal).size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    // A turn is counted when it ends, which is after the file has shrunk.
+    while ((fs.statSync(wal).size > 0 || sqliteWriteMutexDiagnostics().held) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     assert.equal(fs.statSync(wal).size, 0);
     assert.ok((checkpointStats()?.grants ?? 0) >= 2, "the first turn must be given up");
   } finally {
