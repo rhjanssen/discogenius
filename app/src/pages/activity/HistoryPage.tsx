@@ -1,10 +1,9 @@
 import { useBreakpoint } from "@/hooks/useBreakpoint";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
 import { useQueueHistoryFeed } from "@/hooks/useQueueHistoryFeed";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import FilterMenu from "@/components/FilterMenu";
-import { QueueListSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CoverThumb } from "@/components/ui/CoverThumb";
 import { useRef, useState } from "react";
@@ -185,7 +184,6 @@ function DownloadHistoryList({ filters }: { filters: QueueHistoryFilters }) {
         queueHistoryRefreshErrorMessage,
         refetch,
     } = useQueueHistoryFeed({ filters });
-    const showSkeleton = useDelayedVisible(isQueueHistoryInitialLoading);
     const styles = useActivityStyles();
     const desktopAutoLoad = useBreakpoint() === "expanded";
     const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -302,7 +300,7 @@ function DownloadHistoryList({ filters }: { filters: QueueHistoryFilters }) {
                     ) : null}
                 </div>
             ) : isQueueHistoryInitialLoading ? (
-                showSkeleton ? <QueueListSkeleton rows={6} /> : null
+                <PageLoading />
             ) : hasQueueHistoryRefreshError ? (
                 <ErrorState
                     title="History unavailable"

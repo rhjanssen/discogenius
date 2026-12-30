@@ -25,10 +25,9 @@ import { BackupRetentionSettings } from "@/components/settings/BackupRetentionSe
 import { AppTooltip } from "@/components/ui/AppTooltip";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
-import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { ignoreProgressTickEvents } from "@/hooks/useInfiniteFeed";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
@@ -40,8 +39,6 @@ const Delete24 = bundleIcon(Delete24Filled, Delete24Regular);
 const Save24 = bundleIcon(Save24Filled, Save24Regular);
 
 const QUERY_KEY = ["backups"];
-const BACKUP_COLUMNS_TEMPLATE = "minmax(0, 1fr) 84px 80px";
-
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalL, minWidth: 0 },
   card: {
@@ -71,7 +68,6 @@ export default function BackupsPage() {
   const [question, setQuestion] = useState<{ action: "restore" | "delete"; backup: BackupContract } | null>(null);
   const [busy, setBusy] = useState(false);
   const { data, isLoading, isError, error, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: () => api.getBackups() });
-  const showSkeleton = useDelayedVisible(isLoading);
   useDebouncedQueryInvalidation({
     queryKeys: [QUERY_KEY],
     globalEvents: ["command.added", "command.updated"],
@@ -172,17 +168,7 @@ export default function BackupsPage() {
         </MessageBar>
       ) : null}
       {isLoading ? (
-        showSkeleton ? (
-          <div className={styles.card}>
-            <DataGridSkeleton
-              columns={3}
-              rows={3}
-              columnTemplate={BACKUP_COLUMNS_TEMPLATE}
-              actionColumns={[2]}
-              actionsPerColumn={2}
-            />
-          </div>
-        ) : null
+        <PageLoading />
       ) : isError || !data ? (
         <ErrorState
           title="Backups unavailable"

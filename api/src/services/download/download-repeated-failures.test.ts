@@ -31,7 +31,8 @@ const { AppleMusicBackend } = await import("../providers/apple-music/apple-music
 const { YtDlpBackend } = await import("../providers/youtube-music/yt-dlp-backend.js");
 const {
   clearYouTubeMusicCredentials,
-  saveYouTubeMusicCredentials,
+  parseYouTubeMusicLogin,
+  saveYouTubeMusicLogin,
 } = await import("../providers/youtube-music/youtube-music-auth.js");
 const { DownloadMissingService } = await import("../music/download-missing-service.js");
 const { resolvePreferredVideoOffer } = await import("../music/video-offer-resolver.js");
@@ -344,7 +345,7 @@ test("age-restricted YouTube video is marked needs_cookies and skipped until You
     assert.deepEqual(listRankedVideoOffers(String(video.id)), []);
 
     // Once YouTube cookies are configured, it becomes eligible again
-    saveYouTubeMusicCredentials({ cookies: "SID=test-sid; HSID=test-hsid" });
+    saveYouTubeMusicLogin(parseYouTubeMusicLogin("SAPISID=test-secret"));
     assert.equal(resolvePreferredVideoOffer(String(video.id))?.providerId, "wIaaBuGNwNw");
     assert.equal(listRankedVideoOffers(String(video.id)).length, 1);
     const withCookies = await DownloadMissingService.queueMonitoredItems();

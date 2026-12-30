@@ -11,7 +11,8 @@ import { PlaylistCoverCollage } from "@/components/PlaylistArtwork";
 import { PlaylistTracks } from "@/components/PlaylistTracks";
 import { derivePlaylistCovers } from "@/utils/playlistCovers";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
-import { CardGridSkeleton, TrackListSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
+import { CardGridSkeleton } from "@/components/ui/CardGridSkeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useHorizontalScrollRestore } from "@/hooks/useHorizontalScrollRestore";
 import { useToast } from "@/hooks/useToast";
@@ -29,6 +30,8 @@ const POPULAR_TRACKS: PlaylistKey = { provider: "discogenius", category: "mix", 
 const TRACKS_SHOWN = 10;
 
 const useStyles = makeStyles({
+  // The height of the rows it stands for, so the shelves below stay where they are.
+  loadingTracks: { minHeight: `${TRACKS_SHOWN * 48}px` },
   page: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalXXL, minWidth: 0 },
   section: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalM, minWidth: 0 },
   muted: { color: tokens.colorNeutralForeground2 },
@@ -182,6 +185,7 @@ function PlaylistRow(props: RowProps<PlaylistContract>) {
 
 /** What everybody plays; left out when it cannot be read, as the page says so already. */
 function PopularTracks({ isEnabled, isLoading }: { isEnabled: boolean; isLoading: boolean }) {
+  const styles = useStyles();
   const navigate = useNavigate();
   const { data, isLoading: areTracksLoading } = useQuery({
     queryKey: ["playlists", POPULAR_TRACKS.provider, POPULAR_TRACKS.category, POPULAR_TRACKS.listId],
@@ -195,7 +199,7 @@ function PopularTracks({ isEnabled, isLoading }: { isEnabled: boolean; isLoading
       description="Most played this week on ListenBrainz."
       action={<Button appearance="subtle" onClick={() => navigate(getPlaylistPath(POPULAR_TRACKS))}>Show all</Button>}
     >
-      {data ? <PlaylistTracks playlist={data} limit={TRACKS_SHOWN} /> : <TrackListSkeleton rows={TRACKS_SHOWN} showCover showArtist actions={2} />}
+      {data ? <PlaylistTracks playlist={data} limit={TRACKS_SHOWN} /> : <PageLoading className={styles.loadingTracks} />}
     </Section>
   );
 }

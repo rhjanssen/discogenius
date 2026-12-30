@@ -29,9 +29,8 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { FailureNotice } from "@/components/ui/FailureNotice";
 import { CancelledStatusIcon, QueuedStatusIcon, SemanticStatusIcon } from "@/components/ui/SemanticStatusIcon";
-import { ActivityListSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
 import { activityFeedQueryKey, useActivityFeed } from "@/hooks/useActivityFeed";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { activityInFlightFeedQueryKey, useActivityInFlightFeed } from "@/hooks/useActivityInFlightFeed";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { systemTasksQueryKey } from "@/hooks/useSystemTasks";
@@ -452,8 +451,6 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
         && runningEntries.length === 0
         && queuedEntries.length === 0
         && historyEntries.length === 0;
-    // Shared delayed-loading policy: no skeleton flash for sub-second loads.
-    const showInitialSkeleton = useDelayedVisible(showInitialLoadingState);
     const hasActiveOrPendingEntries = runningEntries.length > 0 || queuedEntries.length > 0;
 
     return (
@@ -537,7 +534,7 @@ const CommandList = ({ children }: { children?: ReactNode }) => {
                                 ) : null}
                             </div>
                         ) : showInitialLoadingState ? (
-                            showInitialSkeleton ? <ActivityListSkeleton rows={6} /> : null
+                            <PageLoading />
                         ) : (
                             <EmptyState
                                 title={activityFilter === "all" ? "No commands have run yet" : "No matching commands"}

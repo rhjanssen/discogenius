@@ -4,9 +4,8 @@ import { History24Regular } from "@fluentui/react-icons";
 import type { FileHistoryEvent, FileHistoryItemContract } from "@contracts/history";
 import { DataGrid, useDataGridCellStyles, type DataGridColumn } from "@/components/DataGrid";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
-import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
 import { QualityBadge } from "@/components/ui/QualityBadge";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { ignoreProgressTickEvents, useInfiniteFeed } from "@/hooks/useInfiniteFeed";
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
 import { api } from "@/services/api";
@@ -53,7 +52,6 @@ export function FileHistoryList({ events }: { events: FileHistoryEvent[] }) {
         isLoading: feed.isFetchingNextPage,
         onLoadMore: async () => { await feed.fetchNextPage(); },
     });
-    const showSkeleton = useDelayedVisible(feed.isInitialLoading);
 
     const columns: DataGridColumn<FileHistoryItemContract>[] = [
         {
@@ -98,7 +96,7 @@ export function FileHistoryList({ events }: { events: FileHistoryEvent[] }) {
         },
     ];
 
-    if (feed.isInitialLoading) return showSkeleton ? <DataGridSkeleton /> : null;
+    if (feed.isInitialLoading) return <PageLoading />;
     if (feed.hasRefreshError && feed.items.length === 0) {
         return (
             <ErrorState

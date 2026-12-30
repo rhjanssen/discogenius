@@ -32,8 +32,7 @@ export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
   // Artist → album unmounts one claimant and mounts the next in the same
   // commit, so `claims` never renders as 0 there and the artist palette holds
   // until the album's is ready. Leaving for another page drops the artwork,
-  // so the next artwork page starts from the plain base, not a stale palette,
-  // and gives the accent back to the logo colour.
+  // so the next artwork page starts from the plain base, not a stale palette.
   // Only on a drop to 0: on mount this effect runs after the page's own claim.
   const previousClaimsRef = useRef(claims);
   useEffect(() => {
@@ -42,8 +41,7 @@ export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
     if (!released) return;
     setArtworkUrl(undefined);
     setHeroOverride(null);
-    setBrandKeyColor(null);
-  }, [claims, setBrandKeyColor]);
+  }, [claims]);
 
   const heldColorsRef = useRef<UltraBlurColors | null>(null);
   const colors = useMemo(() => {
@@ -55,6 +53,10 @@ export function UltraBlurProvider({ children }: UltraBlurProviderProps) {
     heldColorsRef.current = next;
     return next;
   }, [shownUrl, extractedColors, heroOverride, isLoading]);
+
+  // The accent comes from the same palette as the background, whoever chose it.
+  const accent = colors?.accent ?? null;
+  useEffect(() => setBrandKeyColor(accent), [accent, setBrandKeyColor]);
 
   const claimAmbience = useCallback(() => {
     setClaims((count) => count + 1);

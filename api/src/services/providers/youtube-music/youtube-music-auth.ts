@@ -5,11 +5,14 @@ import path from "node:path";
 import { CONFIG_DIR } from "../../config/config.js";
 import { invalidateYouTubeSessionCapabilities } from "./youtube-premium-probe.js";
 
-export interface YouTubeMusicCredentialsInput {
-  /** ytmusicapi browser headers: flat JSON, headers object, or a Copy as fetch / Copy as Node.js fetch paste. */
-  headers?: unknown;
-  /** Netscape cookies.txt content or a raw Cookie header. */
-  cookies?: unknown;
+interface YouTubeCookies {
+  netscape: string;
+  cookieHeader: string;
+}
+
+export interface YouTubeMusicLogin {
+  headers: Record<string, string>;
+  cookies: YouTubeCookies;
 }
 
 export interface YouTubeMusicCredentialState {
@@ -21,6 +24,7 @@ const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 const COOKIE_EXPIRY = "2147483647";
 const YOUTUBE_MUSIC_COOKIE_HOST = "music.youtube.com";
+const YOUTUBE_MUSIC_ORIGIN = `https://${YOUTUBE_MUSIC_COOKIE_HOST}`;
 const HTTP_ONLY_PREFIX = "#HttpOnly_";
 /** Prefer a full browser UA — a bare "Mozilla/5.0" stub is rejected by some YTM endpoints. */
 const DEFAULT_YOUTUBE_MUSIC_USER_AGENT =
@@ -101,7 +105,7 @@ function extractHeadersRecordFromObject(value: Record<string, unknown>): Record<
   if (looksLikeYouTubeApiResponseBody(value)) {
     throw new Error(
       "That JSON is a YouTube Music API response body, not request headers. "
-      + "In DevTools → Network, right-click a music.youtube.com/youtubei request → Copy → Copy as Node.js fetch.",
+      + "In DevTools → Network, right-click a music.youtube.com/youtubei request → Copy → Copy as fetch (Node.js).",
     );
   }
   const nested = value.headers;
@@ -196,7 +200,7 @@ function parseHeaders(input: unknown): Record<string, string> {
   return result;
 }
 
-function normalizeNetscapeCookies(content: string): { netscape: string; cookieHeader: string } {
+function normalizeNetscapeCookies(content: string): YouTubeCookies {
   const rows: string[] = [];
   const pairs: string[] = [];
   for (const line of content.split(/\r?\n/u)) {
@@ -258,7 +262,7 @@ function normalizeNetscapeCookies(content: string): { netscape: string; cookieHe
   };
 }
 
-function normalizeRawCookieHeader(content: string): { netscape: string; cookieHeader: string } {
+function normalizeRawCookieHeader(content: string): YouTubeCookies {
   const raw = content.replace(/^cookie\s*:\s*/iu, "").trim();
   if (/\r|\n|\t|\0/u.test(raw)) {
     throw new Error("A raw YouTube Music Cookie header must be on one line.");
@@ -285,26 +289,21 @@ function normalizeRawCookieHeader(content: string): { netscape: string; cookieHe
   };
 }
 
-export function normalizeYouTubeMusicCookies(input: unknown): { netscape: string; cookieHeader: string } | null {
-  const content = String(input ?? "").trim();
-  if (!content) return null;
+function isNetscapeCookies(content: string): boolean {
+  return content.startsWith("#") || /^\S+\t(?:TRUE|FALSE)\t/iu.test(content);
+}
+
+export function normalizeYouTubeMusicCookies(input: string): YouTubeCookies {
+  const content = input.trim();
   if (content.length > 2_000_000 || content.includes("\0")) {
     throw new Error("YouTube Music cookies are invalid or unexpectedly large.");
   }
-  if (/^#(?:\s*)Netscape HTTP Cookie File/iu.test(content)) {
-    return normalizeNetscapeCookies(content);
-  }
-  return normalizeRawCookieHeader(content);
+  return isNetscapeCookies(content) ? normalizeNetscapeCookies(content) : normalizeRawCookieHeader(content);
 }
 
 function findHeader(headers: Record<string, string>, name: string): string | undefined {
   const match = Object.keys(headers).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
   return match ? headers[match] : undefined;
-}
-
-function setHeader(headers: Record<string, string>, name: string, value: string): void {
-  const existing = Object.keys(headers).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
-  headers[existing || name] = value;
 }
 
 function atomicWrite(target: string, content: string): void {
@@ -320,73 +319,71 @@ function atomicWrite(target: string, content: string): void {
   }
 }
 
-export function saveYouTubeMusicCredentials(input: YouTubeMusicCredentialsInput): void {
+const SIGNED_IN_COOKIE = /(?:^|;\s*)(?:SAPISID|__Secure-3PAPISID)=/u;
+
+/**
+ * Read a login from what the user pasted: a copied request (fetch, header
+ * lines or JSON), a cookies.txt export or a Cookie header.
+ */
+export function parseYouTubeMusicLogin(input: unknown): YouTubeMusicLogin {
+  const paste = typeof input === "string" ? input.trim() : input;
+  if (!paste) throw new Error("Paste the copied request or the cookies of music.youtube.com.");
+
+  const isRequest = typeof paste !== "string"
+    || (!isNetscapeCookies(paste) && (/["']?headers["']?\s*:|^\{/iu.test(paste) || /[\r\n]/u.test(paste)));
+  const pasted = isRequest ? parseHeaders(paste) : {};
+  const cookieText = isRequest ? findHeader(pasted, "cookie") : String(paste);
+  if (!cookieText) {
+    throw new Error(
+      "That request has no cookies in it. Choose \"Copy as fetch (Node.js)\", not \"Copy as fetch\", or paste a cookies.txt export.",
+    );
+  }
+  const cookies = normalizeYouTubeMusicCookies(cookieText);
+  if (!SIGNED_IN_COOKIE.test(cookies.cookieHeader)) {
+    throw new Error("Those cookies are not from a signed-in session. Sign in at music.youtube.com and copy them again.");
+  }
+
+  const userAgent = findHeader(pasted, "user-agent");
+  return {
+    cookies,
+    headers: {
+      Accept: "*/*",
+      // ytmusicapi calculates its own hash from the cookies for every request. It
+      // only looks at this value to see that the login comes from a browser.
+      Authorization: findHeader(pasted, "authorization") ?? "SAPISIDHASH",
+      "Content-Type": "application/json",
+      Cookie: cookies.cookieHeader,
+      "User-Agent": !userAgent || userAgent === "Mozilla/5.0" ? DEFAULT_YOUTUBE_MUSIC_USER_AGENT : userAgent,
+      "X-Goog-AuthUser": findHeader(pasted, "x-goog-authuser") ?? "0",
+      "x-origin": YOUTUBE_MUSIC_ORIGIN,
+    },
+  };
+}
+
+/** Ask YouTube Music whether it accepts the login. Throws when it does not. */
+export async function verifyYouTubeMusicLogin(login: YouTubeMusicLogin, fetchImpl: typeof fetch = fetch): Promise<void> {
+  let signedIn: string | undefined;
+  try {
+    const response = await fetchImpl(`${YOUTUBE_MUSIC_ORIGIN}/`, {
+      headers: { Cookie: login.headers.Cookie, "User-Agent": login.headers["User-Agent"] },
+      signal: AbortSignal.timeout(20_000),
+    });
+    signedIn = /"LOGGED_IN":\s*(true|false)/u.exec(await response.text())?.[1];
+  } catch (error) {
+    throw new Error("Could not reach YouTube Music to check the login. Try again.", { cause: error });
+  }
+  if (signedIn === "true") return;
+  throw new Error(signedIn === "false"
+    ? "YouTube no longer accepts these cookies. Sign in again in a private window, copy them, and close that window at once."
+    : "YouTube Music did not say whether these cookies are signed in. Try again later.");
+}
+
+export function saveYouTubeMusicLogin(login: YouTubeMusicLogin): void {
   // The Premium entitlement is a property of the login, so a new login has to
   // re-probe it. Without this the cache would answer for the previous account.
   invalidateYouTubeSessionCapabilities();
-  const headerInputProvided = input.headers != null && String(input.headers).trim() !== "";
-  const headers = parseHeaders(input.headers);
-  const normalizedCookies = normalizeYouTubeMusicCookies(input.cookies);
-  const headerCookie = findHeader(headers, "cookie");
-  const cookies = normalizedCookies || (headerCookie ? normalizeRawCookieHeader(headerCookie) : null);
-
-  if (Object.keys(headers).length === 0 && !cookies) {
-    throw new Error("Provide YouTube Music browser headers, cookies, or both.");
-  }
-
-  if (headerInputProvided && Object.keys(headers).length === 0) {
-    throw new Error(
-      "Could not find usable auth headers in that paste. Use Copy as Node.js fetch on a youtubei request, not the Response body.",
-    );
-  }
-
-  if (headerInputProvided && !headerCookie && !normalizedCookies) {
-    throw new Error(
-      "The pasted headers are missing Cookie. Use Chrome's \"Copy as Node.js fetch\" "
-      + "(plain \"Copy as fetch\" often omits it), or paste a cookies.txt export in the cookies field.",
-    );
-  }
-
-  if (headerInputProvided && !findHeader(headers, "authorization")) {
-    throw new Error(
-      "The pasted headers are missing Authorization (SAPISIDHASH). "
-      + "Copy a logged-in music.youtube.com/youtubei request via Copy as Node.js fetch.",
-    );
-  }
-
-  if (cookies && (normalizedCookies || !headerCookie)) {
-    setHeader(headers, "Cookie", cookies.cookieHeader);
-  }
-  if (!findHeader(headers, "Accept")) {
-    setHeader(headers, "Accept", "*/*");
-  }
-  const existingUserAgent = findHeader(headers, "User-Agent")?.trim();
-  if (!existingUserAgent || existingUserAgent === "Mozilla/5.0") {
-    setHeader(headers, "User-Agent", DEFAULT_YOUTUBE_MUSIC_USER_AGENT);
-  }
-  if (!findHeader(headers, "x-origin") && !findHeader(headers, "Origin")) {
-    setHeader(headers, "x-origin", "https://music.youtube.com");
-  }
-  if (!findHeader(headers, "Content-Type")) {
-    setHeader(headers, "Content-Type", "application/json");
-  }
-  if (!findHeader(headers, "X-Goog-AuthUser")) {
-    setHeader(headers, "X-Goog-AuthUser", "0");
-  }
-
-  // Persist only the allowlisted auth headers, in ytmusicapi's expected shape.
-  const stored: Record<string, string> = {};
-  for (const canonical of [...new Set(Object.values(STORED_HEADER_CANONICAL))]) {
-    const value = findHeader(headers, canonical);
-    if (value) stored[canonical] = value;
-  }
-
-  atomicWrite(YOUTUBE_MUSIC_HEADERS_FILE, `${JSON.stringify(stored, null, 2)}\n`);
-  if (cookies) {
-    atomicWrite(YOUTUBE_MUSIC_COOKIES_FILE, cookies.netscape);
-  } else {
-    fs.rmSync(YOUTUBE_MUSIC_COOKIES_FILE, { force: true });
-  }
+  atomicWrite(YOUTUBE_MUSIC_HEADERS_FILE, `${JSON.stringify(login.headers, null, 2)}\n`);
+  atomicWrite(YOUTUBE_MUSIC_COOKIES_FILE, login.cookies.netscape);
 }
 
 /**
@@ -402,7 +399,7 @@ export async function withYouTubeMusicCookiesCopy<T>(
   const raw = fs.readFileSync(storedPath, "utf8");
   let cookies = raw;
   try {
-    cookies = normalizeYouTubeMusicCookies(raw)?.netscape ?? raw;
+    cookies = normalizeYouTubeMusicCookies(raw).netscape;
   } catch {
     // A hand-edited file goes to yt-dlp as it is, which names the bad line.
   }

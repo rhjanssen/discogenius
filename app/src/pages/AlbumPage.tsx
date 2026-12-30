@@ -50,7 +50,7 @@ import {
 } from "@/utils/acquisitionPlanCoverage";
 import { ArtistPersona } from "@/components/ui/ArtistPersona";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
-import { DetailPageSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
 import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock";
 import { TrackInfoDialog, type TrackFileInfo } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
@@ -67,13 +67,12 @@ import { useMonitoring } from "@/hooks/useMonitoring";
 import { useAlbumDownload } from "@/hooks/useAlbumDownload";
 import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import { useToast } from "@/hooks/useToast";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useHorizontalScrollRestore } from "@/hooks/useHorizontalScrollRestore";
 import { useQueuedAction } from "@/hooks/useQueuedAction";
 import { parseWimpLinks } from "@/utils/wimpLinks";
 import { formatDdMonthYyyy, formatMetadataAttribution } from "@/utils/date";
 import { dispatchLibraryUpdated } from "@/utils/appEvents";
-import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
+import { useArtworkAmbience } from "@/hooks/useArtworkAmbience";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { getAlbumRouteTrackTarget } from "@/utils/albumNavigation";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
@@ -467,15 +466,7 @@ const AlbumPage = () => {
   const albumArtworkUrl = album
     ? (albumCanonicalArtworkUrl && !coverImageFailed ? albumCanonicalArtworkUrl : null)
     : undefined;
-  useArtworkBrandColor({
-    artworkUrl: albumArtworkUrl,
-    brandKeyColor: album?.vibrant_color ?? null,
-    // MusicBrainz-canonical albums have no provider vibrant_color, so derive
-    // the accent from the cover like the artist/video pages do — otherwise
-    // brand-driven UI (seekbar, buttons) stays on the default orange while
-    // UltraBlur already shows the artwork tint.
-    deriveBrandFromArtwork: true,
-  });
+  useArtworkAmbience(albumArtworkUrl);
   const { heroProps: ultraBlurHeroProps } = useUltraBlurHero(albumArtworkUrl);
 
   useEffect(() => {
@@ -1112,28 +1103,9 @@ const AlbumPage = () => {
   );
 
   /** Open track info dialog */
-  const showIngestSkeleton = Boolean(activity?.scanning) && tracks.length === 0;
-  // Full-page skeleton only for /page (header + tracks). Release availability
-  // is a deferred secondary query (7da677f) — do not hold the page for it;
-  // Releases just appear when ready. Delayed gate skips flash on cache hits.
-  const showPageSkeleton = useDelayedVisible(loading);
-
-  if (loading && !showPageSkeleton && !showIngestSkeleton) {
-    return null;
-  }
-
-  if (loading || showIngestSkeleton) {
-    return (
-      <DetailPageSkeleton
-        artShape="rounded"
-        content="tracks"
-        info="metadata"
-        rows={8}
-        className={styles.container}
-        actionWidths={["104px", "82px", "110px", "88px", "72px"]}
-        label={showIngestSkeleton ? "Syncing album tracks from MusicBrainz..." : "Loading album details..."}
-      />
-    );
+  const isIngesting = Boolean(activity?.scanning) && tracks.length === 0;
+  if (loading || isIngesting) {
+    return <PageLoading label={isIngesting ? "Getting the tracks from MusicBrainz…" : undefined} />;
   }
 
   if (isNotFoundError(error) || (!error && !album)) {

@@ -41,7 +41,6 @@ import {
 } from "@fluentui/react-icons";
 import { Link } from "react-router-dom";
 import { formatTrackPosition, isMultiVolumeTrackList } from "@/utils/trackPosition";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useQueue } from "@/hooks/useQueue";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import type { QueueItemContract as QueueItem } from "@contracts/status";
@@ -52,7 +51,7 @@ import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { FailureNotice } from "@/components/ui/FailureNotice";
-import { QueueListSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { queueProviderOffers } from "@/utils/queueProviderOffers";
 import { dispatchActivityRefresh } from "@/utils/appEvents";
@@ -1090,15 +1089,8 @@ const QueueList = () => {
 
     const hasQueueRows = groupedDownloads.length > 0;
     const isInitialLoading = loading && !hasQueueRows;
-    // Shared delayed-loading policy: no skeleton flash for sub-second loads.
-    const showInitialSkeleton = useDelayedVisible(isInitialLoading);
 
-    if (isInitialLoading) {
-        if (!showInitialSkeleton) {
-            return <div className={styles.tabSection} />;
-        }
-        return <QueueListSkeleton rows={6} />;
-    }
+    if (isInitialLoading) return <PageLoading />;
 
     return (
         <div className={styles.tabSection}>

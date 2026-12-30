@@ -52,7 +52,6 @@ import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import type { TrackListItem } from "@/types/track-list";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
 import { useToast } from "@/hooks/useToast";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import {
   useHorizontalScrollRestore,
   useHorizontalScrollRestoreGroup,
@@ -60,7 +59,7 @@ import {
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import { readArtistViewMode, writeArtistViewMode, type ArtistViewMode } from "@/utils/artistViewMode";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
-import { DetailPageSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
 import { CompletionProgressPill } from "@/components/ui/CompletionProgressPill";
 import { artistCompletion } from "@/utils/artistDisplay";
 import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock";
@@ -68,14 +67,13 @@ import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
 import { CardCarousel, CardGrid } from "@/components/cards/CardCollection";
 import { MediaCard } from "@/components/cards/MediaCard";
-import { useGridStyles } from "@/components/cards/cardStyles";
 import FilterMenu from "@/components/FilterMenu";
 import { libraryTypeFilterGroup, statusFilterGroups } from "@/components/library/libraryFilterGroups";
 import { StatusFilters, defaultStatusFilters, matchesStatusFilters } from "@/utils/statusFilters";
 import { parseWimpLinks } from "@/utils/wimpLinks";
 import { formatMetadataAttribution } from "@/utils/date";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
-import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
+import { useArtworkAmbience } from "@/hooks/useArtworkAmbience";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { getAlbumPath, navigateToAlbumTrack } from "@/utils/albumNavigation";
 import { navigateToVideo } from "@/utils/videoNavigation";
@@ -227,7 +225,6 @@ function readArtistFilterPrefs(artistId: string | undefined): ArtistPageFilterPr
 
 const ArtistPage = () => {
   const styles = useStyles();
-  const gridStyles = useGridStyles();
   const detailActionButtonClass = useDetailActionButtonClass();
   const { artistId } = useParams<{ artistId: string }>();
   const navigate = useNavigate();
@@ -388,10 +385,7 @@ const ArtistPage = () => {
       }) || null)
     : undefined;
   const [artistPictureFailed, setArtistPictureFailed] = useState(false);
-  useArtworkBrandColor({
-    artworkUrl: artistPictureFailed ? null : artistPictureUrl,
-    deriveBrandFromArtwork: true,
-  });
+  useArtworkAmbience(artistPictureFailed ? null : artistPictureUrl);
   const { heroProps: ultraBlurHeroProps } = useUltraBlurHero(
     artistPictureFailed ? null : artistPictureUrl,
   );
@@ -989,29 +983,9 @@ const ArtistPage = () => {
   // completed its first library scan. Keep the blocking skeleton only until
   // the identity response arrives; the normal page can then expose the busy
   // state on its actions while section queries continue in the background.
-  const showIngestSkeleton = Boolean(activity?.scanning) && !pageData?.artist;
-  // Shared delayed-loading policy: sub-second cached loads render blank
-  // instead of flashing the full-page skeleton. Ingest syncs are known-long
-  // waits, so they keep an immediate skeleton.
-  const showPageSkeleton = useDelayedVisible(pageLoading);
-
-  if (pageLoading && !showPageSkeleton && !showIngestSkeleton) {
-    return null;
-  }
-
-  if (pageLoading || showIngestSkeleton) {
-    return (
-      <DetailPageSkeleton
-        artShape="circle"
-        content="cards"
-        info="bio"
-        cards={6}
-        className={styles.container}
-        cardsClassName={gridStyles.grid}
-        actionWidths={["112px", "142px", "92px", "154px", "88px", "72px"]}
-        label={showIngestSkeleton ? "Syncing artist details from MusicBrainz..." : "Loading artist details..."}
-      />
-    );
+  const isIngesting = Boolean(activity?.scanning) && !pageData?.artist;
+  if (pageLoading || isIngesting) {
+    return <PageLoading label={isIngesting ? "Getting the artist from MusicBrainz…" : undefined} />;
   }
 
   if (isNotFoundError(pageError)) {

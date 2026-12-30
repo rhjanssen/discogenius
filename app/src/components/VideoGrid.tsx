@@ -14,7 +14,7 @@ import {
 import { CardGrid } from "@/components/cards/CardCollection";
 import { MediaCard } from "@/components/cards/MediaCard";
 import { mediaCoverProxySrc } from "@/utils/artwork";
-import { CardGridSkeleton } from "@/components/ui/LoadingSkeletons";
+import { CardGridSkeleton } from "@/components/ui/CardGridSkeleton";
 import { DownloadedBadge } from "@/components/ui/StatusBadges";
 import { formatDurationSeconds } from "@/utils/format";
 
@@ -117,7 +117,7 @@ const VideoGrid = ({ videos, loading, onToggleMonitor, onDownload, onOpenVideo, 
   if (loading) {
     return (
       <div className={styles.container}>
-        <CardGridSkeleton cards={6} thumbnailAspect="video" />
+        <CardGridSkeleton cards={6} isWide />
       </div>
     );
   }

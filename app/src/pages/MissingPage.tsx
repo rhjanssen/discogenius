@@ -9,10 +9,9 @@ import { AppTooltip } from "@/components/ui/AppTooltip";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { CoverThumb } from "@/components/ui/CoverThumb";
-import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
 import { PageHeader } from "@/components/ui/PageHeader";
 import FilterMenu from "@/components/FilterMenu";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { ignoreProgressTickEvents, useInfiniteFeed } from "@/hooks/useInfiniteFeed";
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
 import { useNoServiceConnected } from "@/hooks/useNoServiceConnected";
@@ -100,7 +99,6 @@ export default function MissingPage() {
   });
   // After a filter change the feed still holds the albums of the other filter.
   const isLoading = feed.isInitialLoading || feed.isPlaceholderData;
-  const showSkeleton = useDelayedVisible(isLoading);
 
   const start = async (key: number | "all", title: string, run: () => Promise<unknown>) => {
     setBusy((current) => new Set(current).add(key));
@@ -237,7 +235,7 @@ export default function MissingPage() {
       />
       <NoServiceNotice />
       {isLoading ? (
-        showSkeleton ? <DataGridSkeleton /> : null
+        <PageLoading />
       ) : feed.hasRefreshError && feed.items.length === 0 ? (
         <ErrorState
           title="Missing albums unavailable"

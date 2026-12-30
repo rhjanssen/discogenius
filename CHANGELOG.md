@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.66.0] - 2026-12-30
+
+### Added
+
+- Connecting YouTube Music takes one paste: a copied request, a cookies.txt export or a Cookie
+  header. Discogenius asks YouTube whether it accepts the login, and saves it only then.
+
+### Changed
+
+- Pages, lists and tables show a spinner that says what they wait for, in place of drawn
+  placeholders that did not look like the page. Cover grids keep their placeholders.
+- On the connect page the panel scrolls by itself and the logo stays in view. An error shows
+  once, next to the field.
+- The navigation pane has the standard Fluent width.
+
+### Fixed
+
+- The accent colour follows the song that plays, as the background already did. It stayed on
+  the default colour on every page without artwork of its own.
+
 ## [2.65.2] - 2026-12-30
 
 The changes of 2.65.1, for which no Docker image was published: a test of the release

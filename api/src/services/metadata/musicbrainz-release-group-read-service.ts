@@ -518,7 +518,6 @@ export function normalizeMusicBrainzReleaseGroupAlbum(
         cover: coverUrl,
         cover_art_url: coverUrl,
         provider_cover_id: providerCoverUrl,
-        vibrant_color: null,
         release_date: releaseGroup.first_release_date || null,
         type: primaryType === "EP" || primaryType === "SINGLE" ? primaryType : "ALBUM",
         album_type: primaryType === "EP" || primaryType === "SINGLE" ? primaryType : "ALBUM",

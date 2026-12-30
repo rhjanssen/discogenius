@@ -13,7 +13,7 @@ import AppBootstrapGate from "@/components/AppBootstrapGate";
 import Layout from "@/components/Layout";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import PageErrorBoundary from "@/components/PageErrorBoundary";
-import RouteLoadingFallback from "@/components/loading/RouteLoadingFallback";
+import { PageLoading } from "@/components/loading/PageLoading";
 
 // Lazy-loaded pages for code splitting
 const Auth = lazyWithRetry(() => import("@/pages/Auth"));
@@ -45,8 +45,6 @@ const queryClient = new QueryClient({
   },
 });
 
-const PageFallback = () => <RouteLoadingFallback />;
-
 const SuspendedPage = ({
   children,
   pageName,
@@ -54,7 +52,7 @@ const SuspendedPage = ({
   children: ReactNode;
   pageName?: string;
 }) => (
-  <Suspense fallback={<PageFallback />}>
+  <Suspense fallback={<PageLoading />}>
     {pageName ? (
       <PageErrorBoundary pageName={pageName}>{children}</PageErrorBoundary>
     ) : (

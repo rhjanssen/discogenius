@@ -10,7 +10,6 @@ import {
     Text,
     tokens,
 } from "@fluentui/react-components";
-import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useWindowListVirtualizer } from "@/hooks/useWindowListVirtualizer";
 import { materialTokens } from "@/theme/theme";
@@ -51,7 +50,6 @@ export interface DataGridProps<T = any> {
     items: T[];
     getRowKey?: (item: T) => string | number;
     onRowClick?: (item: T) => void;
-    loading?: boolean;
     emptyContent?: React.ReactNode;
     className?: string;
     /** Accessible name for the grid, for example "Track list". */
@@ -283,7 +281,6 @@ function DataGridInner<T>(
         items,
         getRowKey,
         onRowClick,
-        loading,
         emptyContent,
         className,
         ariaLabel,
@@ -363,7 +360,7 @@ function DataGridInner<T>(
         listRef: rootRef,
         count: items?.length ?? 0,
         estimateSize: compact ? 48 : 64,
-        enabled: virtualized && !loading && (items?.length ?? 0) > 0,
+        enabled: virtualized && (items?.length ?? 0) > 0,
     });
     const lastToggledRowIdRef = useRef<string | number | null>(null);
     const pendingRangeSelectionRef = useRef(false);
@@ -600,19 +597,6 @@ function DataGridInner<T>(
             <React.Fragment key={rowId}>{content}</React.Fragment>
         );
     };
-
-    if (loading) {
-        return (
-            <div className={mergeClasses(styles.root, className)}>
-                <DataGridSkeleton
-                    columns={Math.max(visibleColumns.length + (selection ? 1 : 0), 3)}
-                    rows={8}
-                    columnTemplate={gridTemplate}
-                    compact={Boolean(compact)}
-                />
-            </div>
-        );
-    }
 
     if (!items || items.length === 0) {
         return (

@@ -50,6 +50,9 @@ const WeatherSunny24 = bundleIcon(WeatherSunny24Filled, WeatherSunny24Regular);
 const DesktopMac24 = bundleIcon(DesktopMac24Filled, DesktopMac24Regular);
 const logo = "/assets/images/logo.png";
 
+/** Room for the logo and the panel next to each other. In a smaller window the whole page scrolls. */
+const twoPanes = '@media (min-width: 981px) and (min-height: 560px)';
+
 const useStyles = makeStyles({
   container: {
     // The app shell clips its content area, so this page scrolls by itself.
@@ -67,6 +70,13 @@ const useStyles = makeStyles({
     padding: `clamp(${tokens.spacingVerticalL}, 5vw, 72px)`,
     position: 'relative',
     zIndex: 1,
+    // Two panes: the panel scrolls by itself and the logo stays in view.
+    [twoPanes]: {
+      alignItems: 'stretch',
+      overflowY: 'hidden',
+      // Clear of the theme buttons.
+      paddingBlock: '56px 0',
+    },
   },
   themeToggle: {
     position: 'absolute',
@@ -131,6 +141,10 @@ const useStyles = makeStyles({
     gridTemplateColumns: 'minmax(0, 1fr) minmax(360px, 520px)',
     gap: `clamp(${tokens.spacingHorizontalXXL}, 7vw, 120px)`,
     alignItems: 'center',
+    [twoPanes]: {
+      height: '100%',
+      gridTemplateRows: 'minmax(0, 1fr)',
+    },
     '@media (max-width: 980px)': {
       gridTemplateColumns: '1fr',
       gap: tokens.spacingVerticalXXL,
@@ -179,6 +193,13 @@ const useStyles = makeStyles({
     display: 'flex',
     justifyContent: 'center',
     padding: `${tokens.spacingVerticalL} 0`,
+    [twoPanes]: {
+      height: '100%',
+      boxSizing: 'border-box',
+      alignItems: 'safe center',
+      overflowY: 'auto',
+      paddingBlock: tokens.spacingVerticalL,
+    },
   },
   stateHeader: {
     marginBottom: tokens.spacingVerticalL,
@@ -332,21 +353,6 @@ const useStyles = makeStyles({
     alignItems: 'center',
     gap: tokens.spacingHorizontalS,
     flexWrap: 'wrap',
-  },
-  setupNotes: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXS,
-    padding: tokens.spacingVerticalM,
-    ...cardSecondarySurfaceStyles,
-    color: tokens.colorNeutralForeground2,
-    textAlign: 'left',
-  },
-  setupNotesList: {
-    margin: 0,
-    paddingLeft: tokens.spacingHorizontalXL,
-    display: 'grid',
-    gap: tokens.spacingVerticalXS,
   },
   twoFactorForm: {
     display: 'flex',
@@ -845,11 +851,6 @@ const Auth = () => {
         title: "TIDAL connection failed",
         description: error.message || "Could not start TIDAL authorization.",
       });
-      toast({
-        title: "Connection Failed",
-        description: error.message,
-        variant: "destructive",
-      });
     }
   };
 
@@ -1033,16 +1034,6 @@ const Auth = () => {
     } catch (error: any) {
       const message = error?.message || `Could not save ${selectedProvider.name} credentials.`;
       setCredentialError(message);
-      setAuthNotice({
-        tone: "error",
-        title: `${selectedProvider.name} connection failed`,
-        description: message,
-      });
-      toast({
-        title: `${selectedProvider.name} connection failed`,
-        description: message,
-        variant: "destructive",
-      });
     } finally {
       setSavingCredentials(false);
     }
@@ -1105,16 +1096,6 @@ const Auth = () => {
     } catch (error: any) {
       const message = error?.message || "Could not save Apple Music credentials.";
       setCredentialError(message);
-      setAuthNotice({
-        tone: "error",
-        title: "Apple Music connection failed",
-        description: message,
-      });
-      toast({
-        title: "Apple Music connection failed",
-        description: message,
-        variant: "destructive",
-      });
     } finally {
       setSavingCredentials(false);
     }
@@ -1145,11 +1126,6 @@ const Auth = () => {
   const selectedCredentialFields = selectedProvider?.manifest?.auth.credentialFields ?? [];
   const selectedSetupInstructions = selectedProvider?.manifest?.auth.setupInstructions ?? [];
   const selectedSetupIntro = selectedProvider?.manifest?.auth.setupIntro?.trim() || null;
-  const selectedSetupNotes = [...new Set(
-    (selectedProvider?.manifest?.downloadBackends ?? []).flatMap((backend) => (
-      backend.setupNote ? [backend.setupNote] : []
-    )),
-  )];
 
   const authNoticeBanner = authNotice ? (
     <MessageBar intent={authNotice.tone} layout="multiline" data-testid="provider-auth-notice">
@@ -1391,15 +1367,6 @@ const Auth = () => {
                               <li key={step}>{step}</li>
                             ))}
                           </ol>
-                        </div>
-                      ) : null}
-
-                      {selectedSetupNotes.length > 0 ? (
-                        <div className={styles.setupNotes}>
-                          <Text weight="semibold" size={200}>Setup requirements</Text>
-                          <ul className={styles.setupNotesList}>
-                            {selectedSetupNotes.map((note) => <li key={note}><Text size={200}>{note}</Text></li>)}
-                          </ul>
                         </div>
                       ) : null}
 
