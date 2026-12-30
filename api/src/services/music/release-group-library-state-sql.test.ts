@@ -26,9 +26,8 @@ test("headline quality is a per-plan expression for the outer page rows", () => 
   assert.match(sql, /headline_track\.plan_id = stereo\.selected_plan_id/);
 });
 
-test("library list wanted groups are monitored LibraryAlbums, not curation overlay", () => {
+test("library list wanted groups are monitored LibraryAlbums", () => {
   assert.match(CURATED_LIBRARY_RELEASE_GROUPS_SQL, /FROM LibraryAlbums/);
   assert.match(CURATED_LIBRARY_RELEASE_GROUPS_SQL, /Libraries library/);
-  assert.doesNotMatch(CURATED_LIBRARY_RELEASE_GROUPS_SQL, /ArtistReleaseGroupCuration/);
   assert.equal(pagedReleaseGroupIdsSql("?, ?"), "SELECT id FROM Albums WHERE id IN (?, ?)");
 });

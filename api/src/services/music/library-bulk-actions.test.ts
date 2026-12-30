@@ -61,7 +61,6 @@ beforeEach(() => {
     db.prepare("DELETE FROM AlbumEditions").run();
     db.prepare("DELETE FROM AlbumArtists").run();
     db.prepare("DELETE FROM ArtistReleaseGroups").run();
-    db.prepare("DELETE FROM ArtistReleaseGroupCuration").run();
     db.prepare("DELETE FROM Albums").run();
     db.prepare("DELETE FROM LibraryArtists").run();
     db.prepare("DELETE FROM ArtistMetadata").run();

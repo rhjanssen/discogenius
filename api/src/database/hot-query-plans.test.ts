@@ -95,7 +95,6 @@ const KNOWN_FULL_SCANS: Array<{ path: string; table: string; sql: RegExp; why: s
   ...([
     ["start", "LibraryVideos", "Libraries"],
     ["start", "LibraryUserExclusions", "Libraries"],
-    ["refresh", "ArtistReleaseGroupCuration", "Albums"],
     ["refresh", "LibraryCurationOutcomes", "Albums"],
     ["refresh", "LibraryUserExclusions", "AlbumEditions"],
   ] as const).map(([path, table, parent]) => ({

@@ -37,12 +37,13 @@ function dropTriggers(db: Database.Database, prefix: string): void {
   for (const name of names) db.exec(`DROP TRIGGER "${name}"`);
 }
 
-/** Nothing ever read this copy of the album list. Its triggers sit on tables that stay, so they go too. */
-export function dropAlbumLibraryProjection(db: Database.Database): void {
+/** Nothing reads these. The triggers of the album list sit on tables that stay, so they go too. */
+export function dropUnusedTables(db: Database.Database): void {
   dropTriggers(db, "trg_album_library_");
   db.exec(`
     DROP TABLE IF EXISTS AlbumLibraryIndex;
     DROP TABLE IF EXISTS AlbumLibraryProjectionState;
+    DROP TABLE IF EXISTS ArtistReleaseGroupCuration;
   `);
 }
 

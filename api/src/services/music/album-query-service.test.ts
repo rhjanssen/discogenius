@@ -30,7 +30,6 @@ beforeEach(() => {
   db.prepare("DELETE FROM LibraryAlbums").run();
   db.prepare("DELETE FROM ProviderEditionMatches").run();
   db.prepare("DELETE FROM ProviderItems").run();
-  db.prepare("DELETE FROM ArtistReleaseGroupCuration").run();
   db.prepare("DELETE FROM Tracks").run();
   db.prepare("DELETE FROM Recordings").run();
   db.prepare("DELETE FROM AlbumEditions").run();
@@ -64,12 +63,6 @@ function seedAlbum(options: {
     VALUES (?, ?, ?, 'Album', '2026-01-01')
     RETURNING id
   `).get(options.mbid, artistMbid, options.title) as { id: number };
-
-  db.prepare(`
-    INSERT INTO ArtistReleaseGroupCuration (
-      source_artist_mbid, release_group_id, release_group_mbid, included
-    ) VALUES (?, ?, ?, 1)
-  `).run(artistMbid, album.id, options.mbid);
 
   const release = db.prepare(`
     INSERT INTO AlbumEditions (
@@ -353,26 +346,6 @@ test("album list carries selected provider permalinks through the indexed detail
     result.items[0]?.stereo_provider_url,
     "https://example.test/soundcloud/albums/linked-album-stereo",
   );
-});
-
-test("album list stays populated when ArtistReleaseGroupCuration is empty", () => {
-  seedAlbum({
-    mbid: "no-curation-album",
-    title: "No Curation",
-    stereoProvider: "tidal",
-    stereoQuality: "HIRES_LOSSLESS",
-    spatialProvider: "apple-music",
-    spatialQuality: "DOLBY_ATMOS",
-  });
-  dbModule.db.prepare("DELETE FROM ArtistReleaseGroupCuration").run();
-
-  const result = lists.listAlbums({
-    limit: 20,
-    offset: 0,
-  });
-
-  assert.equal(result.items.length, 1);
-  assert.equal(result.items[0]?.id, "no-curation-album");
 });
 
 test("provider and quality filters must be satisfied by the same selected library", () => {
