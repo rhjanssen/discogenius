@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- After an import, the check for files that are already there and the clean-up of
+  unmonitored files read one album or artist. They read the whole library before,
+  which took over a minute each on a busy hard disk.
+- YouTube downloads pause between tracks, with yt-dlp's own preset against rate
+  limits. Without a pause YouTube sooner asks for a bot check, and that stops all
+  its downloads for hours.
+
 ## [2.64.0] - 2026-12-30
 
 ### Changed

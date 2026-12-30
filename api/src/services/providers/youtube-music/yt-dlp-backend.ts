@@ -279,6 +279,9 @@ export class YtDlpBackend implements DownloadBackend {
       // YouTube 403s IPv6 and music.youtube.com player requests from Docker
       // more often than www.youtube.com over IPv4.
       "--force-ipv4",
+      // yt-dlp's own pauses against rate limits. Without them YouTube soon asks
+      // for a bot check, which stops all its downloads for hours.
+      "--preset-alias", "sleep",
       "--retries", "5",
       "--fragment-retries", "5",
       "--no-color",

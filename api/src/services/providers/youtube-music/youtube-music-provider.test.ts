@@ -637,6 +637,7 @@ test("yt-dlp arguments use provider-ID filenames and select audio/video formats 
   };
   const audioArgs = backend.buildArgs(audioRequest);
   assert.equal(audioArgs[audioArgs.indexOf("--js-runtimes") + 1], "node");
+  assert.equal(audioArgs[audioArgs.indexOf("--preset-alias") + 1], "sleep");
   assert.ok(audioArgs.includes("--extract-audio"));
   // `best` means "do not re-encode". YouTube serves AAC *or* Opus and the tier
   // does not decide which, so forcing Opus decoded AAC and re-encoded it — a
