@@ -338,6 +338,19 @@ test("an album that is partly lossy is fetched per track, each in its own qualit
   assert.deepEqual(plan?.tracks.map((track) => track.sourceQuality), ["lossless", "lossy"]);
 });
 
+test("a wholly lossless album comes before a mostly lossy one with a few better songs", () => {
+  const album = (provider: string, id: number, qualities: NormalizedAudioQuality[]) =>
+    source(id, "exact", qualities.map((quality, index) => [index + 1, quality]), { provider });
+  const chosen = (first: NormalizedAudioQuality[]) => enumerateAcquisitionPlans({
+    orderedTrackIds: [1, 2, 3, 4],
+    profile: maxWithLossy,
+    providerPriority: ["tidal", "deezer"],
+    sources: [album("tidal", 10, first), album("deezer", 20, ["lossless", "lossless", "lossless", "lossless"])],
+  })[0].provider;
+  assert.equal(chosen(["hires-lossless", "lossy", "lossy", "lossy"]), "deezer");
+  assert.equal(chosen(["hires-lossless", "hires-lossless", "hires-lossless", "lossy"]), "tidal");
+});
+
 test("source superset uses track mode and leaves extras unassigned", () => {
   const superset = source(
     40,

@@ -113,11 +113,16 @@ test("a signed-in Deezer names the best format it holds of each track", async ()
   saveDeezerCredentials({ arl: "test-arl-cookie-value-1234567890" });
   try {
     assert.deepEqual(await qualities(), [["FLAC", ["FLAC"]], ["MP3_128", ["MP3_128"]]]);
+    assert.deepEqual(
+      [...await provider.getAlbumTrackQualities("658386461") ?? []],
+      [["3103033041", "FLAC"], ["3103033042", "MP3_128"]],
+    );
     saveDeezerCredentials({ arl: "another-arl-cookie-value-1234567890" });
     await qualities();
     assert.match(sentHeaders, /another-arl-cookie-value/, "a new login is used at once");
     const unreachable = new DeezerProvider(fixtureFetch, async () => { throw new Error("offline"); });
     assert.equal((await unreachable.getAlbumTracks("658386461")).length, 2, "the track list does not depend on it");
+    assert.equal(await unreachable.getAlbumTrackQualities("658386461"), null);
   } finally {
     clearDeezerCredentials();
   }

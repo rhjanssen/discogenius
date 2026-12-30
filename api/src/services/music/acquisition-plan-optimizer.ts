@@ -418,14 +418,17 @@ export function planExplicitPreferenceRank(
  *
  * Gap fill (Option B) is **not** nested plans: one AcquisitionPlan may assign
  * lower-quality variants only to holes; band reflects the best tier reached.
+ * A plan of mostly lossy songs is no such gap fill: it ranks as lossy, or one
+ * hi-res song would put it before a wholly lossless album.
  */
 export function planQualityRank(
   profile: AcquisitionQualityProfile,
   plan: Pick<OptimizedAcquisitionPlan, "qualityTier" | "tracks">,
 ): number {
-  const tier = plan.tracks.length > 0
-    ? achievedTier(plan.tracks, profile.cutoff, profile)
-    : (plan.qualityTier as NormalizedAudioQuality);
+  const lossyTracks = plan.tracks.filter((track) => track.sourceQuality === "lossy").length;
+  let tier = plan.qualityTier;
+  if (lossyTracks * 2 > plan.tracks.length) tier = "lossy";
+  else if (plan.tracks.length > 0) tier = achievedTier(plan.tracks, profile.cutoff, profile);
   let rank = qualityRank(profile, tier);
   const cutoff = qualityRank(profile, profile.cutoff);
   // Collapse everything better than the preferred maximum into one band.

@@ -1421,7 +1421,9 @@ export class ServarrMetadataService {
     };
     // Read the recordings of the stored tracks by row id: they were written
     // together. By MBID each one is a disk seek of its own, so that is for the
-    // new recordings and the redirect-old ones.
+    // new recordings. MusicBrainz names thousands of merged ids, nearly none of
+    // them ours; one that is ours has a track on the album it came with, and is
+    // merged with that album. Only a video can be stored without a track.
     type StoredRecordingRow = {
       mbid: string;
       title: string | null;
@@ -1434,10 +1436,10 @@ export class ServarrMetadataService {
     const editionIds = new Map((db.prepare(`SELECT mbid, id FROM AlbumEditions WHERE mbid IN ${SQL_JSON_LIST}`)
       .all(jsonList(releaseMbids)) as Array<{ mbid: string; id: number }>).map((row) => [row.mbid, row.id]));
     const storedEditionIds = Array.from(editionIds.values());
-    const allRecordingLookupMbids = Array.from(new Set([
-      ...allReleaseTracks.map((track) => track.RecordingId),
-      ...allRecordingRedirects.keys(),
-    ])).sort(compareBinary);
+    const allRecordingLookupMbids = Array.from(new Set(allReleaseTracks.flatMap((track) => [
+      track.RecordingId,
+      ...(normalizeRecordingFacts(track).isVideo ? track.OldRecordingIds ?? [] : []),
+    ]))).sort(compareBinary);
     const storedRecordings = new Map<string, StoredRecordingRow>();
     if (allRecordingLookupMbids.length > 0) {
       const readRecordings = (where: string, values: Array<string | number>) => {

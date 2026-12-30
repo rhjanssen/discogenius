@@ -1,21 +1,22 @@
 # Handoff
 
 ## State (30 December 2026)
-- `main` is 2.70.0. The live server went from 2.67.0 to 2.69.0.
+- `main` is 2.71.0. The live server runs 2.69.0 and goes to 2.71.0 in one step.
 - No unreleased work and no open feature branch.
 
 ## Verified on the live server
 - 2.67.0: list pages at a deep offset take 1-3 s instead of 5-10 s. The metadata part of an
   artist refresh takes 1-5 minutes, the matching with the services 2-5 minutes.
+- 2.69.0: the metadata part of a refresh takes 1-4 seconds, a whole artist 17 seconds to 4.5 minutes.
 - The disks are the limit: the processors wait for them about three quarters of the time, mostly
   for small random reads of the database. A pool scrub runs until about 7 January.
 
 ## Not verified yet
-- 2.68.0: the second refresh of an artist should be the fast one, because the first one stores the
-  new hashes. 534 editions that MusicBrainz moved to another album move at the refresh of their artist.
+- 2.68.0: 534 editions that MusicBrainz moved to another album move at the refresh of their artist.
 - 2.70.0: the dialog to connect a service was tested with a stubbed TIDAL login, not with real logins.
-- Deezer albums that are stored as FLAC but exist as MP3 only get their real quality at the
-  first refused download.
+- 2.71.0: the first curation of an artist asks Deezer for the quality of every matched album (2-8 seconds
+  on a copy for Bastille, Bakermat, Waylon Jennings and Frank Sinatra). Waiting Deezer downloads follow
+  their new plan after that curation.
 - Whether a YouTube Music login copied from Firefox lasts. One copied from Chrome ended after two hours.
 
 ## Live library round

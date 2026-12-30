@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.71.0] - 2026-12-30
+
+### Changed
+
+- Deezer lists every song as FLAC, also the older ones that it only has as MP3. The app now asks
+  Deezer what it really has of each matched album before it plans a download. An album that is
+  compressed there comes from a service that has it lossless, also when Deezer ranks higher.
+- Refreshing an artist no longer looks up thousands of merged MusicBrainz numbers that nothing
+  in the library uses.
+
+### Fixed
+
+- A plan of mostly MP3 songs with one hi-res song went before a wholly lossless album.
+- After signing in to Apple Music the settings page showed the login only when the dialog was closed.
+
 ## [2.70.0] - 2026-12-30
 
 ### Changed
