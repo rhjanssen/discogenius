@@ -117,7 +117,7 @@ export const LEGACY_FOLDER_SCAN_RELEASE_ARTIST_SCOPE_SQL = `
  *
  * Pass the alias the provider item carries in the caller's query.
  */
-export function providerUnambiguousAlbumIdSql(itemAlias: string): string {
+function providerUnambiguousAlbumIdSql(itemAlias: string): string {
   return `
     (
       SELECT release_item.provider_id

@@ -179,6 +179,12 @@ export function buildRenameFilters(options: RenameScopeOptions = {}): { where: s
   return { where, params };
 }
 
+/** The track or video a metadata file belongs to. NULL for an artist's or album's own file. */
+export const METADATA_FILE_MEDIA_ID_SQL = `CASE
+  WHEN provider_entity_type = 'video' THEN COALESCE(provider_id, canonical_recording_mbid)
+  WHEN provider_entity_type IN ('album', 'release', 'artist') THEN COALESCE(canonical_track_mbid, canonical_recording_mbid)
+  ELSE COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) END`;
+
 export function isScopedSidecar(row: {
   media_id?: string | number | null;
   file_type?: string | null;

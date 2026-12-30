@@ -179,7 +179,7 @@ function nextRenameAlbum(
  * heartbeat covers the command, and folder locks keep an import from waiting
  * behind the whole library. */
 export async function runRenameWorkUnit(job: CommandModel, ctx: CommandHandlerContext,
-    resolveIds: () => number[] | Promise<number[]>, reconcileSidecars: boolean): Promise<RenameApplyResult> {
+    resolveIds: () => number[] | Promise<number[]>): Promise<RenameApplyResult> {
     assertOwner(job);
     const revision = renamePlanRevision();
     let plan = getPlan(job.id);
@@ -305,9 +305,7 @@ export async function runRenameWorkUnit(job: CommandModel, ctx: CommandHandlerCo
             const refused = current !== "null" && current !== row.identity_snapshot;
             const result: RenameApplyResult = refused
                 ? { ...empty(), errors: [{ id: row.file_id, error: `File #${row.file_id} changed catalogue identity during rename` }] }
-                : await RenameTrackFileService.executeRenameFiles([row.file_id], {
-                    reconcileSeparatedSidecars: reconcileSidecars, boundedSidecarReconciliation: true,
-                });
+                : await RenameTrackFileService.executeRenameFiles([row.file_id]);
             settled.push({ ordinal: row.ordinal, fileId: row.file_id, identity: row.identity_snapshot, refused, result });
         }
         let upcoming: { ids: number[]; nextOffset: number } | null = null;

@@ -31,7 +31,7 @@ function claim(owner: string) {
 
 test("rename finishes one album and resumes the exact durable plan after reopen", async () => {
     const job = claim("rename-one");
-    const finished = await work.runRenameWorkUnit(job, context.buildHandlerContext(), () => ids, false);
+    const finished = await work.runRenameWorkUnit(job, context.buildHandlerContext(), () => ids);
     assert.equal(finished.missing, 26);
     assert.equal((database.db.prepare("SELECT cursor, plan_complete FROM CommandRenamePlans WHERE command_id = ?").get(job.id) as { cursor: number; plan_complete: number }).cursor, 26);
     const stored = JSON.parse((database.db.prepare("SELECT result FROM CommandRenamePlans WHERE command_id = ?").get(job.id) as { result: string }).result) as { missing: number };
@@ -45,7 +45,7 @@ test("rename finishes one album and resumes the exact durable plan after reopen"
     database.dbModule.initDatabase();
     const next = queue.CommandQueueManager.claimForExecution(job.id, "rename-two", 60_000);
     assert.ok(next);
-    const result = await work.runRenameWorkUnit(next, context.buildHandlerContext(), () => { throw new Error("Must not reselect scope"); }, false);
+    const result = await work.runRenameWorkUnit(next, context.buildHandlerContext(), () => { throw new Error("Must not reselect scope"); });
     assert.equal(result.missing, 26);
     assert.deepEqual(result.errors, []);
     assert.equal(await context.persistCommandOutcome(next, null), "completed");
@@ -53,11 +53,11 @@ test("rename finishes one album and resumes the exact durable plan after reopen"
 
 test("rename refuses settings changes on a stored plan", async () => {
     const job = claim("settings-one");
-    await work.runRenameWorkUnit(job, context.buildHandlerContext(), () => ids, false);
+    await work.runRenameWorkUnit(job, context.buildHandlerContext(), () => ids);
     const original = getPath();
     config.updateConfig("path", { music_path: path.join(tempDir, "changed-root") });
     try {
-        await assert.rejects(work.runRenameWorkUnit(job, context.buildHandlerContext(), () => { throw new Error("must not reselect"); }, false), /settings changed/);
+        await assert.rejects(work.runRenameWorkUnit(job, context.buildHandlerContext(), () => { throw new Error("must not reselect"); }), /settings changed/);
         assert.equal((database.db.prepare("SELECT cursor FROM CommandRenamePlans WHERE command_id = ?").get(job.id) as { cursor: number }).cursor, 26);
     } finally { config.updateConfig("path", original); }
 });
@@ -67,7 +67,7 @@ test("retired rename ownership cannot rename a file", async () => {
     const job = claim("retired-rename");
     const ctx = context.buildHandlerContext();
     ctx.yieldToEventLoop = async () => { queue.CommandQueueManager.fail(job.id, "Retired", job.worker_id!); };
-    await assert.rejects(work.runRenameWorkUnit(job, ctx, () => ids, false), /ownership changed/);
+    await assert.rejects(work.runRenameWorkUnit(job, ctx, () => ids), /ownership changed/);
     assert.equal((database.db.prepare("SELECT cursor FROM CommandRenamePlans WHERE command_id = ?").get(job.id) as { cursor: number }).cursor, 0);
     assert.equal((database.db.prepare("SELECT COUNT(*) AS n FROM CommandRenameWork WHERE command_id = ? AND status = 'settled'").get(job.id) as { n: number }).n, 0);
 });
@@ -80,7 +80,7 @@ test("changed catalogue identity is refused and recorded without abandoning the 
         if (++yields === 1) database.db.prepare("UPDATE TrackFiles SET canonical_recording_mbid = 'changed-recording' WHERE id = ?").run(ids[25]);
     };
     try {
-        const result = await work.runRenameWorkUnit(job, ctx, () => ids, false);
+        const result = await work.runRenameWorkUnit(job, ctx, () => ids);
         assert.equal(result.missing, 25);
         assert.equal(result.errors.length, 1);
         assert.equal(result.errors[0].id, ids[25]);
@@ -123,7 +123,7 @@ test("multi-album rename avoids reloading CommandRenameWork per album and preser
         const cap1 = capturePrepareSql();
         let res1: Awaited<ReturnType<typeof work.runRenameWorkUnit>>;
         try {
-            res1 = await work.runRenameWorkUnit(job1, context.buildHandlerContext(), () => multiIds, false);
+            res1 = await work.runRenameWorkUnit(job1, context.buildHandlerContext(), () => multiIds);
         } finally {
             cap1.restore();
         }
@@ -147,7 +147,7 @@ test("multi-album rename avoids reloading CommandRenameWork per album and preser
             if (p && p.cursor >= 6) throw new Error("simulated rename crash after 2 albums");
         };
         await assert.rejects(
-            work.runRenameWorkUnit(job2, abortCtx, () => multiIds, false),
+            work.runRenameWorkUnit(job2, abortCtx, () => multiIds),
             /simulated rename crash after 2 albums/,
         );
         const midPlan = database.db.prepare("SELECT cursor, total, plan_complete FROM CommandRenamePlans WHERE command_id = ?")
@@ -167,7 +167,7 @@ test("multi-album rename avoids reloading CommandRenameWork per album and preser
         const cap2 = capturePrepareSql();
         let res2: Awaited<ReturnType<typeof work.runRenameWorkUnit>>;
         try {
-            res2 = await work.runRenameWorkUnit(resumedJob, context.buildHandlerContext(), () => multiIds, false);
+            res2 = await work.runRenameWorkUnit(resumedJob, context.buildHandlerContext(), () => multiIds);
         } finally {
             cap2.restore();
         }
