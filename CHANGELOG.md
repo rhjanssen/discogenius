@@ -27,6 +27,11 @@ All notable changes to this project are documented in this file.
 
 - The Tracks and Albums lists open about three times faster on a hard disk. The details of a
   page are read in three parts at once, and offers are left out for songs that have a file.
+- Opening Settings > Filters stopped the whole app while it counted the albums by other
+  artists, for over a minute with a large library on a hard disk. It now counts only when you
+  choose to keep fewer of them, and beside the app.
+- The sections of an artist page appear from top to bottom. The videos could come first and
+  then jump down.
 - A page waits 45 seconds for a slow disk before it says that it failed. Some gave up after 10
   or 15 while the server was still reading.
 - Refreshing an artist reads far less from the disk: the check whether an album is still

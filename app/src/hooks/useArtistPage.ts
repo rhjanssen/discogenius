@@ -90,10 +90,12 @@ export function useArtistPage(artistId: string | undefined) {
                 ...summaryQuery.data.artist,
                 ...(albumsQuery.data?.artist || {}),
             },
+            // In the order of the page. A section waits for the ones above it, or
+            // it would be pushed down while somebody is reading it.
             rows: [
-                ...(tracksQuery.data?.rows || []),
                 ...(albumsQuery.data?.rows || []),
-                ...(videosQuery.data?.rows || []),
+                ...(!albumsQuery.isLoading && tracksQuery.data?.rows || []),
+                ...(!albumsQuery.isLoading && !tracksQuery.isLoading && videosQuery.data?.rows || []),
             ],
         }
         : undefined;

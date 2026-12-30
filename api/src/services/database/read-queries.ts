@@ -1,3 +1,4 @@
+import { creditedAlbums } from "../music/credited-scope.js";
 import { listLibraryMixes, readLibraryMix } from "../music/library-mixes.js";
 import { listMissingEditions } from "../music/missing-editions-service.js";
 import { readLibraryStats } from "../music/library-stats-reader.js";
@@ -77,6 +78,7 @@ export const READ_QUERIES = {
   editionReleaseGroups,
   renameActions: RenameTrackFileService.getRenameActions.bind(RenameTrackFileService),
   unmonitoredFiles: () => previewUnmonitoredFiles(),
+  creditedAlbums: () => creditedAlbums(db),
   unmatchedArtists: () => ({
     unmatchedArtistTotal: ProviderArtistIdentityService.countUnmatched(),
     unmatchedArtists: ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 }),

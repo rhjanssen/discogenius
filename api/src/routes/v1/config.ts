@@ -24,7 +24,8 @@ import {
 } from "../../utils/request-validation.js";
 import pg from "pg";
 import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
-import { applyCreditedScope, creditedAlbums } from "../../services/music/credited-scope.js";
+import { applyCreditedScope } from "../../services/music/credited-scope.js";
+import { runRead } from "../../services/database/read-workers.js";
 import { syncLibrariesFromSettings } from "../../services/music/library-curation-repository.js";
 
 const { Client: PgClient } = pg;
@@ -284,8 +285,12 @@ const updateFilteringConfig = async (req: any, res: any) => {
 router.get("/curation", getFilteringConfig);
 router.post("/curation", updateFilteringConfig);
 
-router.get("/curation/credited-albums", (_, res) => {
-  res.json(creditedAlbums(db));
+router.get("/curation/credited-albums", async (_, res) => {
+  try {
+    res.json(await runRead("creditedAlbums"));
+  } catch (error: any) {
+    res.status(500).json({ detail: error.message });
+  }
 });
 
 router.get("/metadata", (_, res) => {
