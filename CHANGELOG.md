@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.66.0] - 2026-12-30
+
 ### Added
 
 - Connecting YouTube Music takes one paste: a copied request, a cookies.txt export or a Cookie
