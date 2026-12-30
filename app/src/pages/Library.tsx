@@ -13,7 +13,6 @@ import {
   ArrowDownload24Regular,
   Eye24Regular,
   EyeOff24Regular,
-  MusicNote224Regular,
   LockClosed24Regular,
   LockOpen24Regular,
   bundleIcon,
@@ -21,9 +20,6 @@ import {
   ArrowDownload24Filled,
   Eye24Filled,
   EyeOff24Filled,
-  ArrowImport24Filled,
-  ArrowImport24Regular,
-  MusicNote224Filled,
   LockClosed24Filled,
   LockOpen24Filled,
   Rename24Filled,
@@ -68,7 +64,6 @@ import {
   dispatchActivityRefresh,
   dispatchLibraryUpdated,
   dispatchMonitorStateChanged,
-  dispatchOpenSearch,
 } from "@/utils/appEvents";
 import { formatDurationSeconds } from "@/utils/format";
 import { PageLoading } from "@/components/loading/PageLoading";
@@ -77,7 +72,7 @@ import {
   LibraryArtistsSelectionBar,
   useLibraryArtistColumns,
 } from "@/pages/library/LibraryArtistsTab";
-import { ScanLibraryButton } from "@/pages/library/LibraryTaskItems";
+import { EmptyLibrary } from "@/pages/library/EmptyLibrary";
 import { LibraryToolbar } from "@/pages/library/LibraryToolbar";
 import type { LibraryTabKey } from "@/pages/library/libraryTabs";
 import { useLibraryFileMaintenance } from "@/pages/library/LibraryFileTools";
@@ -91,8 +86,6 @@ const Video24 = bundleIcon(Video24Filled, Video24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
-const ArrowImport24 = bundleIcon(ArrowImport24Filled, ArrowImport24Regular);
-const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
 const LockClosed24 = bundleIcon(LockClosed24Filled, LockClosed24Regular);
 const LockOpen24 = bundleIcon(LockOpen24Filled, LockOpen24Regular);
 const Rename24 = bundleIcon(Rename24Filled, Rename24Regular);
@@ -794,23 +787,6 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     collection.toggleItem(id, true);
   }, []);
 
-  const renderEmptyLibraryAction = () => (
-    <>
-      <Button appearance="primary" onClick={dispatchOpenSearch}>
-        Add an artist
-      </Button>
-      <Button
-        appearance="secondary"
-        icon={importProvider ? <ArrowImport24 /> : undefined}
-        onClick={() => (importProvider ? setImportModalOpen(true) : navigate("/settings/streaming-providers"))}
-        title={importProvider ? "Import artists from a connected service" : "Connect a service to import artists"}
-      >
-        {importProvider ? "Import artists" : "Connect a service"}
-      </Button>
-      <ScanLibraryButton />
-    </>
-  );
-
   // Render a single artist card
   const renderArtistCard = (artist: any) => {
     const albumCount = artist.album_count;
@@ -1178,18 +1154,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     return (
       <>
         <h1 className="visually-hidden">Library</h1>
-        <EmptyState
-          title="Your library is empty"
-          description="Search for an artist to add, import the artists you follow on a connected service, or scan your music folders to index existing files and sidecars. Scanning does not rewrite tags or replace audio with downloads."
-          icon={<MusicNote224 />}
-          minHeight="320px"
-          actions={renderEmptyLibraryAction()}
-        />
-        <ImportArtistsModal
-          open={importModalOpen}
-          onClose={() => setImportModalOpen(false)}
-          onImported={() => fetchLibrary(undefined, { refreshStats: true })}
-        />
+        <EmptyLibrary onImported={() => fetchLibrary(undefined, { refreshStats: true })} />
       </>
     );
   }

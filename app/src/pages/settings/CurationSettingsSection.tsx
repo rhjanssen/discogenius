@@ -8,29 +8,7 @@ import { useCurationConfig } from "@/hooks/useCurationConfig";
 import { useQueuedAction } from "@/hooks/useQueuedAction";
 import { api } from "@/services/api";
 import { CreditedAlbumsSetting } from "./CreditedAlbumsSetting";
-
-const RELEASE_TYPES = [
-    { key: "include_album", title: "Albums" },
-    { key: "include_ep", title: "EPs" },
-    { key: "include_single", title: "Singles" },
-    { key: "include_broadcast", title: "Broadcasts" },
-    { key: "include_other", title: "Other" },
-] as const;
-
-const SPECIAL_TYPES = [
-    { key: "include_compilation", title: "Compilations" },
-    { key: "include_soundtrack", title: "Soundtracks" },
-    { key: "include_live", title: "Live" },
-    { key: "include_remix", title: "Remixes" },
-    { key: "include_dj_mix", title: "DJ mixes" },
-    { key: "include_mixtape_street", title: "Mixtapes" },
-    { key: "include_demo", title: "Demos" },
-    { key: "include_audiobook", title: "Audiobooks" },
-    { key: "include_field_recording", title: "Field recordings" },
-    { key: "include_spokenword", title: "Spoken word" },
-    { key: "include_interview", title: "Interviews" },
-    { key: "include_audio_drama", title: "Audio dramas" },
-] as const;
+import { RELEASE_TYPES, SPECIAL_TYPES } from "./settingsOptions";
 
 /** MusicBrainz release statuses. These decide which editions curation may pick, not which albums are listed. */
 const STATUSES = [

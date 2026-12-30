@@ -36,7 +36,7 @@ const Play20 = bundleIcon(Play20Filled, Play20Regular);
 
 const TASK_DESCRIPTIONS: Partial<Record<string, string>> = {
   "check-upgrades": "Acquires higher-quality media from connected services when files are below your quality setting (or hold the wrong music). Scheduled runs queue a small batch; Run now checks every eligible file.",
-  "root-scan": "Reconciles library folders with tracked media files and sidecars (covers, NFO, existing lyrics). Does not rewrite embedded tags or download quality upgrades.",
+  "root-scan": "Finds new music in your library folders. Albums it recognises get your folder names and tags; the rest is listed under Unmapped files.",
 };
 
 function getTaskDescription(task: SystemTaskContract): string {

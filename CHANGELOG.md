@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+- An empty library shows what is worth checking first: the music folder, the streaming service, the quality and the releases to keep.
+
+### Fixed
+- The texts about scanning said that tags are not changed. New albums that a scan recognises do get your folder names and tags.
+
 ## [2.71.2] - 2026-12-30
 
 ### Fixed

@@ -9,7 +9,8 @@ Status: pending | in progress | decided | revisit
 
 - decide: a complete album in lossy quality goes before a lossless one that misses a song. In a copy of the live
   library that decided 43 of 4,997 editions where another service had 75-99% lossless. A plan has one service, so the
-  alternative is a lossless album with a gap.
+  alternative is a lossless album with a gap, or giving up that rule for the gaps. The same rule leaves Frank Sinatra's
+  The Golden Voice with 10 lossless songs and 13 in 128 kbps MP3, all from Deezer.
 - pending: YouTube Music marks some old albums as explicit (gospel of Johnny Cash). "Prefer explicit" then picks it
   over a lossless copy: 8 of 4,997 editions.
 
@@ -31,7 +32,6 @@ Status: pending | in progress | decided | revisit
 - pending: the artist background for Plex. It is said to read `artist-background.jpg`; not confirmed, so not written.
 - later, 3.x: player, one file per recording, OpenSubsonic, apps (ADR-22 in `PRODUCT_VISION.md`).
 - pending: live-verify Plex artist refresh after a new music video (ADR-6 in `PRODUCT_VISION.md`) on a real server.
-- pending: a first run that asks for the folders, a service, the quality and the release types, one step at a time.
 - pending: a YouTube Music login that lasts. Chrome on Windows ties the Google login to the computer, so a copied
   one ends within hours; one from Firefox is not tied, how long it lasts is not measured. The TV login of
   ytmusicapi is broken since 2025; watch https://github.com/sigma67/ytmusicapi/pull/1039. It would cover search and

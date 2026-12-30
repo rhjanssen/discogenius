@@ -31,7 +31,7 @@ const LIBRARY_TASKS = [
   {
     key: "scan",
     label: "Scan library files",
-    description: "Reconciles library folders and sidecars on disk (does not rewrite tags or download upgrades).",
+    description: "Finds new music in your library folders. Albums it recognises get your folder names and tags; the rest is listed under Unmapped files.",
     icon: <FolderSearch24 />,
     commands: ["RescanFolders"],
     run: () => api.scanRootFolders(),

@@ -77,7 +77,7 @@ describe("TasksPage", () => {
 
   it("clearly distinguishes Check upgrades from Scan folders", () => {
     expect(screen.getByText(/Acquires higher-quality media from connected services/)).toBeTruthy();
-    expect(screen.getByText(/Reconciles library folders with tracked media files and sidecars.*Does not rewrite embedded tags or download quality upgrades/)).toBeTruthy();
+    expect(screen.getByText(/Finds new music in your library folders/)).toBeTruthy();
     expect(screen.queryByText("Old ambiguous description")).toBeNull();
     expect(screen.queryByText("Old scan description")).toBeNull();
   });
