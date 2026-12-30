@@ -53,9 +53,10 @@ export interface YouTubeMusicCapabilitySnapshot {
   cookiesConfigured: boolean;
 }
 
-function probePythonModule(binary: string, moduleName: string, timeoutMs = 5_000): Promise<boolean> {
+function probePythonModule(binary: string, moduleName: string, timeoutMs = 30_000): Promise<boolean> {
   return new Promise((resolve) => {
-    const child = spawn(binary, ["-c", `import ${moduleName}`], { stdio: "ignore" });
+    // Looks the module up without loading it: loading takes seconds on a busy disk.
+    const child = spawn(binary, ["-c", `import importlib.util, sys; sys.exit(importlib.util.find_spec("${moduleName}") is None)`], { stdio: "ignore" });
     let settled = false;
     const finish = (value: boolean) => {
       if (settled) return;

@@ -78,6 +78,15 @@ test("a provider that needs re-login warns without making health unhealthy", asy
   assert.equal(issue?.status, "warning");
 });
 
+test("a YouTube bot check is named in one plain sentence, not in yt-dlp's words", async () => {
+  const auth = await import("../providers/provider-auth-state.js");
+  await auth.recordProviderAuthFailure("youtube-music",
+    "yt-dlp exited with code 1: ERROR: [youtube] 7guO2-85uPI: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.");
+  const issue = healthModule.collectHealthDiagnosticsSnapshot().issues.find((item) => item.scope === "providers.auth");
+  assert.match(issue?.message ?? "", /YouTube wants to confirm you're not a bot/);
+  assert.doesNotMatch(issue?.message ?? "", /yt-dlp|--cookies/);
+});
+
 test("lightweight diagnostics expose schema, WAL, storage, queue, and configured connectivity", () => {
   const snapshot = healthModule.collectHealthDiagnosticsSnapshot();
 
