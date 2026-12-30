@@ -72,6 +72,24 @@ const SOURCE_WILL_CHANGE = "Discogenius will look for another source on its next
 // generic words (timeout, not found) that their messages also contain.
 const RULES: Rule[] = [
   {
+    test: /^No song of this album could be imported.*Other music:/iu,
+    category: "unavailable",
+    summary: ({ label }) => `${label} delivered other music than it lists`,
+    hint: () => SOURCE_WILL_CHANGE,
+  },
+  {
+    test: /^No song of this album could be imported/iu,
+    category: "import",
+    summary: () => "No song of this album could be imported",
+    hint: () => "The details below name the cause per song.",
+  },
+  {
+    test: /^(?:ffprobe|fpcalc|FLAC encode|MP4 conversion|Media rewrite)\b.*timed out/iu,
+    category: "storage",
+    summary: () => "Reading or writing an audio file took too long",
+    hint: () => "The disk was probably busy. Retry later.",
+  },
+  {
     test: /partially mutated library files/iu,
     category: "interrupted",
     summary: () => "Import was interrupted before it finished",

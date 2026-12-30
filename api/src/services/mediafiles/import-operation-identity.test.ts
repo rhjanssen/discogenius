@@ -544,6 +544,14 @@ test("no job context and disagreeing accepted matches reconciles by provider, no
   ));
 });
 
+test("an album import without any song says why each song was refused", () => {
+  const cause = "Other music: the file lasts 146 s, the song 158 s";
+  assert.throws(() => reconcileImportedDownload("album", "prov-album-1", {
+    ...organizeResult([], {}),
+    trackGaps: [{ position: "1-1", title: "Love Is a Bird", providerId: "deezer:71647089", cause }],
+  } as any, "deezer", {}), { message: `No song of this album could be imported. Love Is a Bird: ${cause}` });
+});
+
 test("job context wins over provider matches for the reconciled group", () => {
   seedCanonicalRelease("rg-planned", "rel-planned");
   seedCanonicalRelease("rg-other", "rel-other");
