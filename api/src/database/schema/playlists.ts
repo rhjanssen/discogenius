@@ -4,7 +4,7 @@ import type Database from "better-sqlite3";
  * Playlists of a streaming service the user follows, and what was on them last
  * time. Additive; user_version stays 46. The names are what the service says:
  * `recording_id` is the only link to the catalogue. `requested` is what was
- * asked for by itself, so music you remove afterwards is not asked for again.
+ * asked for or looked up by itself, so music you remove afterwards is not asked for again.
  */
 export function createPlaylistSchema(db: Database.Database): void {
   db.exec(`

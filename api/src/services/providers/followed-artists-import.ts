@@ -10,7 +10,7 @@ import { servarrMetadata } from "../metadata/servarr-metadata.js";
 import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
 import { streamingProviderManager } from "./index.js";
 import { getImportSourceArtists } from "./import-source-artists.js";
-import type { ProviderArtist, ProviderImportSelection } from "./streaming-provider.js";
+import type { ProviderArtist, ProviderImportSelection, StreamingProvider } from "./streaming-provider.js";
 import { RefreshArtistService } from "../music/refresh-artist-service.js";
 
 export type FollowedArtistsImportEvent =
@@ -68,6 +68,32 @@ function findExistingArtist(artist: FollowedArtistRow): { id: string | number; m
         // Also when the user stopped following them: an import must not undo that.
         monitored: identity.memberships.some((membership) => membership.library_origin !== "album") ? 1 : 0,
     };
+}
+
+/** The MusicBrainz artist behind an artist of a service. */
+export function identifyProviderArtist(
+    provider: StreamingProvider,
+    artist: Parameters<typeof ProviderArtistIdentityService.resolve>[1],
+): ReturnType<typeof ProviderArtistIdentityService.resolve> {
+    return ProviderArtistIdentityService.resolve(provider.id, artist, {
+        // Only invoked when name/alias/URL evidence is inconclusive:
+        // one provider call to compare discographies before giving up.
+        listProviderAlbums: async () => {
+            const albums = await provider.getArtistAlbums(artist.providerId);
+            return albums
+                .filter((album) => String(album.title || "").trim())
+                .map((album) => ({
+                    provider: provider.id,
+                    providerId: album.providerId,
+                    title: album.title,
+                    releaseDate: album.releaseDate ?? null,
+                    type: album.type ?? null,
+                    upc: album.upc ?? null,
+                    trackCount: album.trackCount ?? null,
+                    volumeCount: album.volumeCount ?? null,
+                }));
+        },
+    });
 }
 
 type ExistingArtistRow = { id: string | number; monitored: number; path: string | null };
@@ -216,25 +242,7 @@ export class FollowedArtistsImportService {
                     mbid: artist.mbid || null,
                     raw: artist.raw,
                 };
-                const mbMatch = await ProviderArtistIdentityService.resolve(provider.id, identityInput, {
-                    // Only invoked when name/alias/URL evidence is inconclusive:
-                    // one provider call to compare discographies before giving up.
-                    listProviderAlbums: async () => {
-                        const albums = await provider.getArtistAlbums(artist.provider_id);
-                        return albums
-                            .filter((album) => String(album.title || "").trim())
-                            .map((album) => ({
-                                provider: provider.id,
-                                providerId: album.providerId,
-                                title: album.title,
-                                releaseDate: album.releaseDate ?? null,
-                                type: album.type ?? null,
-                                upc: album.upc ?? null,
-                                trackCount: album.trackCount ?? null,
-                                volumeCount: album.volumeCount ?? null,
-                            }));
-                    },
-                });
+                const mbMatch = await identifyProviderArtist(provider, identityInput);
                 let existingArtistBeforeImport: ExistingArtistRow | null | undefined;
                 if (mbMatch?.mbid) {
                     artist.mbid = mbMatch.mbid;

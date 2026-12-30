@@ -17,6 +17,19 @@ const { streamingProviderManager } = await import("../../services/providers/inde
 const { resolveMediaCoverProxyUrl } = await import("../../services/metadata/media-cover-service.js");
 const { updateConfig } = await import("../../services/config/config.js");
 
+const { catalogProviderRegistry } = await import("../../services/catalog/index.js");
+
+/** What MusicBrainz knows of artists that are not in the library. */
+const catalogue: { artists: any[]; albums: Record<string, any>; fetched: string[] } = { artists: [], albums: {}, fetched: [] };
+Object.assign(catalogProviderRegistry.getActive(), {
+  search: async (name: string) => ({ artists: catalogue.artists.filter(({ artistname }) => artistname.replace("\u2010", "-") === name), albums: [] }),
+  getArtist: async (id: string) => catalogue.artists.find((artist) => artist.id === id),
+  getReleaseGroup: async (id: string) => {
+    catalogue.fetched.push(id);
+    return catalogue.albums[id];
+  },
+});
+
 const root = path.join(tempDir, "stereo");
 const mbid = (digit: number) => `${String(digit).repeat(8)}-0000-4000-8000-000000000000`;
 const ALBUM = mbid(1);
@@ -257,6 +270,8 @@ test("a playlist can ask for new music by itself, each track and artist once", a
     ...db.prepare("SELECT provider || ' ' || provider_id FROM DownloadQueue ORDER BY id").pluck().all(),
     ...(db.prepare("SELECT payload FROM commands WHERE name = 'ImportProviderArtists' ORDER BY id").pluck().all() as string[]).map((payload) => JSON.parse(payload).importArtistIds),
   ];
+  db.exec(`INSERT OR IGNORE INTO LibraryArtists (library_id, artist_metadata_id)
+    SELECT library.id, artist.id FROM Libraries library, ArtistMetadata artist WHERE library.name = 'Stereo' AND artist.name = 'Dire Straits'`);
   tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits"), listed("Unknown song", "Somebody")];
   await ask(MIX, "PUT");
   await runQueued();
@@ -266,7 +281,7 @@ test("a playlist can ask for new music by itself, each track and artist once", a
   assert.equal(body.downloadMode, "tracks");
   assert.deepEqual(asked(), [], "looking up the tracks does not hold up the page");
   await runQueued();
-  assert.deepEqual(asked(), ["test-service p-Expresso Love"], "not the track you have, nor one of an unknown artist");
+  assert.deepEqual(asked(), ["test-service p-Expresso Love"], "not the track you have, nor one of an artist MusicBrainz does not know");
   await ask(MIX, "PUT", { downloadMode: "artists" });
   await runQueued();
   assert.deepEqual(asked(), ["test-service p-Expresso Love", ["a-Somebody"]]);
@@ -277,6 +292,56 @@ test("a playlist can ask for new music by itself, each track and artist once", a
   assert.deepEqual(asked(), ["test-service p-Something else"], "only what is new on the list");
   assert.equal((await ask(MIX, "PUT", { downloadMode: "everything" })).status, 400);
 
+  tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];
+  await ask(MIX, "PUT", { downloadMode: "off" });
+});
+
+test("a playlist downloads its own tracks of artists you do not have, and nothing else of them", async () => {
+  const { requestNewMusic } = await import("../../services/music/playlist-service.js");
+  const artist = "aaaaaaaa-0000-4000-8000-000000000001";
+  const [album, other] = ["bbbbbbbb-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"];
+  const song = (n: number, title: string) => ({
+    Id: `cccccccc-0000-4000-8000-00000000000${n}`, RecordingId: `dddddddd-0000-4000-8000-00000000000${n}`,
+    ArtistId: artist, TrackName: title, TrackNumber: String(n), TrackPosition: n, MediumNumber: 1, DurationMs: 300_000,
+  });
+  const group = (id: string, title: string) => ({ Id: id, Title: title, Type: "Album", SecondaryTypes: [], ReleaseStatuses: ["Official"] });
+  catalogue.artists = [{
+    id: artist, artistname: "New\u2010comer", sortname: "New-comer", type: "Group", images: [], links: [], artistaliases: [],
+    Albums: [group(album, "First Album"), group(other, "Second Album")],
+  }];
+  catalogue.albums[album] = {
+    id: album, title: "First Album", artistid: artist, artists: catalogue.artists, type: "Album", secondarytypes: [], releasedate: "2020-01-01", images: [],
+    Releases: [{
+      Id: "eeeeeeee-0000-4000-8000-000000000001", Title: "First Album", Status: "Official", Country: ["NL"], ReleaseDate: "2020-01-01", TrackCount: 2,
+      Media: [{ Position: 1, Format: "Digital", Name: "" }], Tracks: [song(1, "On the list"), song(2, "Not on the list")],
+    }],
+  };
+  catalogue.fetched = [];
+  db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
+  const from = { providerId: "", title: "First Album", artist: { providerId: "", name: "New-comer" } };
+  tracks = () => [listed("On the list", "New-comer", { album: from }), listed("Never recorded", "New-comer", { album: from })];
+  await ask(MIX, "PUT", { downloadMode: "tracks" });
+  const playlist = db.prepare("SELECT id FROM Playlists WHERE list_id = 'mix:1'").pluck().get() as number;
+  await requestNewMusic(playlist);
+
+  assert.deepEqual(db.prepare("SELECT provider_id FROM DownloadQueue").pluck().all(), ["p-On the list"]);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM commands WHERE name = 'ImportProviderArtists'").pluck().get(), 0);
+  assert.equal(db.prepare(`
+    SELECT COUNT(*) FROM LibraryArtists member JOIN ArtistMetadata artist ON artist.id = member.artist_metadata_id WHERE artist.mbid = ?
+  `).pluck().get(artist), 0, "the artist is not followed");
+  assert.equal(catalogue.fetched.includes(other), false, "only the album of the track is looked up");
+
+  catalogue.fetched = [];
+  await syncFollowedPlaylists();
+  assert.deepEqual(catalogue.fetched, [], "a track the artist does not have is looked up once");
+
+  await ask(MIX, "PUT", { downloadMode: "artists" });
+  await requestNewMusic(playlist);
+  assert.deepEqual(
+    (db.prepare("SELECT payload FROM commands WHERE name = 'ImportProviderArtists'").pluck().all() as string[]).map((payload) => JSON.parse(payload).importArtistIds),
+    [["a-New-comer"]], "asked to follow artists too, the one whose track came earlier is followed as well");
+
+  db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
   tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];
   await ask(MIX, "PUT", { downloadMode: "off" });
 });

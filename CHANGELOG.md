@@ -4,8 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **A followed playlist can download all of its own tracks, and nothing else.** Auto-download skipped the artists you do not have, unless you let it monitor them, which brought everything they made. It now looks up the album of each such track and downloads only the track. "Also monitor artists you do not have" is still there as a choice.
+
 ### Fixed
 
+- Tracks on a playlist are recognised when MusicBrainz writes the artist's name in another way, such as a‐ha.
+- A single track you download of an artist you do not follow keeps its album in the catalogue until the file is imported. Housekeeping could remove it while the download was still waiting.
 - "Clean library", "Compact database", "Move artist" and a full rescan get their turn after ten minutes. They could wait for ever while there was always another import; long tasks now stop at a safe point for them and go on afterwards.
 - Work on files goes side by side on fast storage. The app always fell back to one file at a time, also on an SSD.
 - Deleting several unmapped files checks each one again right before it goes, in case an import has just linked it.

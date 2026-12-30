@@ -53,6 +53,12 @@ const USED_EDITIONS = [
   "SELECT album_edition_id AS id FROM TrackFiles WHERE album_edition_id IS NOT NULL",
   "SELECT edition.id FROM TrackFiles file JOIN AlbumEditions edition ON edition.mbid = file.canonical_release_mbid",
   "SELECT id FROM AlbumEditions WHERE prune_sidecar_edition(mbid)",
+  // A track that is downloaded by itself, of an artist nobody follows, until it is imported.
+  `SELECT edition.id FROM (
+      SELECT payload FROM DownloadQueue WHERE plan_id IS NULL
+      UNION ALL
+      SELECT payload FROM commands WHERE status IN ('queued', 'started') AND name IN ('DownloadTrack', 'ImportDownload')
+    ) waiting JOIN AlbumEditions edition ON edition.release_group_mbid = json_extract(waiting.payload, '$.releaseGroupMbid')`,
 ];
 
 /**
