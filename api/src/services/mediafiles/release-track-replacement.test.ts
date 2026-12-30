@@ -279,6 +279,50 @@ test("an import refuses audio of another length, keeps the file it has, and asks
   );
 });
 
+test("an import never puts a compressed file in the place of a better one", async () => {
+  seedSharedRecordingAlbums();
+  dbModule.db.prepare("DELETE FROM TrackFiles").run();
+  dbModule.db.prepare("UPDATE ProviderItems SET duration_ms = NULL, availability = 'available', availability_reason = NULL WHERE entity_type = 'track'").run();
+  const libraryPath = path.join(musicRoot, "Golden Earring", "Curated here", "04 Radar Love.flac");
+  const fileId = insertTrackFile({
+    filePath: libraryPath, trackMbid: "track-box-radar", releaseMbid: "rel-complete", releaseGroupMbid: "rg-complete",
+  });
+  const encode = (target: string, codec: string[]) => {
+    const made = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", ...codec, target], { encoding: "utf8" });
+    assert.equal(made.status, 0, made.stderr);
+  };
+  encode(libraryPath, ["-c:a", "flac"]);
+  const original = fs.readFileSync(libraryPath);
+  dbModule.db.prepare("UPDATE TrackFiles SET codec = 'FLAC', bit_depth = 16, sample_rate = 48000, duration = 1 WHERE id = ?").run(fileId);
+  const refresh = await import("../music/refresh-album-service.js");
+  const { refreshMetadata, refreshTracks } = refresh.RefreshAlbumService;
+  refresh.RefreshAlbumService.refreshMetadata = async () => {};
+  refresh.RefreshAlbumService.refreshTracks = async () => {};
+  const importCompressed = async () => {
+    const staging = path.join(downloadRoot, "albums", "tidal", "lesser-copy");
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(staging, { recursive: true });
+    encode(path.join(staging, `${SHARED_PROVIDER_TRACK}.m4a`), ["-c:a", "aac", "-b:a", "128k"]);
+    return organizerModule.OrganizerService.organizeDownload({
+      type: "album", provider: "tidal", providerId: "box-release", libraryId: stereoLibrary().id, slot: "stereo",
+      downloadPath: staging, releaseGroupMbid: "rg-complete", releaseMbid: "rel-complete",
+    });
+  };
+  try {
+    const kept = await importCompressed();
+    assert.deepEqual(kept.processedTrackIds, []);
+    assert.deepEqual(kept.trackGaps?.map((gap) => gap.cause), ["Not an upgrade: the library keeps the better 04 Radar Love.flac"]);
+    assert.deepEqual(fs.readFileSync(libraryPath), original);
+
+    fs.writeFileSync(libraryPath, original.subarray(0, Math.floor(original.length / 2)));
+    const replaced = await importCompressed();
+    assert.deepEqual(replaced.processedTrackIds, [SHARED_PROVIDER_TRACK], "a damaged file is replaced");
+    assert.equal(fs.existsSync(libraryPath), false);
+  } finally {
+    Object.assign(refresh.RefreshAlbumService, { refreshMetadata, refreshTracks });
+  }
+});
+
 test("a stored path that is the new file under another spelling is forgotten, not deleted", () => {
   const folder = path.join(musicRoot, "Racoon", "Liverpool Rain (2011)");
   fs.mkdirSync(folder, { recursive: true });

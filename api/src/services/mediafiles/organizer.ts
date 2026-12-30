@@ -20,6 +20,7 @@ import { resolveArtistFolderForIdentityUpdate, resolveArtistFolderForImport, res
 import { parseAudioFile, deriveQuality, deriveVideoQuality, convertToMp4, embedVideoThumbnail } from "./audioUtils.js";
 import { copyFileAtomicVerified } from "./media-file-rewrite.js";
 import { describeOtherLength } from "./audio-damage.js";
+import { observedFactsFromFile } from "../providers/audio-facts.js";
 import { rejectDeliveredOffer } from "../download/offer-availability.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat, removeEmptyParents, resolveVideoTypeSuffix, type LibraryFileStat } from "./library-files.js";
 import { type DeletionScope } from "./library-deletion-scope.js";
@@ -39,6 +40,7 @@ import {
 import { renderAudioRelativePathForLibrary } from "./audio-library-path.js";
 import { resolveLibraryFileIdentity } from "./library-file-identity.js";
 import {
+  findBetterReleaseTrackFile,
   forgetRetiredLibraryFileRows,
   listPreviousReleaseTrackFiles,
   listPreviousVideoFiles,
@@ -1813,6 +1815,21 @@ export class OrganizerService {
     throw new Error(otherMusic);
   }
 
+  /** The download can be older than the file: curation may have moved a better copy here since. */
+  private static async refuseLesserCopy(
+    previous: readonly RetiredLibraryFile[],
+    destFile: string,
+    metrics: Awaited<ReturnType<typeof parseAudioFile>>,
+  ): Promise<void> {
+    const better = await findBetterReleaseTrackFile(previous, destFile, observedFactsFromFile({
+      codec: metrics.codec,
+      bit_depth: metrics.bitDepth,
+      sample_rate: metrics.sampleRate,
+      bitrate: metrics.bitrate == null ? null : metrics.bitrate / 1000,
+    }));
+    if (better) throw new Error(`Not an upgrade: the library keeps the better ${path.basename(better)}`);
+  }
+
   private static describeOrganizeTrackFailure(error: unknown, destFile: string): string {
     const code = (error as NodeJS.ErrnoException)?.code;
     const message = error instanceof Error ? error.message : String(error);
@@ -2861,6 +2878,7 @@ export class OrganizerService {
         });
 
         await this.refuseOtherMusic({ ...canonicalIdentity, duration: metrics.duration });
+        await this.refuseLesserCopy(previousReleaseTracks, destFile, metrics);
 
         const stagedReplayGain = stagedFinalization.replayGainByPath.get(srcFile) ?? null;
         const stagedTagResult = stagedFinalization.tagResults.get(srcFile) ?? null;
@@ -3576,6 +3594,7 @@ export class OrganizerService {
         librarySlot: trackIdentity.librarySlot,
         newFilePath: dest,
       });
+      await this.refuseLesserCopy(previousReleaseTracks, dest, metrics);
       const stagedFinalization = await this.finalizeStagedAudioBatch({
         downloadPath,
         targetRoot,

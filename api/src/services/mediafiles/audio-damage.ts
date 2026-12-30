@@ -85,6 +85,23 @@ export function describeOtherLength(seconds: {
 }
 
 /**
+ * Whether a file in the library is long enough to be its track. Follows the
+ * import: what it lets in must satisfy the track afterwards, or the same song
+ * is downloaded again and again.
+ */
+export function hasTrackLength(seconds: {
+  file: number;
+  track: number | null;
+  source: number | null;
+  /** False when the file's source no longer matches this recording. */
+  sourceAccepted: boolean;
+}): boolean {
+  const { file, track, source, sourceAccepted } = seconds;
+  if (!track || Math.abs(file - track) <= Math.max(5, track * 0.02)) return true;
+  return sourceAccepted && describeOtherLength({ file, source: source ?? track, track }) === null;
+}
+
+/**
  * Container and stream sanity check for downloaded videos before import.
  * Returns why the video cannot be imported, or null when a video stream and
  * positive duration are readable (or when ffprobe is unavailable).

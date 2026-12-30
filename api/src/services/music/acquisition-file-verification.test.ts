@@ -83,6 +83,14 @@ test('real audio is verified from its own metrics rather than the stored quality
 test('missing imported files do not satisfy acquisition', async () => { await fs.unlink(filePath); assert.deepEqual(await proof(), []); });
 test('corrupt imported files do not satisfy acquisition', async () => { await fs.writeFile(filePath, 'not audio'); assert.deepEqual(await proof(), []); });
 test('a large duration mismatch does not satisfy the canonical track', async () => { db.exec('UPDATE Tracks SET length_ms=60000'); assert.deepEqual(await proof(), []); });
+test('a file the import let in is not fetched again over a few seconds of silence', async () => {
+    await fs.writeFile(filePath, wav(7));
+    assert.deepEqual(await proof(), [1], 'the user\'s own file');
+    db.exec("INSERT INTO ProviderItems(id,provider,entity_type,provider_id,title,duration_ms) VALUES(3,'deezer','track','other-song','Pompeii (live)',7000); UPDATE TrackFiles SET provider_item_id=2");
+    assert.deepEqual(await proof(), [1]);
+    db.exec('UPDATE TrackFiles SET provider_item_id=3');
+    assert.deepEqual(await proof(), [], 'a source that no longer matches the song');
+});
 test('a tracked path outside the configured library cannot satisfy acquisition', async () => {
     const outside = path.join(tempDir, 'outside.wav');
     await fs.writeFile(outside, wav());
