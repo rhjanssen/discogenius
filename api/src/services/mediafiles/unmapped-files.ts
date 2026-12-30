@@ -271,8 +271,9 @@ export class UnmappedFilesService {
 
     async deleteFiles(ids: number[]): Promise<number> {
         const files = this.repository.findByIds(ids);
+        for (const file of files) this.assertDeletableUnmappedFile(file.file_path);
         for (const file of files) {
-            // An import may have linked the file since the list was read.
+            // An import may have linked this one while the others were removed.
             this.assertDeletableUnmappedFile(file.file_path);
             removeLibraryFile(file.file_path);
             await withSqliteWriteGate(() => this.repository.deleteByIds([file.id]), "route:unmapped");

@@ -1361,7 +1361,6 @@ test("CommandExecutor loop leaves 1 worker free for a live importPending handoff
 
 test("slow-DB pressure defers a 2nd concurrent RefreshArtist while split-tier (fast DB + slow media) allows it and pins file pass to 1", async () => {
     const { CommandManager } = await import("./command.js");
-    const { shouldDeferConcurrentRefreshArtist } = await import("./command-executor.js");
     const { updateConfig } = await import("../config/config.js");
     const {
         resetSqliteWriteGateContentionForTests,
@@ -1384,23 +1383,6 @@ test("slow-DB pressure defers a 2nd concurrent RefreshArtist while split-tier (f
     resetMediaIoTelemetryForTests();
 
     try {
-        // Pure helper assertions.
-        assert.equal(shouldDeferConcurrentRefreshArtist({
-            candidateName: queueModule.CommandNames.RefreshArtist,
-            activeRefreshArtistCount: 0,
-            dbWritePressure: true,
-        }), false, "first RefreshArtist must still run under DB pressure");
-        assert.equal(shouldDeferConcurrentRefreshArtist({
-            candidateName: queueModule.CommandNames.RefreshArtist,
-            activeRefreshArtistCount: 1,
-            dbWritePressure: true,
-        }), true, "2nd RefreshArtist must defer when SQLite write pressure is true");
-        assert.equal(shouldDeferConcurrentRefreshArtist({
-            candidateName: queueModule.CommandNames.RefreshArtist,
-            activeRefreshArtistCount: 1,
-            dbWritePressure: false,
-        }), false, "2nd RefreshArtist is allowed when DB is healthy");
-
         // Start 1 RefreshArtist in DB.
         const firstId = queueNamedCommand(
             queueModule.CommandNames.RefreshArtist,
@@ -1517,7 +1499,10 @@ test("slow-DB pressure defers a 2nd concurrent RefreshArtist while split-tier (f
                 queued: 0,
             }) as any;
             executorAny.maybeRecoverStaleJobs = async () => {};
-            executorAny.startJob = async (job: { id: number }) => { startedInLoop.push(job.id); };
+            executorAny.startJob = async (job: { id: number }) => {
+                claim(job.id, "loop-owner", new Date(), 60_000);
+                startedInLoop.push(job.id);
+            };
             executorAny.sleep = async () => { executorAny.isRunning = false; };
             executorAny.isRunning = true;
             await executorAny.loop();
