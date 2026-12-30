@@ -71,6 +71,9 @@ async def _get_downloadable_or_replacement(self, item_id, quality=2, is_retry=Fa
         replacement_id = None if is_retry else _replacement_track_id(self.client, item_id)
         if replacement_id:
             return await self.get_downloadable(replacement_id, quality, is_retry=True)
+        if isinstance(error, _NoMediaUrl) and quality == 1:
+            # Part of the older catalogue exists as 128 kbps MP3 only.
+            return await self.get_downloadable(item_id, 0, is_retry=True)
         if isinstance(error, _NoMediaUrl):
             raise
         raise NonStreamableError(f"Deezer refused this track: {error}") from error

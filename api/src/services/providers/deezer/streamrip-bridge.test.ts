@@ -40,7 +40,7 @@ class DeezerClient:
         self.client.session.status = track.get("status", 200)
         self.client.session.request("POST", "https://media.deezer.com/v1/get_url")
         if "error" in track: raise DeezerError(track["error"])
-        return track.get("url") or self._get_encrypted_file_url(item_id, "", "")
+        return track.get("url") or track.get("urls", {}).get(str(quality)) or self._get_encrypted_file_url(item_id, "", "")
 
 module("requests"); module("requests.adapters", HTTPAdapter=lambda **_: None)
 module("deezer"); module("deezer.errors", DeezerError=DeezerError)
@@ -52,14 +52,14 @@ TRACKS = json.loads(sys.argv[2])
 runpy.run_path(sys.argv[1], run_name="bridge")
 async def resolve():
     try:
-        return {"url": await DeezerClient().get_downloadable("1")}
+        return {"url": await DeezerClient().get_downloadable("1", int(sys.argv[3]))}
     except NonStreamableError as error:
         return {"skipped": str(error)}
 print(json.dumps(asyncio.run(resolve())))
 `;
 
-function resolveTrack(tracks: Record<string, unknown>): { url?: string; skipped?: string } {
-  const result = spawnSync("python3", ["-c", STUBS, BRIDGE, JSON.stringify(tracks)], { encoding: "utf8" });
+function resolveTrack(tracks: Record<string, unknown>, quality = 2): { url?: string; skipped?: string } {
+  const result = spawnSync("python3", ["-c", STUBS, BRIDGE, JSON.stringify(tracks), String(quality)], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
@@ -68,6 +68,13 @@ test("a Deezer track without media uses the replacement track Deezer names", () 
   assert.deepEqual(resolveTrack({ 1: { FALLBACK: { SNG_ID: "2" } }, 2: { url: "https://cdn/2" } }), { url: "https://cdn/2" });
   assert.deepEqual(resolveTrack({ 1: { status: 403, FALLBACK: { SNG_ID: "2" } }, 2: { url: "https://cdn/2" } }), { url: "https://cdn/2" });
   assert.deepEqual(resolveTrack({ 1: { error: "token refused", FALLBACK: { SNG_ID: "2" } }, 2: { url: "https://cdn/2" } }), { url: "https://cdn/2" });
+});
+
+test("a lossy request takes 128 kbps when Deezer holds nothing better, a FLAC request does not", () => {
+  const tracks = { 1: { urls: { 0: "https://cdn/128" } } };
+  assert.deepEqual(resolveTrack(tracks, 1), { url: "https://cdn/128" });
+  assert.match(resolveTrack(tracks, 2).skipped ?? "", /no media URL for this track/);
+  assert.deepEqual(resolveTrack({ 1: { urls: { 0: "https://cdn/128", 1: "https://cdn/320" } } }, 1), { url: "https://cdn/320" });
 });
 
 test("a Deezer track without media or replacement is skipped with its own reason", () => {

@@ -9,6 +9,11 @@ All notable changes to this project are documented in this file.
 - After an import, the check for files that are already there and the clean-up of
   unmonitored files read one album or artist. They read the whole library before,
   which took over a minute each on a busy hard disk.
+- A signed-in Deezer now says per track in which quality it has the music. Every
+  track counted as FLAC before, while part of the older catalogue exists as 128 kbps
+  MP3 only. Such albums were chosen for Deezer and then arrived half empty. Stored
+  albums follow with their next track list refresh. Where 128 kbps is the only
+  source and the quality profile allows it, it is downloaded instead of refused.
 - YouTube downloads pause between tracks, with yt-dlp's own preset against rate
   limits. Without a pause YouTube sooner asks for a bot check, and that stops all
   its downloads for hours.
