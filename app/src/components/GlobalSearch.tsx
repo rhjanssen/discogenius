@@ -55,18 +55,6 @@ const Add24 = bundleIcon(Add24Filled, Add24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 
-const searchBoxRadius = tokens.borderRadiusCircular;
-const searchUnderlineHeight = "4px";
-const searchUnderlineOverlayHeight = "16px";
-const searchUnderlineExpandAfter = {
-    transform: "scaleX(1)",
-    opacity: 1,
-    transitionProperty: "transform, opacity",
-    transitionDuration: tokens.durationNormal,
-    transitionTimingFunction: tokens.curveDecelerateMid,
-    transitionDelay: "0ms",
-};
-
 const useStyles = makeStyles({
     container: {
         position: "relative",
@@ -76,74 +64,20 @@ const useStyles = makeStyles({
         alignItems: "center",
         overflow: "visible",
     },
+    // Fluent's own focus line, in more colours and in the shape of a pill.
     searchBox: {
         width: "100%",
-        borderRadius: searchBoxRadius,
-        overflow: "hidden",
-        isolation: "isolate",
-        borderTopColor: "transparent !important",
-        borderRightColor: "transparent !important",
-        borderBottomColor: "transparent !important",
-        borderLeftColor: "transparent !important",
-        boxShadow: "none",
-        "&:hover": {
-            borderTopColor: "transparent !important",
-            borderRightColor: "transparent !important",
-            borderBottomColor: "transparent !important",
-            borderLeftColor: "transparent !important",
-            boxShadow: "none",
-        },
-        "&:active": {
-            borderTopColor: "transparent !important",
-            borderRightColor: "transparent !important",
-            borderBottomColor: "transparent !important",
-            borderLeftColor: "transparent !important",
-            boxShadow: "none",
-        },
-        "&&:focus-within": {
-            borderBottomColor: "transparent !important",
-            borderTopColor: "transparent !important",
-            borderRightColor: "transparent !important",
-            borderLeftColor: "transparent !important",
-            borderBottomStyle: "solid",
-            boxShadow: "none",
-        },
-        "&&:focus-within:active": {
-            borderBottomColor: "transparent !important",
-            borderTopColor: "transparent !important",
-            borderRightColor: "transparent !important",
-            borderLeftColor: "transparent !important",
-            borderBottomStyle: "solid",
-            boxShadow: "none",
-        },
-        "&::after": {
-            left: "-2px",
-            right: "-2px",
-            bottom: "-2px",
-            height: searchUnderlineOverlayHeight,
+        borderRadius: tokens.borderRadiusCircular,
+        "::after": {
+            height: "50%",
+            borderBottomLeftRadius: tokens.borderRadiusCircular,
+            borderBottomRightRadius: tokens.borderRadiusCircular,
+            borderBottomStyle: "none",
             backgroundImage: "var(--dg-search-underline-gradient)",
-            backgroundPosition: "left bottom",
-            backgroundRepeat: "no-repeat",
-            backgroundSize: "calc(100% + 4px) 4px",
-            clipPath: `inset(calc(100% - ${searchUnderlineHeight}) 0 0 0 round 0 0 ${searchBoxRadius} ${searchBoxRadius})`,
-            borderBottom: "none",
-            borderBottomLeftRadius: searchBoxRadius,
-            borderBottomRightRadius: searchBoxRadius,
-            transformOrigin: "center",
-            transform: "scaleX(0)",
-            opacity: 0,
-            transitionProperty: "transform, opacity",
-            transitionDuration: tokens.durationNormal,
-            transitionTimingFunction: tokens.curveEasyEase,
-            transitionDelay: "0ms",
-            zIndex: 2,
-            pointerEvents: "none",
         },
-        "&:focus-within::after": searchUnderlineExpandAfter,
-        "&:focus-within:active::after": searchUnderlineExpandAfter,
     },
     searchBoxOpen: {
-        "&::after": searchUnderlineExpandAfter,
+        "::after": { transform: "scaleX(1)" },
     },
     resultsContainer: {
         position: "fixed",
@@ -1020,6 +954,7 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
             <SearchBox
                 id={searchInputId}
                 name="global-search"
+                appearance="filled-lighter"
                 placeholder="Search or add music…"
                 dismiss={{ "aria-label": "Clear search" }}
                 value={searchQuery}
