@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.65.0] - 2026-12-30
+
 ### Fixed
 
 - After an import, the check for files that are already there and the clean-up of
