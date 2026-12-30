@@ -37,8 +37,7 @@ SEARCH_FILTERS = {
 # twoColumn renderer — surface a reconnect message instead of that dump.
 AUTH_REQUIRED_MESSAGE = (
     "YouTube Music authentication is missing or expired. "
-    "Sign in at music.youtube.com, then reconnect Browser headers "
-    "(Copy as Node.js fetch) and cookies in Discogenius Auth."
+    "Connect YouTube Music again in Settings."
 )
 
 # Avoid the useless "Mozilla/5.0" stub some pastes produce; match ytmusicapi's

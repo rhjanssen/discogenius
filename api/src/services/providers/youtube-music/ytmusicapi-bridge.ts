@@ -42,8 +42,7 @@ const MAX_BRIDGE_OUTPUT_BYTES = 32 * 1024 * 1024;
 /** Shared with the Python bridge — keep the reconnect wording identical. */
 export const YOUTUBE_MUSIC_AUTH_REQUIRED_MESSAGE =
   "YouTube Music authentication is missing or expired. "
-  + "Sign in at music.youtube.com, then reconnect Browser headers "
-  + "(Copy as Node.js fetch) and cookies in Discogenius Auth.";
+  + "Connect YouTube Music again in Settings.";
 
 export function getYtMusicPythonBinary(): string {
   if (process.env.YTMUSICAPI_PYTHON_BIN?.trim()) {

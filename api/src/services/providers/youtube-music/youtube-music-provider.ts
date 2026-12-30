@@ -26,7 +26,9 @@ import {
   clearYouTubeMusicCredentials,
   getYouTubeMusicCredentialState,
   withYouTubeMusicCookiesCopy,
-  saveYouTubeMusicCredentials,
+  parseYouTubeMusicLogin,
+  saveYouTubeMusicLogin,
+  verifyYouTubeMusicLogin,
   YOUTUBE_MUSIC_COOKIES_FILE,
 } from "./youtube-music-auth.js";
 import { releaseYouTubeBotCheckHold } from "./youtube-bot-check.js";
@@ -188,29 +190,21 @@ export class YouTubeMusicProvider implements StreamingProvider {
     // credentials; auth adds account/restricted-media access.
     mediaAccessRequiresConnection: false,
     setupIntro:
-      "Follow the steps below, then paste the DevTools exports. Secret values stay masked and are stored only in this provider's config directory.",
+      "Copy one request of a signed-in YouTube Music window. Discogenius checks the login with YouTube before it saves it.",
     setupInstructions: [
-      "Open https://music.youtube.com while signed in, then open DevTools → Network and reload Library.",
-      "Find a request whose URL contains youtubei/v1/browse (or another youtubei call).",
-      "Right-click it → Copy → Copy as Node.js fetch and paste the whole snippet into Browser headers. Discogenius keeps Authorization, Cookie (if present), and the other auth headers it needs.",
-      "Chrome often omits Cookie from that paste and only sets credentials: \"include\". If there is no cookie line in the headers object, also export cookies with the \"Get cookies.txt LOCALLY\" extension for youtube.com / music.youtube.com and paste that into YouTube cookies — that file is what fills Cookie for ytmusicapi and yt-dlp.",
+      "Open a private window, sign in at https://music.youtube.com and press F12 to open the developer tools.",
+      "Choose Network, open your Library, and type youtubei in the filter box.",
+      "Right-click a request named browse → Copy → Copy as fetch (Node.js), and paste it below.",
+      "Close the private window at once. YouTube replaces the cookies of a session that stays open, and the copy stops working.",
     ],
     credentialFields: [
       {
-        key: "headersJson",
-        label: "Browser headers (Copy as Node.js fetch)",
+        key: "login",
+        label: "Copied request or cookies",
         secret: true,
         multiline: true,
-        required: false,
-        helpText: "Paste the full fetch(...) snippet. Do not paste the Response JSON.",
-      },
-      {
-        key: "cookies",
-        label: "YouTube cookies (cookies.txt)",
-        secret: true,
-        multiline: true,
-        required: false,
-        helpText: "Required when the fetch paste has no cookie header (common with credentials: \"include\"). Use \"Get cookies.txt LOCALLY\". Sign in and export from a private window, then close that window at once: YouTube replaces the cookies of an open session, and the export stops working.",
+        required: true,
+        helpText: "A cookies.txt export or a Cookie header works too.",
       },
     ],
   },
@@ -359,10 +353,9 @@ export class YouTubeMusicProvider implements StreamingProvider {
   }
 
   async saveCredentials(credentials: Record<string, unknown>): Promise<void> {
-    saveYouTubeMusicCredentials({
-      headers: credentials.headersJson ?? credentials.headers,
-      cookies: credentials.cookies ?? credentials.cookiesText,
-    });
+    const login = parseYouTubeMusicLogin(credentials.login);
+    await verifyYouTubeMusicLogin(login);
+    saveYouTubeMusicLogin(login);
     await releaseYouTubeBotCheckHold(0);
   }
 
@@ -406,7 +399,7 @@ export class YouTubeMusicProvider implements StreamingProvider {
       user: null,
       message: connected
         ? undefined
-        : "Public YouTube Music catalog access is available. Add browser headers or cookies for library imports, restricted media, and account-specific availability.",
+        : "Public YouTube Music catalog access is available. Connect an account for library imports, restricted media, and account-specific availability.",
     };
   }
 
@@ -422,7 +415,7 @@ export class YouTubeMusicProvider implements StreamingProvider {
         status: authenticated ? "ok" : "warning",
         message: authenticated
           ? "YouTube browser credentials are configured in the provider-owned config directory."
-          : "Public catalog access needs no login; browser headers/cookies are still required for library imports and restricted media.",
+          : "Public catalog access needs no login; an account is still required for library imports and restricted media.",
         checkedAt,
         details: {
           authKind: this.manifest.auth.kind,

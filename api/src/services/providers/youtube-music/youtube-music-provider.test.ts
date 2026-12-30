@@ -20,7 +20,8 @@ const {
   getYouTubeMusicCredentialState,
   loadYouTubeMusicHeaders,
   normalizeYouTubeMusicCookies,
-  saveYouTubeMusicCredentials,
+  parseYouTubeMusicLogin,
+  saveYouTubeMusicLogin,
 } = await import("./youtube-music-auth.js");
 const { initDatabase } = await import("../../../database.js");
 const { updateConfig } = await import("../../config/config.js");
@@ -263,7 +264,7 @@ test("fixture-backed catalog maps search, album tracks, artists, and videos", as
 });
 
 test("authenticated import adapter exposes library, liked music, playlists, and discovery mixes", async () => {
-  saveYouTubeMusicCredentials({ headers: { Authorization: "SAPISIDHASH test-hash", Cookie: "SAPISID=test-secret; __Secure-3PAPISID=second-secret" } });
+  saveYouTubeMusicLogin(parseYouTubeMusicLogin("SAPISID=test-secret; __Secure-3PAPISID=second-secret"));
   const bridge = new FixtureBridge();
   const catalog = new YouTubeMusicCatalog(bridge);
   const sources = await catalog.listImportSources();
@@ -335,43 +336,25 @@ test("URL parsing preserves stable IDs across YouTube and YouTube Music hosts", 
   assert.equal(parseYouTubeMusicUrl("https://youtube.com/@bastille"), null, "handles are not stable channel IDs");
 });
 
-test("credentials are normalized into provider-owned header and Netscape cookie files", () => {
+test("a Cookie header alone is a complete login", () => {
   clearYouTubeMusicCredentials();
-  saveYouTubeMusicCredentials({
-    headers: JSON.stringify({
-      Authorization: "SAPISIDHASH test-hash",
-      "X-Goog-AuthUser": "0",
-      "sec-ch-ua": "should-be-dropped",
-    }),
-    cookies: "Cookie: SAPISID=test-secret; __Secure-3PAPISID=second-secret",
-  });
+  saveYouTubeMusicLogin(parseYouTubeMusicLogin("Cookie: SAPISID=test-secret; __Secure-3PAPISID=second-secret"));
 
-  const state = getYouTubeMusicCredentialState();
-  assert.deepEqual(state, { browserHeadersConfigured: true, cookiesConfigured: true });
-  assert.equal(path.dirname(YOUTUBE_MUSIC_HEADERS_FILE), path.dirname(YOUTUBE_MUSIC_COOKIES_FILE));
-  assert.match(YOUTUBE_MUSIC_HEADERS_FILE, /providers[\\/]youtube-music[\\/]browser\.json$/u);
-  const storedHeaders = loadYouTubeMusicHeaders();
-  assert.equal(storedHeaders?.Cookie, "SAPISID=test-secret; __Secure-3PAPISID=second-secret");
-  assert.equal(storedHeaders?.Authorization, "SAPISIDHASH test-hash");
-  assert.equal(storedHeaders?.["X-Goog-AuthUser"], "0");
-  assert.equal((storedHeaders as Record<string, string> | null)?.["sec-ch-ua"], undefined);
+  assert.deepEqual(getYouTubeMusicCredentialState(), { browserHeadersConfigured: true, cookiesConfigured: true });
+  const stored = loadYouTubeMusicHeaders();
+  assert.equal(stored?.Cookie, "SAPISID=test-secret; __Secure-3PAPISID=second-secret");
+  assert.match(stored?.Authorization ?? "", /SAPISIDHASH/u, "ytmusicapi recognises a browser login by this word");
   const cookies = fs.readFileSync(YOUTUBE_MUSIC_COOKIES_FILE, "utf8");
   assert.match(cookies, /^# Netscape HTTP Cookie File/u);
   assert.match(cookies, /\.youtube\.com\tTRUE\t\/\tTRUE\t2147483647\tSAPISID\ttest-secret/u);
 
+  assert.throws(() => parseYouTubeMusicLogin({ headers: { Cookie: "safe\r\nInjected: bad" } }), /control character/i);
   assert.throws(
-    () => saveYouTubeMusicCredentials({ headers: { Cookie: "safe\r\nInjected: bad" } }),
-    /control character/i,
-  );
-  assert.throws(
-    () => saveYouTubeMusicCredentials({
-      headers: JSON.stringify({
-        responseContext: { serviceTrackingParams: [] },
-        contents: { singleColumnBrowseResultsRenderer: {} },
-      }),
-    }),
+    () => parseYouTubeMusicLogin(JSON.stringify({ responseContext: {}, contents: {} })),
     /response body, not request headers/i,
   );
+  assert.throws(() => parseYouTubeMusicLogin("PREF=dark; YSC=visitor"), /not from a signed-in session/i);
+  assert.throws(() => parseYouTubeMusicLogin("  "), /Paste the copied request/i);
   clearYouTubeMusicCredentials();
   assert.deepEqual(getYouTubeMusicCredentialState(), { browserHeadersConfigured: false, cookiesConfigured: false });
 });
@@ -395,7 +378,7 @@ test("Copy as Node.js fetch paste is accepted and trimmed to auth headers", () =
   "method": "POST"
 });`;
 
-  saveYouTubeMusicCredentials({ headers: fetchPaste });
+  saveYouTubeMusicLogin(parseYouTubeMusicLogin(fetchPaste));
 
   const stored = JSON.parse(fs.readFileSync(YOUTUBE_MUSIC_HEADERS_FILE, "utf8")) as Record<string, string>;
   assert.equal(stored.Authorization, "SAPISIDHASH abc123");
@@ -410,32 +393,12 @@ test("Copy as Node.js fetch paste is accepted and trimmed to auth headers", () =
   clearYouTubeMusicCredentials();
 });
 
-test("fetch paste without Cookie can be completed with a cookies.txt export", () => {
-  clearYouTubeMusicCredentials();
-  const fetchWithoutCookie = `fetch("https://music.youtube.com/youtubei/v1/browse", {
-  "headers": {
-    "authorization": "SAPISIDHASH xyz",
-    "x-goog-authuser": "1",
-    "content-type": "application/json"
-  },
+test("a fetch paste without cookies says which copy to use", () => {
+  assert.throws(() => parseYouTubeMusicLogin(`fetch("https://music.youtube.com/youtubei/v1/browse", {
+  "headers": { "authorization": "SAPISIDHASH xyz", "x-goog-authuser": "1" },
   "method": "POST",
   "credentials": "include"
-});`;
-  const netscape = [
-    "# Netscape HTTP Cookie File",
-    ".youtube.com\tTRUE\t/\tTRUE\t2147483647\tSAPISID\textension-secret",
-  ].join("\n");
-
-  assert.throws(
-    () => saveYouTubeMusicCredentials({ headers: fetchWithoutCookie }),
-    /missing Cookie/i,
-  );
-
-  saveYouTubeMusicCredentials({ headers: fetchWithoutCookie, cookies: netscape });
-  assert.equal(loadYouTubeMusicHeaders()?.Cookie, "SAPISID=extension-secret");
-  assert.equal(loadYouTubeMusicHeaders()?.Authorization, "SAPISIDHASH xyz");
-  assert.equal(loadYouTubeMusicHeaders()?.["X-Goog-AuthUser"], "1");
-  clearYouTubeMusicCredentials();
+});`), /no cookies in it.*Copy as fetch \(Node\.js\)/iu);
 });
 
 test("Netscape cookies keep youtube.com family cookies and drop unrelated hosts", () => {
@@ -451,14 +414,7 @@ test("Netscape cookies keep youtube.com family cookies and drop unrelated hosts"
   ].join("\n");
 
   clearYouTubeMusicCredentials();
-  saveYouTubeMusicCredentials({
-    headers: {
-      Authorization: "SAPISIDHASH keep-me",
-      Cookie: "stale=header",
-      "X-Goog-AuthUser": "0",
-    },
-    cookies: netscape,
-  });
+  saveYouTubeMusicLogin(parseYouTubeMusicLogin(netscape));
 
   assert.equal(
     loadYouTubeMusicHeaders()?.Cookie,
@@ -613,13 +569,13 @@ test("liked music import fails clearly when browser headers are missing", async 
 
 test("stub User-Agent is upgraded when saving YouTube Music credentials", () => {
   clearYouTubeMusicCredentials();
-  saveYouTubeMusicCredentials({
+  saveYouTubeMusicLogin(parseYouTubeMusicLogin({
     headers: {
       Authorization: "SAPISIDHASH test-hash",
       Cookie: "SAPISID=test-secret; __Secure-3PAPISID=second-secret",
       "User-Agent": "Mozilla/5.0",
     },
-  });
+  }));
   const stored = loadYouTubeMusicHeaders();
   assert.ok(stored?.["User-Agent"]);
   assert.notEqual(stored?.["User-Agent"], "Mozilla/5.0");
@@ -847,7 +803,22 @@ test("a YouTube bot check holds the provider until new cookies or a few hours ha
   assert.equal(providerNeedsReauth("youtube-music"), false);
 
   await recordProviderAuthFailure("youtube-music", "Sign in to confirm you're not a bot");
-  await new YouTubeMusicProvider().saveCredentials({ cookies: "SID=test-sid; HSID=test-hsid" });
+  clearYouTubeMusicCredentials();
+  const connect = async (page: string) => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(page)) as typeof fetch;
+    try {
+      await new YouTubeMusicProvider().saveCredentials({ login: "SAPISID=test-secret" });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  };
+  await assert.rejects(connect('{"LOGGED_IN":false}'), /no longer accepts these cookies/i);
+  assert.equal(getYouTubeMusicCredentialState().cookiesConfigured, false, "a refused login is not saved");
+  assert.equal(providerNeedsReauth("youtube-music"), true);
+
+  await connect('{"LOGGED_IN":true}');
+  assert.equal(getYouTubeMusicCredentialState().cookiesConfigured, true);
   assert.equal(providerNeedsReauth("youtube-music"), false);
 });
 
