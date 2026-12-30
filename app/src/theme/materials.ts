@@ -1,5 +1,5 @@
 import { makeStaticStyles, shorthands, tokens } from "@fluentui/react-components";
-import { acrylicBlurRadius, acrylicFilterVariable, chromeBaseOpacityVariable, materialTokens } from "@/theme/theme";
+import { acrylicBlurRadius, chromeBaseOpacityVariable, materialTokens } from "@/theme/theme";
 
 /**
  * The one material system (docs/design/materials-and-layering.md):
@@ -7,8 +7,7 @@ import { acrylicBlurRadius, acrylicFilterVariable, chromeBaseOpacityVariable, ma
  * - layer: the content region beside the nav pane (`contentLayerStyles`);
  * - cards: translucent WinUI card fills (`cardSurfaceStyles`, `cardSecondarySurfaceStyles`);
  * - Acrylic: chrome (header blurred; nav pane and rail unblurred over the base) and
- *   light-dismiss transient surfaces. The blur and luminosity filters are the
- *   per-theme `--dg-material-acrylic-filter`.
+ *   light-dismiss transient surfaces.
  *   Dialogs are solid, as WinUI's ContentDialog, over Smoke.
  * Fill values live in `theme.ts` (`getMaterialPalette`) as `--dg-*` custom properties.
  */
@@ -58,10 +57,10 @@ export const chromeBaseStyles = {
   [noBackdropFilterSupport]: { opacity: 1 },
 } as const;
 
-/** WinUI in-app Acrylic for what floats above the page: blur + luminosity filters, luminosity fill, tint, grain. Solid where it cannot or should not blur. */
+/** WinUI in-app Acrylic for what floats above the page: blur, luminosity fill, tint, grain. Solid where it cannot or should not blur. */
 const acrylicSurfaceStyles = {
   ...acrylicLayers(materialTokens.acrylicLuminosity, acrylicFallback, `, linear-gradient(${materialTokens.acrylicTint}, ${materialTokens.acrylicTint})`),
-  backdropFilter: `var(${acrylicFilterVariable})`,
+  backdropFilter: `blur(${acrylicBlurRadius}) saturate(125%)`,
   [noBackdropFilterSupport]: acrylicFallback,
 } as const;
 

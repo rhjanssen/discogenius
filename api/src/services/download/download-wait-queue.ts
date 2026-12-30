@@ -13,7 +13,7 @@ import {
 } from "../music/acquisition-download-command.js";
 import { evaluateWaitingAcquisitionPlan } from "./waiting-acquisition-plan.js";
 import type { AnyCommandBody } from "../commands/command-model.js";
-import { authHoldRecord, providerNeedsReauth } from "../providers/provider-auth-state.js";
+import { providerNeedsReauth } from "../providers/provider-auth-state.js";
 import { parseJsonObject } from "../../utils/json.js";
 
 export type DownloadWaitMediaKind = "album" | "track" | "video";
@@ -473,11 +473,7 @@ export class DownloadWaitQueue {
     }
 
     const position = input.position === "front" ? "front" : "back";
-    const payload = { ...(input.payload ?? {}) };
-    const providerId = String(input.provider || payload.provider || "").trim().toLowerCase();
-    if (providerId && providerNeedsReauth(providerId) && payload.authHold == null) {
-      payload.authHold = authHoldRecord(providerId);
-    }
+    const payload = input.payload ?? {};
     const trackIds = input.trackIds ?? [];
     const identity = this.albumIdentity(input);
     const inserted = retrySqliteBusySync(() => db.transaction(() => {
@@ -857,21 +853,15 @@ export class DownloadWaitQueue {
   }
 
   /** Put a started download back on its wait row without failing it or burning a retry. */
-  static releaseForAuthHold(commandId: number, provider: string): void {
-    const hold = JSON.stringify(authHoldRecord(provider));
+  static releaseForAuthHold(commandId: number): void {
     const release = db.transaction(() => {
       db.prepare(`
         UPDATE DownloadQueue
         SET command_id = NULL,
             claimed_at = NULL,
-            payload = json_set(
-              CASE WHEN json_valid(payload) THEN payload ELSE '{}' END,
-              '$.authHold',
-              json(?)
-            ),
             updated_at = CURRENT_TIMESTAMP
         WHERE command_id = ?
-      `).run(hold, commandId);
+      `).run(commandId);
       db.prepare(`DELETE FROM commands WHERE id = ? AND status = 'started'`).run(commandId);
     });
     release();

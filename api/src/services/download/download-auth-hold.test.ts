@@ -8,6 +8,7 @@ const { tempDir } = prepareActiveSchemaEnv("auth-hold");
 const dbModule = await import("../../database.js");
 dbModule.initDatabase();
 const { DownloadWaitQueue } = await import("./download-wait-queue.js");
+const { DownloadQueueQueryService } = await import("./download-queue-query-service.js");
 const auth = await import("../providers/provider-auth-state.js");
 const { retryAuthFailedAlbums } = await import("./download-auth-retry.js");
 const { appEvents } = await import("../commands/app-events.js");
@@ -63,14 +64,13 @@ test("a Tidal auth failure holds its queue while Deezer still starts, in the ori
     assert.equal(deezerCommand.attempts, 0);
 
     for (const id of [first, second]) {
-      const row = dbModule.db.prepare("SELECT command_id, payload, queue_order FROM DownloadQueue WHERE id = ?").get(id) as {
-        command_id: number | null;
-        payload: string;
-        queue_order: number;
-      };
-      assert.equal(row.command_id, null);
-      assert.match(row.payload, /Waiting for Tidal login/);
+      assert.equal(DownloadWaitQueue.get(id)?.command_id, null);
     }
+    const waitingFor = () => Object.fromEntries(DownloadQueueQueryService.getQueue({ limit: 10, offset: 0 }).items
+      .map((item) => [item.title, item.statusMessage]));
+    assert.deepEqual(waitingFor(), {
+      First: "Waiting for Tidal login", Second: "Waiting for Tidal login", "Deezer album": undefined,
+    });
     assert.equal((dbModule.db.prepare("SELECT COUNT(*) AS n FROM commands WHERE status = 'failed'").get() as { n: number }).n, 0);
 
     await auth.recordProviderAuthFailure("tidal", "token has expired");
@@ -78,12 +78,11 @@ test("a Tidal auth failure holds its queue while Deezer still starts, in the ori
 
     await auth.recordProviderAuthOk("tidal");
     assert.equal(events.length, 2);
+    assert.equal(waitingFor().First, undefined);
     const resumedFirst = admitNextPage();
     assert.equal(resumedFirst.claimed?.wait.id, first);
     const resumedSecond = admitNextPage();
     assert.equal(resumedSecond.claimed?.wait.id, second);
-    const held = dbModule.db.prepare("SELECT payload FROM DownloadQueue WHERE id = ?").get(first) as { payload: string };
-    assert.equal(JSON.parse(held.payload).authHold, undefined);
   } finally {
     appEvents.off(AppEvent.PROVIDER_AUTH_CHANGED, onAuth);
   }
@@ -115,13 +114,8 @@ test("a started download that hits an auth error returns to the queue instead of
     notify: false,
   });
   dbModule.db.prepare("UPDATE DownloadQueue SET command_id = ? WHERE id = ?").run(commandId, wait.id);
-  DownloadWaitQueue.releaseForAuthHold(commandId, "tidal");
-  const row = dbModule.db.prepare("SELECT command_id, payload FROM DownloadQueue WHERE id = ?").get(wait.id) as {
-    command_id: number | null;
-    payload: string;
-  };
-  assert.equal(row.command_id, null);
-  assert.match(row.payload, /Waiting for Tidal login/);
+  DownloadWaitQueue.releaseForAuthHold(commandId);
+  assert.equal(DownloadWaitQueue.get(wait.id)?.command_id, null);
   assert.equal(dbModule.db.prepare("SELECT id FROM commands WHERE id = ?").get(commandId), undefined);
   assert.equal(
     (dbModule.db.prepare("SELECT COUNT(*) AS n FROM commands WHERE status = 'failed'").get() as { n: number }).n,

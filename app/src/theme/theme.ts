@@ -211,50 +211,25 @@ export interface MaterialFill {
 const fill = (color: string, alpha = 1): MaterialFill => ({ color, alpha });
 
 /**
- * WinUI AcrylicInAppFillColorDefault. WinUI paints the luminosity layer with a
- * luminosity blend, which keeps the backdrop's hue. CSS cannot blend a layer
- * with the page from inside sticky chrome (the chrome is its own stacking
- * context, so the blend only sees itself), so `backdrop` filters do that work
- * instead: contrast and brightness pin the backdrop's luminance into a narrow
- * band and saturate gives back its hue. The luminosity fill on top can then be
- * thin.
+ * WinUI AcrylicInAppFillColorDefault: a menu is grey with a hint of what is behind it,
+ * never a window on it. WinUI fills 96 % in dark and 85 % in light, blended by
+ * luminosity, which CSS cannot do from inside a stacking context. A plain fill of 89 %
+ * is as calm, and the least at which Foreground3 reads over any poster
+ * (`ultraBlurContrast.test.ts`).
  *
  * Chrome (nav pane, header, player bar) has no tint: that is what lifts a
  * flyout off it. It is the base under `paneLuminosityOpacity` of the base
  * colour. Header and player bar also have content scrolling beneath them, which
  * shows for 1 - `chromeBaseOpacity`. The pane has only the base there (no blur and no filter), so it is gated over the base and the UltraBlur wash,
  * not over arbitrary content.
- *
- * Light keeps WinUI's plain recipe at 89 % rather than 85 %: at 85 %
- * Foreground3 over a black poster measures 4.09:1, at 89 % 4.51:1
- * (`ultraBlurContrast.test.ts`).
  */
 export const acrylicRecipe = {
-    light: {
-        tint: "#FCFCFC", tintOpacity: 0, luminosityOpacity: 0.89, chromeBaseOpacity: 0.92, paneLuminosityOpacity: 0.5, fallback: "#F9F9F9",
-        backdrop: { contrast: 1, brightness: 1, saturate: 1.25 },
-    },
-    dark: {
-        tint: "#2C2C2C", tintOpacity: 0.15, luminosityOpacity: 0.38, chromeBaseOpacity: 0.7, paneLuminosityOpacity: 0.5, fallback: "#2C2C2C",
-        backdrop: { contrast: 0.5, brightness: 0.35, saturate: 3 },
-    },
+    light: { tint: "#FCFCFC", tintOpacity: 0, luminosityOpacity: 0.89, chromeBaseOpacity: 0.92, paneLuminosityOpacity: 0.5, fallback: "#F9F9F9" },
+    dark: { tint: "#2C2C2C", tintOpacity: 0.15, luminosityOpacity: 0.89, chromeBaseOpacity: 0.7, paneLuminosityOpacity: 0.5, fallback: "#2C2C2C" },
 } as const;
 
 export const acrylicBlurRadius = "30px";
-export const acrylicFilterVariable = "--dg-material-acrylic-filter";
 export const chromeBaseOpacityVariable = "--dg-material-chrome-base-opacity";
-
-/** The Acrylic `backdrop-filter` for one theme: blur, then the luminosity-pinning filters. */
-export function acrylicBackdropFilter(mode: "light" | "dark"): string {
-    const { contrast, brightness, saturate } = acrylicRecipe[mode].backdrop;
-    const percent = (name: string, value: number) => (value === 1 ? [] : [`${name}(${Math.round(value * 100)}%)`]);
-    return [
-        `blur(${acrylicBlurRadius})`,
-        ...percent("contrast", contrast),
-        ...percent("brightness", brightness),
-        ...percent("saturate", saturate),
-    ].join(" ");
-}
 
 export function getMaterialPalette(mode: "light" | "dark"): Record<MaterialToken, MaterialFill> {
     const acrylic = acrylicRecipe[mode];
@@ -341,7 +316,7 @@ export function buildMaterialCss(mode: "light" | "dark"): string {
         ["acrylicPaneLuminosity", base],
         ["acrylicTint", "transparent"],
     ]);
-    return `:root{${all}${acrylicFilterVariable}:${acrylicBackdropFilter(mode)};${chromeBaseOpacityVariable}:${acrylicRecipe[mode].chromeBaseOpacity};}@media (prefers-reduced-transparency: reduce){:root{${solid}${chromeBaseOpacityVariable}:1;}}`;
+    return `:root{${all}${chromeBaseOpacityVariable}:${acrylicRecipe[mode].chromeBaseOpacity};}@media (prefers-reduced-transparency: reduce){:root{${solid}${chromeBaseOpacityVariable}:1;}}`;
 }
 
 const ACRYLIC_NOISE_OPACITY = 0.02;

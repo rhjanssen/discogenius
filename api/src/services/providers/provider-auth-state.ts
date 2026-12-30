@@ -1,4 +1,4 @@
-import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { appEvents, AppEvent } from "../commands/app-events.js";
 import { normalizeProviderId, TIDAL_SESSION_WAIT_MESSAGE, YOUTUBE_COOKIES_EXPIRED_MESSAGE } from "./provider-auth-error.js";
 
@@ -147,16 +147,10 @@ export function queueHoldMessage(provider: string, lastError?: string | null): s
   return providerAuthCopy(provider, error).queueMessage;
 }
 
-export function authHoldRecord(provider: string, lastError?: string | null): { provider: string; message: string } {
-  const error = lastError !== undefined ? lastError : readRow(provider)?.last_error;
-  const copy = providerAuthCopy(provider, error);
-  return { provider: copy.provider, message: copy.queueMessage };
-}
-
-export function authHoldMessageFromPayload(value: unknown): string | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const message = (value as { message?: unknown }).message;
-  return typeof message === "string" && message.trim() ? message : undefined;
+/** What a waiting download of this service is waiting for, if its login is the reason. */
+export function authHoldMessage(provider: string | null | undefined): string | undefined {
+  const row = provider ? readRow(provider) : null;
+  return row?.status === "needs_reauth" ? providerAuthCopy(row.provider, row.last_error).queueMessage : undefined;
 }
 
 export function resetProviderAuthCacheForTests(): void {
@@ -235,82 +229,6 @@ function heldCount(provider: string): number {
   }
 }
 
-const AUTH_HOLD_QUEUE_CHUNK_SIZE = 25;
-
-async function stampHeld(provider: string, message: string): Promise<void> {
-  if (!provider) return;
-  const rows = db.prepare(`
-    SELECT id
-    FROM DownloadQueue
-    WHERE command_id IS NULL
-      AND LOWER(COALESCE(provider, '')) = ?
-      AND id NOT IN (
-        SELECT id
-        FROM DownloadQueue
-        WHERE command_id IS NULL
-          AND json_valid(payload)
-          AND json_extract(payload, '$.authHold.provider') = ?
-          AND json_extract(payload, '$.authHold.message') = ?
-      )
-  `).all(provider, provider, message) as Array<{ id: number }>;
-  if (rows.length === 0) return;
-
-  const payload = JSON.stringify({ provider, message });
-  const stmt = db.prepare(`
-    UPDATE DownloadQueue
-    SET payload = json_set(
-          CASE WHEN json_valid(payload) THEN payload ELSE '{}' END,
-          '$.authHold',
-          json(?)
-        ),
-        updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-      AND command_id IS NULL
-      AND EXISTS (
-        SELECT 1 FROM ProviderAuthState
-        WHERE provider = ? AND status = 'needs_reauth'
-      )
-  `);
-  await runGatedChunkedWrite(
-    rows,
-    (row) => { stmt.run(payload, row.id, provider); },
-    AUTH_HOLD_QUEUE_CHUNK_SIZE,
-    "provider-auth:stamp-held",
-  );
-}
-
-async function clearHeld(provider: string): Promise<void> {
-  const rows = db.prepare(`
-    SELECT id
-    FROM DownloadQueue
-    WHERE command_id IS NULL
-      AND json_valid(payload)
-      AND json_extract(payload, '$.authHold.provider') = ?
-  `).all(provider) as Array<{ id: number }>;
-  if (rows.length === 0) return;
-
-  const stmt = db.prepare(`
-    UPDATE DownloadQueue
-    SET payload = json_remove(
-          CASE WHEN json_valid(payload) THEN payload ELSE '{}' END,
-          '$.authHold'
-        ),
-        updated_at = CURRENT_TIMESTAMP
-    WHERE id = ?
-      AND command_id IS NULL
-      AND EXISTS (
-        SELECT 1 FROM ProviderAuthState
-        WHERE provider = ? AND status = 'ok'
-      )
-  `);
-  await runGatedChunkedWrite(
-    rows,
-    (row) => { stmt.run(row.id, provider); },
-    AUTH_HOLD_QUEUE_CHUNK_SIZE,
-    "provider-auth:clear-held",
-  );
-}
-
 function emitTransition(row: ProviderAuthRow): void {
   const copy = row.status === "needs_reauth" ? providerAuthCopy(row.provider, row.last_error) : null;
   appEvents.emit(AppEvent.PROVIDER_AUTH_CHANGED, {
@@ -372,13 +290,10 @@ export async function recordProviderAuthFailure(
       isTidalSessionWait(current.last_error) && !isTidalSessionWait(truncatedMessage)
     );
     if (!isAppleStuckUpdate && !isTidalEscalation) {
-      // Re-run stamping so a crash between persistRow and stampHeld converges.
-      await stampHeld(id, providerAuthCopy(id, current.last_error).queueMessage);
       return { provider: id, status: "needs_reauth", transitioned: false, persisted: false };
     }
   }
   const now = isoNow();
-  const copy = providerAuthCopy(id, truncatedMessage);
   const row: ProviderAuthRow = {
     provider: id,
     status: "needs_reauth",
@@ -394,7 +309,6 @@ export async function recordProviderAuthFailure(
   await withSqliteWriteGate(() => {
     persistRow(row);
   }, "provider-auth:needs-reauth");
-  await stampHeld(id, copy.queueMessage);
   emitTransition(row);
   return { provider: id, status: "needs_reauth", transitioned: current?.status !== "needs_reauth", persisted: true };
 }
@@ -423,8 +337,6 @@ export async function recordProviderAuthOk(provider: string, options: RecordProv
   // Steady state: a healthy provider refreshes often. Touch the row at most
   // every 6h unless the account label, saved credential, or probe time changed.
   if (!options.force && alreadyOk && !labelChanged && !credentialChanged && !probeChanged && recentOk(current)) {
-    // Re-run clearing so a crash between persistRow and clearHeld converges.
-    await clearHeld(id);
     return { provider: id, status: "ok", transitioned: false, persisted: false };
   }
   const transitioned = !alreadyOk;
@@ -445,7 +357,6 @@ export async function recordProviderAuthOk(provider: string, options: RecordProv
   await withSqliteWriteGate(() => {
     persistRow(row);
   }, "provider-auth:ok");
-  await clearHeld(id);
   if (notify) emitTransition(row);
   return { provider: id, status: "ok", transitioned, persisted: true };
 }

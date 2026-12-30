@@ -11,6 +11,9 @@ All notable changes to this project are documented in this file.
 - When no song of an album can be imported, the message says why. A disk that is too slow is no
   longer reported as a problem with the network.
 - The list of available playlists needs fewer reads from the disk.
+- When a service needs a new sign-in, the app no longer writes that on every waiting download, and
+  removes it from all of them afterwards. With thousands of albums waiting that kept other work back.
+- In the dark theme menus and pop-ups let far less of the page through, close to what Windows does.
 
 ### Fixed
 

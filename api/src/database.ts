@@ -539,7 +539,7 @@ const RETIRED_INDEXES = [
   "idx_provider_items_type", "idx_provider_release_members_release", "idx_track_files_path",
   "idx_provider_audio_variants_item", "idx_provider_track_matches_item", "idx_tracks_album_release_mbid",
   "idx_library_releases_library", "idx_acquisition_tracks_plan", "idx_download_queue_album_id",
-  "idx_track_files_canonical_artist", "idx_track_files_root_labels",
+  "idx_track_files_canonical_artist", "idx_track_files_root_labels", "idx_download_queue_held",
 ];
 
 /**

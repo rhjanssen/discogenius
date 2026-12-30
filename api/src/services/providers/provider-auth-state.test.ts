@@ -67,11 +67,6 @@ function insertWait(row: { ref: string; provider: string; order: number; command
   `).run(row.ref, row.provider, row.payload ?? "{}", row.order, row.commandId ?? null);
 }
 
-function payloadOf(ref: string): string {
-  const row = dbModule.db.prepare("SELECT payload FROM DownloadQueue WHERE ref_key = ?").get(ref) as { payload: string };
-  return row.payload;
-}
-
 test("needs_reauth holds unclaimed rows once, and a valid login resumes them once", async () => {
   const events: Array<{ provider: string; status: string; held: number; banner: string | null }> = [];
   const onAuth = (payload: { provider: string; status: string; held: number; banner: string | null }) => {
@@ -100,10 +95,8 @@ test("needs_reauth holds unclaimed rows once, and a valid login resumes them onc
     assert.equal(events.length, 1);
     assert.equal(events[0]?.banner, "Sign in to Tidal again");
     assert.equal(events[0]?.held, 2);
-    assert.match(payloadOf("tidal-a"), /Waiting for Tidal login/);
-    assert.match(payloadOf("tidal-b"), /Waiting for Tidal login/);
-    assert.equal(payloadOf("tidal-running"), "{}");
-    assert.equal(payloadOf("deezer-a"), "{}");
+    assert.equal(auth.authHoldMessage("Tidal"), "Waiting for Tidal login");
+    assert.equal(auth.authHoldMessage("deezer"), undefined);
     assert.equal(auth.providerNeedsReauth("tidal"), true);
     assert.equal(auth.providerNeedsReauth("deezer"), false);
     const stamped = dbModule.db.prepare(
@@ -125,8 +118,7 @@ test("needs_reauth holds unclaimed rows once, and a valid login resumes them onc
     assert.equal(events.length, 2);
     assert.equal(events[1]?.status, "ok");
     assert.equal(events[1]?.banner, null);
-    assert.equal(JSON.parse(payloadOf("tidal-a")).authHold, undefined);
-    assert.equal(JSON.parse(payloadOf("deezer-a")).authHold, undefined);
+    assert.equal(auth.authHoldMessage("tidal"), undefined);
     assert.equal(auth.providerNeedsReauth("tidal"), false);
 
     const quiet = await auth.recordProviderAuthOk("tidal");

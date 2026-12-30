@@ -35,7 +35,7 @@ Alpha written as % of the colour (WinUI ARGB). D = dark, L = light.
 | List row hover / pressed, subtle buttons | Subtle | `#FFFFFF` @6% / @4% | `#000000` @3.7% / @2.4% | none | none | 4px |
 | Selected segment, toggle or option | Selected | `#FFFFFF` @14% | `#000000` @8% | as unselected | none | 4px |
 | Nav pane, app bar, player bar | Acrylic without a tint, one surface (`ChromeBackdrop`, `acrylicFillStyles`) | the base, with `#161616` @50% over it | the base, with `#F3F3F3` @50% over it | 1px CardStroke where the content layer meets it; SurfaceStroke on a bar without a pane beside it | none | 0 |
-| Flyout, menu, combobox popup, tooltip | Acrylic (in-app) | tint `#2C2C2C` @15%, luminosity `#2C2C2C`, blur 30px, fallback `#2C2C2C` | luminosity `#FCFCFC` @89%, blur 30px, fallback `#F9F9F9` | 1px SurfaceStrokeFlyout `#000000` @20% D / @6% L | `shadow16` (tooltip `shadow8`) | 8px (overlay) |
+| Flyout, menu, combobox popup, tooltip | Acrylic (in-app) | tint `#2C2C2C` @15%, luminosity `#2C2C2C` @89%, blur 30px, fallback `#2C2C2C` | luminosity `#FCFCFC` @89%, blur 30px, fallback `#F9F9F9` | 1px SurfaceStrokeFlyout `#000000` @20% D / @6% L | `shadow16` (tooltip `shadow8`) | 8px (overlay) |
 | Dialog / modal (ContentDialog-style) | **Solid layer, not glass**: body `SolidBackground Base` `#202020` / `#F3F3F3`; content area may use LayerFill Alt (`#FFFFFF` @5% D / solid `#FFFFFF` L); command bar row `SolidBackground Base` | — | — | 1px SurfaceStroke `#757575` @40% | `shadow64` | 8px (overlay) |
 | Page behind an open dialog / modal | Smoke overlay (always with dialogs) | `#000000` @30% | `#000000` @30% | — | — | — |
 | Content on Acrylic (e.g. card inside a flyout) | LayerOnAcrylic | `#FFFFFF` @3.5% | `#FFFFFF` @25% | ControlStroke | none | 4px |

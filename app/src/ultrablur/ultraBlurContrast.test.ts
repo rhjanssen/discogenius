@@ -175,20 +175,11 @@ describe("accent made from artwork", () => {
   });
 });
 
-/**
- * CSS filter functions as Chromium applies them to a backdrop-filter: in sRGB,
- * in order, clamped at the end (checked against rendered pixels in
- * `e2e/tests/materials.spec.ts`).
- */
-function acrylicFilter({ r, g, b }: RGB, mode: "light" | "dark"): RGB {
-  const { contrast: c, brightness, saturate: s } = acrylicRecipe[mode].backdrop;
-  const [x, y, z] = [r, g, b].map((v) => ((v / 255 - 0.5) * c + 0.5) * brightness);
-  const clamp = (v: number) => Math.min(1, Math.max(0, v)) * 255;
-  return {
-    r: clamp((0.213 + 0.787 * s) * x + (0.715 - 0.715 * s) * y + (0.072 - 0.072 * s) * z),
-    g: clamp((0.213 - 0.213 * s) * x + (0.715 + 0.285 * s) * y + (0.072 - 0.072 * s) * z),
-    b: clamp((0.213 - 0.213 * s) * x + (0.715 - 0.715 * s) * y + (0.072 + 0.928 * s) * z),
-  };
+/** `saturate(125%)` as Chromium applies it to a backdrop-filter: in sRGB, clamped at the end. */
+function saturated({ r, g, b }: RGB): RGB {
+  const grey = 0.213 * r + 0.715 * g + 0.072 * b;
+  const channel = (v: number) => Math.min(255, Math.max(0, grey + 1.25 * (v - grey)));
+  return { r: channel(r), g: channel(g), b: channel(b) };
 }
 
 // The grain is black-to-white turbulence at `noiseOpacity`.
@@ -199,7 +190,7 @@ const withGrain = (surface: RGB) => [
 
 function blurredAcrylic(backdrop: RGB, mode: "light" | "dark"): RGB {
   const palette = getMaterialPalette(mode);
-  return lay(palette.acrylicTint, lay(palette.acrylicLuminosity, acrylicFilter(backdrop, mode)));
+  return lay(palette.acrylicTint, lay(palette.acrylicLuminosity, saturated(backdrop)));
 }
 
 /** Header and player bar: the base over the blurred content, under the fill of the pane. */
@@ -266,13 +257,15 @@ describe("contrast on Acrylic over any backdrop", () => {
     });
   }
 
-  // WinUI's luminosity blend keeps the backdrop hue: dark chrome over blue
-  // artwork reads blue, not as a grey slab. Measured from a dark album page.
   it("dark: chrome over an artwork wash keeps the artwork hue", () => {
-    const wash = { r: 20, g: 52, b: 80 };
-    for (const chrome of [blurredAcrylic(wash, "dark"), paneAcrylic(wash, "dark")]) {
-      expect(chroma(chrome)).toBeGreaterThanOrEqual(15);
-      expect(chrome.b).toBeGreaterThan(chrome.r);
-    }
+    // Measured from a dark album page.
+    const chrome = paneAcrylic({ r: 20, g: 52, b: 80 }, "dark");
+    expect(chroma(chrome)).toBeGreaterThanOrEqual(15);
+    expect(chrome.b).toBeGreaterThan(chrome.r);
+  });
+
+  it.each(["light", "dark"] as const)("%s: a menu looks the same over a black and a white poster", (mode) => {
+    const [black, white] = ["#000000", "#ffffff"].map((poster) => blurredAcrylic(hexToRgb(poster), mode));
+    expect(white.g - black.g).toBeLessThanOrEqual(30);
   });
 });

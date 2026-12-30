@@ -72,45 +72,17 @@ function seedQueuedAlbums(count: number): void {
   })();
 }
 
-test("provider-auth-state persists auth row in one gate and stamps/clears 2,500 queued rows in bounded chunks", async () => {
+test("a service that loses its login costs one short write, however many albums wait for it", async () => {
   seedQueuedAlbums(2500);
+  const before = db.prepare("SELECT payload, updated_at FROM DownloadQueue ORDER BY id").all();
   captureSqliteWriteLockLabels(true);
 
   await recordProviderAuthFailure("tidal", "Tidal login expired (token has expired).");
-  const failLabels = takeSqliteWriteLockLabels();
-  assert.equal(failLabels[0], "provider-auth:needs-reauth");
-  const stampChunks = failLabels.filter((label) => label === "provider-auth:stamp-held");
-  assert.ok(stampChunks.length >= 20, `expected chunked stamping across 2,450 rows, got ${stampChunks.length} chunks`);
-
-  const stampedTidal = Number((db.prepare(`
-    SELECT COUNT(*) AS n FROM DownloadQueue
-    WHERE provider = 'tidal' AND json_extract(payload, '$.authHold.provider') = 'tidal'
-      AND json_extract(payload, '$.authHold.message') IS NOT NULL
-  `).get() as { n: number }).n);
-  const stampedDeezer = Number((db.prepare(`
-    SELECT COUNT(*) AS n FROM DownloadQueue
-    WHERE provider = 'deezer' AND json_extract(payload, '$.authHold') IS NOT NULL
-  `).get() as { n: number }).n);
-  assert.equal(stampedTidal, 2450, "every tidal wait row must have authHold stamped");
-  assert.equal(stampedDeezer, 0, "deezer wait rows must not be stamped by tidal failure");
-
+  assert.deepEqual(takeSqliteWriteLockLabels(), ["provider-auth:needs-reauth"]);
   await recordProviderAuthOk("tidal", { force: true });
-  const okLabels = takeSqliteWriteLockLabels();
-  assert.equal(okLabels[0], "provider-auth:ok");
-  const clearChunks = okLabels.filter((label) => label === "provider-auth:clear-held");
-  assert.ok(clearChunks.length >= 20, `expected chunked clearing across 2,450 rows, got ${clearChunks.length} chunks`);
+  assert.deepEqual(takeSqliteWriteLockLabels(), ["provider-auth:ok"]);
 
-  const remainingHeld = Number((db.prepare(`
-    SELECT COUNT(*) AS n FROM DownloadQueue
-    WHERE json_extract(payload, '$.authHold') IS NOT NULL
-  `).get() as { n: number }).n);
-  assert.equal(remainingHeld, 0, "every authHold must be cleared after provider auth recovery");
-
-  const diag = sqliteWriteMutexDiagnostics();
-  assert.ok(
-    diag.longestHoldMs <= DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS,
-    `expected all auth holds <= ${DEFAULT_SQLITE_WRITE_HOLD_BUDGET_MS}ms, got ${diag.longestHoldMs}ms (${diag.longestHoldLabel})`,
-  );
+  assert.deepEqual(db.prepare("SELECT payload, updated_at FROM DownloadQueue ORDER BY id").all(), before);
   captureSqliteWriteLockLabels(false);
 });
 
@@ -238,7 +210,7 @@ test("pause that lands during the admission claim does not dispatch and releases
   assert.equal(waiting, 3, "all wait rows stay queued");
 });
 
-test("interleaving: applyAdmissionReasonUpdate preserves concurrent authHold payload writes", () => {
+test("interleaving: applyAdmissionReasonUpdate preserves concurrent payload writes", () => {
   const wait = DownloadWaitQueue.enqueue({
     refKey: "interleave-reason-auth",
     mediaKind: "album",
@@ -251,25 +223,23 @@ test("interleaving: applyAdmissionReasonUpdate preserves concurrent authHold pay
     notify: false,
   });
 
-  // Plan outside the gate before authHold is stamped.
+  // Plan outside the gate before another writer changes the row.
   const plan = DownloadWaitQueue.planNextPage();
   assert.equal(plan.reasonUpdates.length, 1);
   assert.equal(plan.reasonUpdates[0]?.wait.id, wait.id);
 
-  // Concurrent writer stamps $.authHold onto the same DownloadQueue row.
   db.prepare(`
     UPDATE DownloadQueue
-    SET payload = json_set(payload, '$.authHold', json(?))
+    SET payload = json_set(payload, '$.quality', ?)
     WHERE id = ?
-  `).run(JSON.stringify({ provider: "tidal", message: "Waiting for Tidal login" }), wait.id);
+  `).run("HIRES_LOSSLESS", wait.id);
 
-  // Applying the planned reason update must not clobber $.authHold.
   DownloadWaitQueue.applyAdmissionReasonUpdate(plan.reasonUpdates[0]!.wait, plan.reasonUpdates[0]!.reason);
 
   const row = db.prepare("SELECT payload FROM DownloadQueue WHERE id = ?").get(wait.id) as { payload: string };
   const parsed = JSON.parse(row.payload);
   assert.equal(parsed.acquisitionWaitReason, plan.reasonUpdates[0]!.reason);
-  assert.deepEqual(parsed.authHold, { provider: "tidal", message: "Waiting for Tidal login" });
+  assert.equal(parsed.quality, "HIRES_LOSSLESS");
 });
 
 test("interleaving: commitPlannedClaim rejects a wait row modified between plan and commit", () => {
@@ -302,45 +272,6 @@ test("interleaving: commitPlannedClaim rejects a wait row modified between plan 
   assert.equal(cmdCount, 0, "no command should be pushed for a stale verdict");
   const after = DownloadWaitQueue.get(wait.id)!;
   assert.equal(after.command_id, null, "wait row must remain unclaimed for re-planning");
-});
-
-test("interleaving: provider-auth stamping and clearing converge after a crash between persistRow and chunk writes", async () => {
-  seedQueuedAlbums(60);
-
-  // Simulate crash right after persistRow(needs_reauth) before stampHeld ran.
-  db.prepare(`
-    INSERT INTO ProviderAuthState (provider, status, last_error, since, notified_status, updated_at)
-    VALUES ('tidal', 'needs_reauth', 'Tidal login expired (token has expired).', CURRENT_TIMESTAMP, 'needs_reauth', CURRENT_TIMESTAMP)
-  `).run();
-
-  const unstampedBefore = Number((db.prepare(`
-    SELECT COUNT(*) AS n FROM DownloadQueue
-    WHERE provider = 'tidal' AND json_extract(payload, '$.authHold') IS NULL
-  `).get() as { n: number }).n);
-  assert.ok(unstampedBefore > 0);
-
-  // Re-running recordProviderAuthFailure must converge and stamp the missing rows.
-  await recordProviderAuthFailure("tidal", "Tidal login expired (token has expired).");
-  const unstampedAfter = Number((db.prepare(`
-    SELECT COUNT(*) AS n FROM DownloadQueue
-    WHERE provider = 'tidal' AND json_extract(payload, '$.authHold') IS NULL
-  `).get() as { n: number }).n);
-  assert.equal(unstampedAfter, 0, "re-running failure must repair unstamped wait rows");
-
-  // Simulate crash right after persistRow(ok) before clearHeld ran.
-  db.prepare(`
-    UPDATE ProviderAuthState
-    SET status = 'ok', last_error = NULL, last_ok_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-    WHERE provider = 'tidal'
-  `).run();
-
-  // Re-running steady-state recordProviderAuthOk must converge and clear leftover authHold.
-  await recordProviderAuthOk("tidal");
-  const leftoverHeld = Number((db.prepare(`
-    SELECT COUNT(*) AS n FROM DownloadQueue
-    WHERE json_extract(payload, '$.authHold') IS NOT NULL
-  `).get() as { n: number }).n);
-  assert.equal(leftoverHeld, 0, "steady-state auth ok must clear leftover authHold rows");
 });
 
 test("download:progress preserves concurrent payload keys and flushes pending throttled overlay", () => {
