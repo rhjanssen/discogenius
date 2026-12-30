@@ -14,6 +14,7 @@ All notable changes to this project are documented in this file.
 - A single track you download of an artist you do not follow keeps its album in the catalogue until the file is imported. Housekeeping could remove it while the download was still waiting.
 - An artist of a streaming service is no longer taken for a namesake because that one has more albums, or because the name begins the same. When the name leaves doubt, the two must have an album in common. Following a playlist with new artists could bring the wrong discography in.
 - The artist column of a playlist is readable on a screen of 1024 pixels: the album column shows from 1280.
+- Importing a single track that was never matched with MusicBrainz no longer ends in "Cannot read properties of undefined" in the log; its status is stored.
 - "Clean library", "Compact database", "Move artist" and a full rescan get their turn after ten minutes. They could wait for ever while there was always another import; long tasks now stop at a safe point for them and go on afterwards.
 - Work on files goes side by side on fast storage. The app always fell back to one file at a time, also on an SSD.
 - Deleting several unmapped files checks each one again right before it goes, in case an import has just linked it.

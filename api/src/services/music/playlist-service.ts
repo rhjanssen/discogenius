@@ -988,6 +988,7 @@ export async function requestNewMusic(
   const lookedUpArtists = new Set<string>();
   const followed = new Set(db.prepare(`
     SELECT artist.mbid FROM LibraryArtists member JOIN ArtistMetadata artist ON artist.id = member.artist_metadata_id
+    WHERE member.library_origin IS NOT 'album'
   `).pluck().all() as string[]);
   for (let index = 0; index < rows.length; index += 1) {
     await pause();
@@ -1073,7 +1074,7 @@ export async function followPlaylist(key: PlaylistKey, downloadMode?: PlaylistDo
         UPDATE PlaylistTracks SET requested = NULL
         WHERE playlist_id = ? AND NOT EXISTS (
           SELECT 1 FROM Recordings recording JOIN LibraryArtists member ON member.artist_metadata_id = recording.artist_metadata_id
-          WHERE recording.id = PlaylistTracks.recording_id
+          WHERE recording.id = PlaylistTracks.recording_id AND member.library_origin IS NOT 'album'
         )
       `).run(id);
     }

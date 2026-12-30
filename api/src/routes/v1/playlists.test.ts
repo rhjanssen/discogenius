@@ -339,6 +339,9 @@ test("a playlist downloads its own tracks of artists you do not have, and nothin
   await syncFollowedPlaylists();
   assert.deepEqual(catalogue.fetched, [], "a track the artist does not have is looked up once");
 
+  // As an import leaves it: in the library for the one track, not followed.
+  db.prepare(`INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, library_origin)
+    SELECT library.id, artist.id, 'none', 'album' FROM Libraries library, ArtistMetadata artist WHERE library.name = 'Stereo' AND artist.mbid = ?`).run(artist);
   await ask(MIX, "PUT", { downloadMode: "artists" });
   await requestNewMusic(playlist);
   assert.deepEqual(

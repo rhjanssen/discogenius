@@ -116,6 +116,12 @@ test("provider-scoped identity lookup keeps equal album and track IDs independen
   );
 });
 
+test("a downloaded track that was never matched is recorded as unmatched", async () => {
+  dbModule.db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title) VALUES ('deezer', 'track', '9', 'Loose track')").run();
+  const result = await identityModule.MetadataIdentityService.resolveTrack("9", { provider: "deezer" });
+  assert.equal(result.status, "unmatched");
+});
+
 test("provider-scoped video identity does not pick the newest colliding offer", async () => {
   dbModule.db.prepare(`
     INSERT INTO Recordings (mbid, title, is_video, metadata_status)
