@@ -26,6 +26,7 @@ export type TrackFileClaim = {
   library_id: number | null;
   album_edition_id: number | null;
   track_id: number | null;
+  recording_id: number | null;
   file_path: string;
   manual: boolean;
   codec: string | null;
@@ -39,6 +40,8 @@ export function classifyTrackPathCollision(mover: TrackFileClaim, occupant: Trac
   if (mover.library_id !== occupant.library_id) return null;
   if (mover.album_edition_id == null || mover.album_edition_id !== occupant.album_edition_id) return null;
   if (mover.track_id == null && occupant.track_id == null) return null;
+  // The name of an unlinked file proves nothing about the song in it.
+  if (occupant.track_id == null && (occupant.recording_id == null || occupant.recording_id !== mover.recording_id)) return null;
   if (mover.track_id != null && occupant.track_id != null && mover.track_id !== occupant.track_id) return null;
 
   if (mover.manual && occupant.track_id != null) {
@@ -55,7 +58,7 @@ const factsOf = (file: TrackFileClaim) =>
 
 export function loadTrackFileClaim(id: number): TrackFileClaim | null {
   const row = db.prepare(`
-    SELECT id, library_id, album_edition_id, track_id, file_path,
+    SELECT id, library_id, album_edition_id, track_id, recording_id, file_path,
            codec, bit_depth, sample_rate, bitrate, provider, provider_id
     FROM TrackFiles WHERE id = ?
   `).get(id) as (Omit<TrackFileClaim, "manual"> & {
