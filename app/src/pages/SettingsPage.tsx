@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useRef, useState, type ComponentType } from "react";
-import { Link, Nav, NavItem, NavSectionHeader, Title1, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
+import { Link, Nav, NavItem, NavSectionHeader, Title1, makeStyles, tokens } from "@fluentui/react-components";
 import { ChevronLeft20Regular, ChevronRight20Regular } from "@fluentui/react-icons";
 import { Navigate, useLocation, useNavigationType, useParams } from "react-router-dom";
 import { appBarHeightCssVariable, pageInsetTopDesktop, playerHeightCssVariable } from "@/components/ui/sharedLayoutStyles";
 import { breakpointMedia, useBreakpoint } from "@/hooks/useBreakpoint";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useNavigateTo } from "@/hooks/useNavigateTo";
 import { materialTokens } from "@/theme/theme";
 import { AboutSettingsSection } from "@/pages/settings/AboutSettingsSection";
@@ -23,15 +24,13 @@ interface SettingsCategory {
     id: string;
     label: string;
     Panel: ComponentType;
-    /** Too much for half the width of the page. */
-    wide?: boolean;
 }
 
 const GROUPS: Array<{ label: string; categories: SettingsCategory[] }> = [
     {
         label: "Library",
         categories: [
-            { id: "media-management", label: "Media management", Panel: MediaManagementSettingsSection, wide: true },
+            { id: "media-management", label: "Media management", Panel: MediaManagementSettingsSection },
             { id: "metadata", label: "Metadata", Panel: MetadataFilesSettingsSection },
             { id: "metadata-source", label: "Metadata source", Panel: MetadataSourceSettingsSection },
         ],
@@ -48,8 +47,8 @@ const GROUPS: Array<{ label: string; categories: SettingsCategory[] }> = [
     {
         label: "Connections",
         categories: [
-            { id: "streaming-providers", label: "Streaming services", Panel: ProvidersSettingsSection, wide: true },
-            { id: "media-servers", label: "Media servers", Panel: MediaServersSettingsSection, wide: true },
+            { id: "streaming-providers", label: "Streaming services", Panel: ProvidersSettingsSection },
+            { id: "media-servers", label: "Media servers", Panel: MediaServersSettingsSection },
             { id: "notifications", label: "Notifications", Panel: NotificationsSettingsSection },
         ],
     },
@@ -63,6 +62,14 @@ const GROUPS: Array<{ label: string; categories: SettingsCategory[] }> = [
 ];
 
 const CATEGORIES = GROUPS.flatMap((group) => group.categories);
+
+/**
+ * On a wide window the categories stand in two columns, each following the one
+ * above it whatever its height. Shared out so that both columns stay close to
+ * the order of the list and end at about the same height.
+ */
+const RIGHT_COLUMN: ReadonlySet<string> = new Set(["metadata", "audio-quality", "curation", "streaming-providers", "about"]);
+const twoColumnsQuery = "(min-width: 1400px)";
 
 const readingLine = `calc(var(${appBarHeightCssVariable}, 48px) + ${pageInsetTopDesktop})`;
 
@@ -120,17 +127,21 @@ const useStyles = makeStyles({
         flex: "1 1 auto",
         minWidth: 0,
         maxWidth: "1200px",
-        display: "grid",
-        // Two short categories side by side where there is room for both.
-        gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))",
-        alignItems: "start",
-        columnGap: tokens.spacingHorizontalXXXL,
-        rowGap: tokens.spacingVerticalXXXL,
+        display: "flex",
+        alignItems: "flex-start",
+        gap: tokens.spacingHorizontalXXXL,
         // The section title lines up with the "Settings" title beside it.
         paddingTop: tokens.spacingVerticalXS,
     },
-    category: { minWidth: 0, scrollMarginTop: readingLine },
-    wide: { gridColumn: "1 / -1" },
+    column: {
+        flex: "1 1 0",
+        minWidth: 0,
+        maxWidth: "820px",
+        display: "flex",
+        flexDirection: "column",
+        gap: tokens.spacingVerticalXXXL,
+    },
+    category: { scrollMarginTop: readingLine },
     back: {
         display: "inline-flex",
         alignItems: "center",
@@ -163,14 +174,16 @@ function useReadCategory(opened: string | undefined, enabled: boolean) {
         const follow = () => {
             if (held) return;
             const { scrollHeight, clientHeight, scrollTop } = document.documentElement;
-            const line = Number.parseFloat(getComputedStyle(node.children[0]).scrollMarginTop) || 0;
             let current = CATEGORIES[0].id;
             let currentTop = -Infinity;
-            CATEGORIES.forEach(({ id }, index) => {
-                const top = node.children[index].getBoundingClientRect().top;
+            for (const { id } of CATEGORIES) {
+                const category = document.getElementById(`settings-${id}`);
+                if (!category) continue;
+                const { top } = category.getBoundingClientRect();
+                const line = Number.parseFloat(getComputedStyle(category).scrollMarginTop);
                 // Of two side by side, the first.
                 if (top <= line + 1 && top > currentTop) [current, currentTop] = [id, top];
-            });
+            }
             const atEnd = scrollTop > 0 && scrollTop + clientHeight >= scrollHeight - 2;
             setRead(atEnd ? CATEGORIES[CATEGORIES.length - 1].id : current);
         };
@@ -200,6 +213,7 @@ const SettingsPage = () => {
     const { section } = useParams<{ section: string }>();
     const navigateTo = useNavigateTo();
     const sideBySide = useBreakpoint() === "expanded";
+    const twoColumns = useMediaQuery(twoColumnsQuery);
     const open = CATEGORIES.find((category) => category.id === section);
     const { container, read } = useReadCategory(open?.id, sideBySide);
 
@@ -229,9 +243,13 @@ const SettingsPage = () => {
             ) : null}
             {sideBySide ? (
                 <div ref={container} className={styles.all}>
-                    {CATEGORIES.map(({ id, Panel, wide }) => (
-                        <div key={id} id={`settings-${id}`} className={mergeClasses(styles.category, wide && styles.wide)}>
-                            <Panel />
+                    {(twoColumns ? [false, true] : [undefined]).map((right) => (
+                        <div key={String(right)} className={styles.column}>
+                            {CATEGORIES.filter(({ id }) => right === undefined || RIGHT_COLUMN.has(id) === right).map(({ id, Panel }) => (
+                                <div key={id} id={`settings-${id}`} className={styles.category}>
+                                    <Panel />
+                                </div>
+                            ))}
                         </div>
                     ))}
                 </div>

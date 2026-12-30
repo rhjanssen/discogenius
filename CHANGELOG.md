@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file.
 ### Changed
 
 - Settings are one page on a wide window. The list of categories follows along while you scroll
-  and goes to a category when you choose it; short categories sit side by side. A phone still
+  and goes to a category when you choose it. Two columns where there is room. A phone still
   shows the list first and one category at a time.
 - Plex and Jellyfin have their logo in the settings.
 
