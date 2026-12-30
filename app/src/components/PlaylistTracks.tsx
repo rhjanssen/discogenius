@@ -178,7 +178,7 @@ export function PlaylistTracks({ playlist, statusFilter, limit, virtualized }: P
       ),
     },
     {
-      key: "album", header: "Album", width: "minmax(0, 2fr)", hideBelowWidth: 1024,
+      key: "album", header: "Album", width: "minmax(0, 2fr)", hideBelowWidth: 1280,
       render: (track) => (
         <Text size={200} truncate wrap={false} block>
           {track.albumMbid ? <Link className={styles.link} to={getAlbumPath(track.albumMbid)}>{track.albumTitle}</Link> : track.albumTitle}

@@ -1019,6 +1019,8 @@ export async function requestNewMusic(
   await withSqliteWriteGate(() => db.transaction(() => {
     // Not by position: the list may have been refreshed during the lookups.
     const requested = db.prepare("UPDATE PlaylistTracks SET requested = ? WHERE playlist_id = ? AND provider_track_id = ?");
+    const recognised = db.prepare("UPDATE PlaylistTracks SET recording_id = ? WHERE playlist_id = ? AND provider_track_id = ? AND recording_id IS NULL");
+    for (const row of rows) if (row.recording_id !== null) recognised.run(row.recording_id, playlist.id, row.provider_track_id);
     for (const track of [...strangers, ...notFound]) requested.run("artist", playlist.id, track.providerTrackId);
     for (const { track, queue } of downloads) {
       queue();

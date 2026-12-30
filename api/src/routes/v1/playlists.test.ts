@@ -330,6 +330,10 @@ test("a playlist downloads its own tracks of artists you do not have, and nothin
     SELECT COUNT(*) FROM LibraryArtists member JOIN ArtistMetadata artist ON artist.id = member.artist_metadata_id WHERE artist.mbid = ?
   `).pluck().get(artist), 0, "the artist is not followed");
   assert.equal(catalogue.fetched.includes(other), false, "only the album of the track is looked up");
+  assert.ok(
+    db.prepare("SELECT recording_id FROM PlaylistTracks WHERE playlist_id = ? AND title = 'On the list'").pluck().get(playlist),
+    "the track is linked to what was found",
+  );
 
   catalogue.fetched = [];
   await syncFollowedPlaylists();
