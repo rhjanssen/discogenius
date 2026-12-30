@@ -25,11 +25,11 @@ const {
   selectProvenanceOffer,
   reconcileImportedDownload,
   releaseGroupMbidFromJobContext,
-  ensureDestAlbumArtworkForFileIds,
   assertImportedAudioTagsApplied,
   reconstructPlanTrackOffers,
   DownloadedTracksImportService,
 } = await import("./downloaded-tracks-import-service.js");
+const { materializeMediaCoverToFile } = await import("../metadata/media-cover-materialization.js");
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
@@ -278,29 +278,15 @@ test("dest edition cover cache overwrites a leftover downloader cover.jpg", asyn
   const releaseMbid = "c0bd9b69-9ff9-42a4-8a9b-722943a0743f";
   const albumDir = path.join(tempDir, "library", "Afterlife", "Living At The Speed Of Light");
   fs.mkdirSync(albumDir, { recursive: true });
-  const trackPath = path.join(albumDir, "01 - Living At The Speed Of Light.m4a");
   const destSidecar = path.join(albumDir, "cover.jpg");
-  fs.writeFileSync(trackPath, "fixture audio");
   fs.writeFileSync(destSidecar, leftoverCover);
-
-  seedLibrary();
-  const fileId = seedTrackFile({
-    file_path: trackPath,
-    library_root: path.join(tempDir, "library"),
-    relative_path: path.join("Afterlife", "Living At The Speed Of Light", "01 - Living At The Speed Of Light.m4a"),
-    filename: "01 - Living At The Speed Of Light.m4a",
-    extension: "m4a",
-  });
-  db.prepare(`
-    UPDATE TrackFiles SET canonical_release_mbid = ? WHERE id = ?
-  `).run(releaseMbid, fileId);
 
   const { getMediaCoverPath } = await import("../metadata/media-cover-service.js");
   const cachePath = getMediaCoverPath(releaseMbid, "Edition", "cover", ".jpg");
   fs.mkdirSync(path.dirname(cachePath), { recursive: true });
   fs.writeFileSync(cachePath, destCover);
 
-  await ensureDestAlbumArtworkForFileIds([fileId]);
+  await materializeMediaCoverToFile({ entityId: releaseMbid, coverEntity: "Edition", outputPath: destSidecar });
 
   assert.equal(
     crypto.createHash("sha256").update(fs.readFileSync(destSidecar)).digest("hex"),
@@ -315,20 +301,8 @@ test("a busy writer during cover materialization does not fail the import", asyn
   const releaseMbid = "a1b2c3d4-e5f6-4789-a012-3456789abcde";
   const albumDir = path.join(tempDir, "library", "Afterlife", "Busy Writer");
   fs.mkdirSync(albumDir, { recursive: true });
-  const trackPath = path.join(albumDir, "01 - Busy Writer.m4a");
   const destSidecar = path.join(albumDir, "cover.jpg");
-  fs.writeFileSync(trackPath, "fixture audio");
   fs.writeFileSync(destSidecar, leftoverCover);
-
-  seedLibrary();
-  const fileId = seedTrackFile({
-    file_path: trackPath,
-    library_root: path.join(tempDir, "library"),
-    relative_path: path.join("Afterlife", "Busy Writer", "01 - Busy Writer.m4a"),
-    filename: "01 - Busy Writer.m4a",
-    extension: "m4a",
-  });
-  db.prepare(`UPDATE TrackFiles SET canonical_release_mbid = ? WHERE id = ?`).run(releaseMbid, fileId);
 
   const { getMediaCoverPath } = await import("../metadata/media-cover-service.js");
   const cachePath = getMediaCoverPath(releaseMbid, "Edition", "cover", ".jpg");
@@ -361,7 +335,7 @@ test("a busy writer during cover materialization does not fail the import", asyn
       });
     });
 
-    await ensureDestAlbumArtworkForFileIds([fileId]);
+    await materializeMediaCoverToFile({ entityId: releaseMbid, coverEntity: "Edition", outputPath: destSidecar });
     assert.equal(fs.readFileSync(destSidecar).toString(), leftoverCover.toString(),
       "the import keeps the previous cover when the database write cannot commit");
     const pending = listArtworkMaterializeFollowUps();
@@ -382,41 +356,6 @@ test("a busy writer during cover materialization does not fail the import", asyn
   } finally {
     await worker.terminate();
     forceReleaseSqliteWriteMutexOwner(Number(workerData[SQLITE_WRITE_MUTEX_OWNER_WORKER_DATA_KEY]));
-  }
-});
-
-test("dest edition artwork cache does not materialize cover.jpg when sidecars are disabled", async () => {
-  const releaseMbid = "7bd48d27-e5ae-47e5-b4c2-424a8293839a";
-  const albumDir = path.join(tempDir, "library", "Afterlife", "No Sidecar");
-  fs.mkdirSync(albumDir, { recursive: true });
-  const trackPath = path.join(albumDir, "01 - No Sidecar.m4a");
-  const destSidecar = path.join(albumDir, "cover.jpg");
-  fs.writeFileSync(trackPath, "fixture audio");
-
-  seedLibrary();
-  const fileId = seedTrackFile({
-    file_path: trackPath,
-    library_root: path.join(tempDir, "library"),
-    relative_path: path.join("Afterlife", "No Sidecar", "01 - No Sidecar.m4a"),
-    filename: "01 - No Sidecar.m4a",
-    extension: "m4a",
-  });
-  db.prepare(`
-    UPDATE TrackFiles SET canonical_release_mbid = ? WHERE id = ?
-  `).run(releaseMbid, fileId);
-
-  const { getMediaCoverPath } = await import("../metadata/media-cover-service.js");
-  const cachePath = getMediaCoverPath(releaseMbid, "Edition", "cover", ".jpg");
-  fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-  fs.writeFileSync(cachePath, Buffer.from("CACHED-ONLY-COVER"));
-
-  const configModule = await import("../config/config.js");
-  configModule.updateConfig("metadata", { save_album_cover: false } as any);
-  try {
-    await ensureDestAlbumArtworkForFileIds([fileId]);
-    assert.equal(fs.existsSync(destSidecar), false);
-  } finally {
-    configModule.updateConfig("metadata", { save_album_cover: true } as any);
   }
 });
 

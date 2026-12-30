@@ -529,6 +529,7 @@ test("organizeDownload gates albumVideoCover by provider capability and storedVi
     const origGetAlbum = provider.getAlbum;
     const origGetTrack = provider.getTrack;
     const origGetAlbumTracks = provider.getAlbumTracks;
+    const origGetArtworkUrl = provider.getArtworkUrl;
     getAlbumCounts.set(providerId, 0);
     provider.getAlbum = async (id: string | number) => {
       getAlbumCounts.set(providerId, (getAlbumCounts.get(providerId) ?? 0) + 1);
@@ -540,6 +541,8 @@ test("organizeDownload gates albumVideoCover by provider capability and storedVi
       };
     };
     provider.getAlbumTracks = async () => [];
+    // The still cover may ask the provider for the album; this test counts the calls for the animated one.
+    provider.getArtworkUrl = async () => null;
     provider.getTrack = async (id: string | number) => ({
       providerId: String(id),
       title: `Stub Track ${id}`,
@@ -556,6 +559,7 @@ test("organizeDownload gates albumVideoCover by provider capability and storedVi
       provider.getAlbum = origGetAlbum;
       provider.getTrack = origGetTrack;
       provider.getAlbumTracks = origGetAlbumTracks;
+      provider.getArtworkUrl = origGetArtworkUrl;
     });
   };
 

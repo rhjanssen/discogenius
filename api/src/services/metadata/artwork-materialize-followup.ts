@@ -92,6 +92,10 @@ export async function recoverArtworkMaterializeFollowUps(): Promise<string[]> {
   const { materializeMediaCoverToFile } = await import("./media-cover-materialization.js");
   const errors: string[] = [];
   for (const item of items) {
+    if (!fs.existsSync(path.dirname(item.outputPath))) {
+      fs.rmSync(item.file, { force: true });
+      continue;
+    }
     try {
       const result = await materializeMediaCoverToFile({
         entityId: item.entityId,

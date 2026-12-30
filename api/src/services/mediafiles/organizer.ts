@@ -48,7 +48,14 @@ import {
 } from "./release-track-replacement.js";
 import { getCanonicalTrackPosition, resolveCanonicalTrackPosition } from "../metadata/canonical-track-position.js";
 import { getCanonicalAlbumMetadata, getCanonicalMediumNaming } from "../metadata/canonical-album-metadata.js";
-import { albumCoverLocalUrl } from "../metadata/media-cover-service.js";
+import {
+  albumCoverLocalUrl,
+  albumMbidForEdition,
+  discardEditionCoverIfDuplicateOfAlbum,
+  releaseGroupHasMultipleMonitoredEditions,
+  resolveAlbumArtwork,
+  resolveEditionArtwork,
+} from "../metadata/media-cover-service.js";
 import { materializeMediaCoverToFile } from "../metadata/media-cover-materialization.js";
 import { saveArtistPictures } from "./artist-pictures.js";
 import { compareVideoOffersByQualityThenProvider } from "../music/video-offer-resolver.js";
@@ -1864,6 +1871,36 @@ export class OrganizerService {
       }));
   }
 
+  /** The edition has a cover of its own only where a library holds several editions of the album. */
+  private static async resolveAlbumCover(params: {
+    releaseMbid: string | null;
+    releaseGroupMbid: string | null;
+    libraryId: number | null;
+  }): Promise<void> {
+    const albumMbid = albumMbidForEdition(params.releaseMbid) ?? params.releaseGroupMbid;
+    if (!albumMbid) return;
+    await resolveAlbumArtwork({ albumMbid });
+    if (params.releaseMbid && releaseGroupHasMultipleMonitoredEditions(albumMbid)
+      && await resolveEditionArtwork({ releaseMbid: params.releaseMbid, libraryId: params.libraryId })) {
+      discardEditionCoverIfDuplicateOfAlbum(params.releaseMbid, albumMbid);
+    }
+  }
+
+  private static async writeAlbumCover(params: {
+    releaseMbid: string | null;
+    releaseGroupMbid: string | null;
+    libraryRoot: string;
+    outputPath: string;
+  }): Promise<void> {
+    const { libraryRoot, outputPath } = params;
+    const result = await materializeMediaCoverToFile({
+      libraryRoot, entityId: params.releaseMbid, coverEntity: "Edition", coverTypes: "cover", outputPath,
+    });
+    if (result === "missing") {
+      await materializeMediaCoverToFile({ libraryRoot, entityId: params.releaseGroupMbid, coverEntity: "Album", outputPath });
+    }
+  }
+
   /**
    * Finalize cover art, ReplayGain, and embedded audio tags directly inside
    * the staging workspace BEFORE renaming files into the library. This avoids
@@ -1872,6 +1909,7 @@ export class OrganizerService {
   private static async finalizeStagedAudioBatch(params: {
     downloadPath: string;
     targetRoot: string;
+    libraryId: number | null;
     artistId: string;
     artistMbid: string | null;
     releaseMbid: string | null;
@@ -1904,20 +1942,8 @@ export class OrganizerService {
     if ((metadataConfig.save_album_cover || qualityConfig.embed_cover !== false) && params.tracks.length > 0) {
       const candidateCover = path.join(params.downloadPath, ".discogenius-cover.jpg");
       try {
-        const syncResult = await materializeMediaCoverToFile({
-          libraryRoot: params.targetRoot,
-          entityId: params.releaseMbid,
-          coverEntity: "Edition",
-          coverTypes: "cover",
-          outputPath: candidateCover,
-        });
-        if (syncResult === "missing") {
-          await materializeMediaCoverToFile({
-            entityId: params.releaseGroupMbid,
-            coverEntity: "Album",
-            outputPath: candidateCover,
-          });
-        }
+        await this.resolveAlbumCover(params);
+        await this.writeAlbumCover({ ...params, libraryRoot: params.targetRoot, outputPath: candidateCover });
         if (fs.existsSync(candidateCover)) {
           stagedCoverPath = candidateCover;
         }
@@ -2783,6 +2809,7 @@ export class OrganizerService {
       const stagedFinalization = await this.finalizeStagedAudioBatch({
         downloadPath: sourceAlbumDir,
         targetRoot,
+        libraryId: raw.libraryId ?? null,
         artistId,
         artistMbid: canonicalContext?.artistMbid || artistMbId || null,
         releaseMbid: jobReleaseMbid || canonicalContext?.releaseMbid || null,
@@ -3062,7 +3089,9 @@ export class OrganizerService {
           libraryRoot: targetRoot,
           fileType: "cover",
         });
-        await saveArtistPictures({ artistId, artistMbid: artistMbId || artistId, artistDir, libraryRoot: targetRoot });
+        await saveArtistPictures({
+          artistId, artistMbid: artistMbId || artistId, artistDir, libraryRoot: targetRoot, missingOnly: true,
+        });
       }
 
       const albumCoverPath = path.join(targetAlbumDir, metadataConfig.album_cover_name || "cover.jpg");
@@ -3078,22 +3107,13 @@ export class OrganizerService {
         });
       }
       if (metadataConfig.save_album_cover) {
-        // Prefer the cover already finalized in staging (same-device rename).
         try {
-          if (stagedFinalization.stagedCoverPath && fs.existsSync(stagedFinalization.stagedCoverPath)) {
-            await this.moveFileCrossDevice(stagedFinalization.stagedCoverPath, albumCoverPath);
-          } else {
-            const syncResult = await materializeMediaCoverToFile({
-              libraryRoot: targetRoot,
-              entityId: jobReleaseMbid || canonicalContext?.releaseMbid,
-              coverEntity: "Edition",
-              coverTypes: "cover",
-              outputPath: albumCoverPath,
-            });
-            if (syncResult === "missing") await materializeMediaCoverToFile({
-              entityId: canonicalContext?.releaseGroupMbid, coverEntity: "Album", outputPath: albumCoverPath,
-            });
-          }
+          await this.writeAlbumCover({
+            releaseMbid: jobReleaseMbid,
+            releaseGroupMbid: jobReleaseGroupMbid || album.mb_release_group_id || null,
+            libraryRoot: targetRoot,
+            outputPath: albumCoverPath,
+          });
           if (fs.existsSync(albumCoverPath)) {
             await this.upsertLibraryFile({
               artistId,
@@ -3559,6 +3579,7 @@ export class OrganizerService {
       const stagedFinalization = await this.finalizeStagedAudioBatch({
         downloadPath,
         targetRoot,
+        libraryId: raw.libraryId ?? null,
         artistId,
         artistMbid: trackIdentity.canonicalArtistMbid || artistMbId || null,
         releaseMbid: trackIdentity.canonicalReleaseMbid || null,
@@ -3732,7 +3753,9 @@ export class OrganizerService {
           libraryRoot: targetRoot,
           fileType: "cover",
         });
-        await saveArtistPictures({ artistId, artistMbid: artistMbId || artistId, artistDir, libraryRoot: targetRoot });
+        await saveArtistPictures({
+          artistId, artistMbid: artistMbId || artistId, artistDir, libraryRoot: targetRoot, missingOnly: true,
+        });
       }
 
       const albumDirRelative = deriveAlbumDirRelativeFromTrackPath(trackTemplate, relativeTrackPath);
@@ -3753,20 +3776,15 @@ export class OrganizerService {
         });
       }
       if (metadataConfig.save_album_cover) {
-        // Prefer the cover already finalized in staging (same-device rename).
-        if (stagedFinalization.stagedCoverPath && fs.existsSync(stagedFinalization.stagedCoverPath)) {
-          await this.moveFileCrossDevice(stagedFinalization.stagedCoverPath, albumCoverPath);
-        } else {
-          const syncResult = await materializeMediaCoverToFile({
+        try {
+          await this.writeAlbumCover({
+            releaseMbid: trackIdentity.canonicalReleaseMbid || null,
+            releaseGroupMbid: trackIdentity.canonicalReleaseGroupMbid || null,
             libraryRoot: targetRoot,
-            entityId: trackIdentity.canonicalReleaseMbid,
-            coverEntity: "Edition",
-            coverTypes: "cover",
             outputPath: albumCoverPath,
           });
-          if (syncResult === "missing") await materializeMediaCoverToFile({
-            entityId: trackIdentity.canonicalReleaseGroupMbid, coverEntity: "Album", outputPath: albumCoverPath,
-          });
+        } catch (error) {
+          console.warn(`[Organizer] Failed to save the album cover for ${providerId}; the import goes on:`, error);
         }
         if (fs.existsSync(albumCoverPath)) {
           await this.upsertLibraryFile({

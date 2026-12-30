@@ -241,6 +241,7 @@ async function assertImported(fixture: AlbumFixture, albumTitle = fixture.title)
     assert.equal(metadata.common.album, albumTitle, "provider album tag survived the import");
     assert.ok((metadata.common.picture?.length ?? 0) > 0, "album cover was not embedded");
   }
+  assert.equal(fs.existsSync(path.join(path.dirname(rows[0].file_path), "cover.jpg")), false, "saving covers is off");
   const staged = path.join(downloadRoot, "albums", "tidal", fixture.providerId);
   const leftovers = fs.existsSync(staged) ? fs.readdirSync(staged).filter((name) => name.endsWith(".flac")) : [];
   assert.deepEqual(leftovers, [], "staged media was not moved into the library");

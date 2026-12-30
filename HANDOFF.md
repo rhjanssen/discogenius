@@ -1,7 +1,7 @@
 # Handoff
 
 ## State (30 December 2026)
-- `main` is 2.68.1. The live server runs 2.67.0 until 2.68.1 is rolled out; 2.68.0 is skipped there.
+- `main` is 2.69.0. The live server ran 2.67.0 before 2.68.1 and 2.69.0; 2.68.0 is skipped there.
 - No unreleased work and no open feature branch.
 
 ## Verified on the live server
@@ -24,6 +24,9 @@ Before 12 January: compare the recycle bin with the library and restore what no 
 Afterwards: start the stopped server apps, turn the periodic Plex scan on, compare Plex and Jellyfin.
 
 ## Open
-- Imports are the slowest step of a download (1-8 minutes per album, two at a time).
+- Imports are the slowest step of a download (1-8 minutes per album, two at a time). Measured on 2.67.0 for
+  8 albums: 5 minutes identity, volume and tags, 3 placing the files, 2 checking them. Storing one song reads
+  76 blocks of the database, half of them to keep the indexes of `TrackFiles` up to date. All those indexes are
+  used or serve a foreign key, except `idx_provider_items_isrc`, which was not checked further.
 - The dialog to connect a service still mixes first setup and settings (`Auth.tsx`).
 - Lookups by MBID where our integer id is known: see `docs/TASKS.md`.

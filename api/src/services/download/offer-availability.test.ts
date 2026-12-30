@@ -15,7 +15,8 @@ databaseModule.initDatabase();
 const { db } = databaseModule;
 const {
   assessOfferDownloadFailure,
-  clearOfferBugsForImportedMedia,
+  clearOfferBugs,
+  offerBugsResolvedByImport,
   probeOfferStreamability,
   pruneStaleOfferBugs,
 } = await import("./offer-availability.js");
@@ -125,7 +126,13 @@ test("a track with a preview clip that the service does not play is not a downlo
   }
 });
 
-test("clearOfferBugsForImportedMedia clears cross-provider bugs in the same slot and preserves unrelated/other-slot bugs", () => {
+function clearResolved(...input: Parameters<typeof offerBugsResolvedByImport>): number {
+  const keys = offerBugsResolvedByImport(...input);
+  clearOfferBugs(input[0], keys);
+  return keys.length;
+}
+
+test("an import clears cross-provider bugs in the same slot and preserves unrelated/other-slot bugs", () => {
   db.prepare("DELETE FROM config WHERE key >= 'download.offer_bug.' AND key < 'download.offer_bug/'").run();
   const stereoLib = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").get() as { id: number };
   const spatialLib = db.prepare("SELECT id FROM Libraries WHERE name = 'Spatial'").get() as { id: number };
@@ -167,7 +174,7 @@ test("clearOfferBugsForImportedMedia clears cross-provider bugs in the same slot
   insertBug.run("download.offer_bug.deezer.release.dz-rel-1", JSON.stringify({ provider: "deezer", entityType: "release", providerId: "dz-rel-1" }));
   insertBug.run("download.offer_bug.tidal.video.td-vid-1", JSON.stringify({ provider: "tidal", entityType: "video", providerId: "td-vid-1" }));
 
-  const cleared = clearOfferBugsForImportedMedia(db, {
+  const cleared = clearResolved(db, {
     trackIds: [501],
     recordingIds: [501, 503],
     editionIds: [501],
@@ -186,7 +193,7 @@ test("clearOfferBugsForImportedMedia clears cross-provider bugs in the same slot
     INSERT INTO TrackFiles (artist_metadata_id, release_group_id, album_edition_id, track_id, recording_id, provider, provider_entity_type, provider_id, library_slot, library_id, file_path, relative_path, library_root, filename, extension, file_type, file_class)
     VALUES (501, 501, 501, 502, 502, 'tidal', 'track', 'td-2', 'stereo', ?, '/music/t2.flac', 't2.flac', '/music', 't2.flac', 'flac', 'track', 'audio')
   `).run(stereoLib.id);
-  const cleared2 = clearOfferBugsForImportedMedia(db, {
+  const cleared2 = clearResolved(db, {
     trackIds: [502],
     recordingIds: [502],
     editionIds: [501],
@@ -200,7 +207,7 @@ test("clearOfferBugsForImportedMedia clears cross-provider bugs in the same slot
 
   // Importing Spatial clears the spatial offer bug.
   assert.equal(
-    clearOfferBugsForImportedMedia(db, { trackIds: [501], recordingIds: [501], libraryId: spatialLib.id }),
+    clearResolved(db, { trackIds: [501], recordingIds: [501], libraryId: spatialLib.id }),
     1,
   );
   assert.equal(

@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.69.0] - 2026-12-30
+
+### Changed
+
+- Importing an album does less work. The full cover is fetched once instead of twice, and the
+  picture and background of the artist are only fetched when they are missing.
+
+### Fixed
+
+- The active search box has its coloured line back: the four colours of the logo, or those of
+  the cover on the pages that show one.
+- At the end of an import the app looked for old warnings about the album while everything else
+  waited. That could take 30 seconds. It now looks first and only waits to remove them.
+
 ## [2.68.1] - 2026-12-30
 
 ### Fixed
