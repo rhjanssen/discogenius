@@ -184,3 +184,48 @@ test("ApplyCuration stops at the next artist when cancellation is requested", as
     db.prepare("DELETE FROM Libraries WHERE id=?").run(library);
   }
 });
+
+test("a restarted ApplyCuration goes on after the artists it had finished", async () => {
+  const { db } = dbModule;
+  const { seedTestLibrary } = await import("../../../test-support/library-fixtures.js");
+  const library = seedTestLibrary(db, { name: "Curation restart test", rootPath: tempDir });
+  for (let index = 1; index <= 12; index++) {
+    const artist = db.prepare("INSERT INTO ArtistMetadata(mbid,name) VALUES(?,?)").run(`restart-${String(index).padStart(2, "0")}`, `Artist ${index}`).lastInsertRowid;
+    db.prepare("INSERT INTO LibraryArtists(library_id,artist_metadata_id,policy) VALUES(?,?,'all')").run(library, artist);
+  }
+  const id = queueModule.CommandQueueManager.push(queueModule.CommandNames.ApplyCuration, {});
+  const job = queueModule.CommandQueueManager.claimForExecution(id, "restart-test", 60000)!;
+  const context = { updateCommandDescription: () => undefined, yieldToEventLoop: async () => undefined } as any;
+  const original = curationModule.CurationService.processAll;
+  let curated: string[] = [];
+  let payloadAtRestart: any;
+  curationModule.CurationService.processAll = (async (artistId: string) => {
+    curated.push(artistId);
+    if (artistId === "restart-02") throw new Error("could not curate");
+    if (artistId === "restart-12") {
+      payloadAtRestart ??= JSON.parse((db.prepare("SELECT payload FROM commands WHERE id=?").get(id) as { payload: string }).payload);
+    }
+    return { newAlbums: 0, upgradedAlbums: 0 };
+  }) as typeof original;
+  try {
+    await assert.rejects(handlerModule.handleApplyCuration(job as any, context), /failed for 1 of 12 artists/);
+    assert.equal(curated.length, 12);
+
+    curated = [];
+    await assert.rejects(
+      handlerModule.handleApplyCuration({ ...job, payload: payloadAtRestart } as any, context),
+      /failed for 1 of 12 artists: Artist 2/,
+    );
+    assert.deepEqual(curated, ["restart-12"]);
+
+    curated = [];
+    const finished = queueModule.CommandQueueManager.get(id)!;
+    await assert.rejects(handlerModule.handleApplyCuration({ ...job, payload: finished.payload } as any, context));
+    assert.equal(curated.length, 12, "running it again later covers everybody");
+  } finally {
+    curationModule.CurationService.processAll = original;
+    db.prepare("DELETE FROM LibraryArtists WHERE library_id=?").run(library);
+    db.prepare("DELETE FROM ArtistMetadata WHERE mbid LIKE 'restart-%'").run();
+    db.prepare("DELETE FROM Libraries WHERE id=?").run(library);
+  }
+});

@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [2.71.2] - 2026-12-30
 
 ### Fixed
 
@@ -12,6 +12,7 @@ All notable changes to this project are documented in this file.
   disc name, a review or a sort name of another album. Downloads now drop what the catalogue does not fill.
 - When an album got another cover, files that were already in the library kept the old one, also after
   "Retag library". A retag now sees that the cover changed. The first retag opens every file once.
+- Curating the whole library started again with the first artist after a restart of the app. It now goes on where it was.
 
 ## [2.71.1] - 2026-12-30
 
