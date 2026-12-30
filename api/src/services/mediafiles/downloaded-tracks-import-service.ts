@@ -1,6 +1,7 @@
-import { settleImportedRecordings } from "./unmonitored-file-settlement.js";
+import { removesUnmonitoredFiles, settleImportedFiles } from "./unmonitored-file-settlement.js";
 import fs from "fs";
 import path from "path";
+import { mapStagedFiles } from "./file-pass-pool.js";
 import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
 import { OrganizerService, type OrganizeResult } from "./organizer.js";
 import {
@@ -560,7 +561,6 @@ export function isImportDownloadCancellationRequested(commandId: number): boolea
 
 export type ImportDownloadState = {
     progress?: number;
-    description?: string;
     currentFileNum?: number;
     totalFiles?: number;
     currentTrack?: string;
@@ -675,10 +675,11 @@ async function prepareWorkspaceForLibraryProfile(
     const assessed: Array<{ filePath: string; decision: ImportQualityDecision }> = [];
     let damaged: string | null = null;
     let spatialRejected: string | null = null;
-    for (const filePath of files) {
+    const checked = await mapStagedFiles(files, async (filePath) => {
         if (isCancelled?.()) throw new ImportDownloadCancelledError("quality-profile conversion");
-        const metrics = await parseAudioFile(filePath);
-        const damage = await ensurePlayableAudio(filePath);
+        return { filePath, metrics: await parseAudioFile(filePath), damage: await ensurePlayableAudio(filePath) };
+    });
+    for (const { filePath, metrics, damage } of checked) {
         if (damage) {
             // The rest of the album goes on; this track counts as not delivered.
             damaged ??= `Downloaded file ${path.basename(filePath)} is damaged and was not imported: ${damage}`;
@@ -734,17 +735,18 @@ async function prepareWorkspaceForLibraryProfile(
                 : spatialRejected ?? damaged ?? `No audio files to import for ${profile.name}`,
         );
     }
-    for (let index = 0; index < assessed.length; index += 1) {
-        const { filePath, decision } = assessed[index];
-        onFile?.(index + 1, assessed.length);
+    let started = 0;
+    await mapStagedFiles(assessed, async ({ filePath, decision }) => {
         if (isCancelled?.()) throw new ImportDownloadCancelledError("quality-profile conversion");
+        started += 1;
+        onFile?.(started, assessed.length);
         if (!decision.accepted || !decision.importedQuality) {
             console.warn(
                 `[ImportDownload] ${path.basename(filePath)} does not satisfy ${profile.name} `
                 + `(${decision.reason}); importing it anyway because the rest of the album does, `
                 + "rather than leaving a hole in the album",
             );
-            continue;
+            return;
         }
         const { result, repacked } = await (async () => {
             const result = await transcodeForQualityProfile(filePath, decision, { isCancelled });
@@ -761,7 +763,7 @@ async function prepareWorkspaceForLibraryProfile(
             replayGain: repacked?.replayGain ?? null,
             repackedToFlac: repacked !== null,
         });
-    }
+    });
     return outcomes;
 }
 
@@ -1460,7 +1462,7 @@ export class DownloadedTracksImportService {
         }
         options.updateState({
             progress: 100,
-            description: "Video import skipped (music videos disabled in settings)",
+            statusMessage: "Video import skipped (music videos disabled in settings)",
             state: "completed",
             outcome: "ok",
         });
@@ -1480,7 +1482,6 @@ export class DownloadedTracksImportService {
 
     options.updateState({
         progress: 5,
-        description: "ImportDownload: preparing import",
         statusMessage: "Preparing import",
         state: "importing",
     });
@@ -1508,7 +1509,6 @@ export class DownloadedTracksImportService {
 
             options.updateState({
                 progress: 70,
-                description: "ImportDownload: recovering existing library files",
                 currentFileNum: recovered.processedTrackIds.length,
                 totalFiles: recovered.expectedTracks,
                 statusMessage: "Recovering import from existing library files",
@@ -1538,7 +1538,6 @@ export class DownloadedTracksImportService {
             if (type === "video") {
                 options.updateState({
                     progress: 10,
-                    description: "ImportDownload: verifying video file",
                     statusMessage: "Verifying video file",
                     state: "importing",
                 });
@@ -1546,7 +1545,6 @@ export class DownloadedTracksImportService {
             } else if (job.payload.libraryId != null) {
                 options.updateState({
                     progress: 10,
-                    description: "ImportDownload: applying quality profile",
                     statusMessage: "Applying library quality profile",
                     state: "importing",
                 });
@@ -1557,7 +1555,6 @@ export class DownloadedTracksImportService {
                     (index, total) => {
                         options.updateState({
                             progress: 12,
-                            description: "ImportDownload: applying quality profile",
                             statusMessage: `Checking audio quality ${index}/${total}`,
                             currentFileNum: index,
                             totalFiles: total,
@@ -1569,7 +1566,6 @@ export class DownloadedTracksImportService {
             }
             options.updateState({
                 progress: 15,
-                description: "ImportDownload: importing downloaded files",
                 statusMessage: "Importing downloaded files",
                 state: "importing",
             });
@@ -1609,7 +1605,6 @@ export class DownloadedTracksImportService {
 
                     options.updateState({
                         progress: normalizedProgress,
-                        description: `ImportDownload: ${progress.statusMessage || "Importing downloaded files"}`,
                         currentFileNum: progress.currentFileNum,
                         totalFiles: progress.totalFiles,
                         currentTrack: progress.currentTrack,
@@ -1651,7 +1646,6 @@ export class DownloadedTracksImportService {
 
         options.updateState({
             progress: 78,
-            description: "ImportDownload: reconciling library state",
             currentFileNum: organizeResult.processedTrackIds.length,
             totalFiles: organizeResult.expectedTracks || organizeResult.totalTracksInStaging,
             statusMessage: "Reconciling imported library state",
@@ -1670,7 +1664,6 @@ export class DownloadedTracksImportService {
             cancellationCheckpoint("before refreshing artist statistics");
             options.updateState({
                 progress: 82,
-                description: "ImportDownload: verifying library file records",
                 currentFileNum: organizeResult.processedTrackIds.length,
                 totalFiles: organizeResult.expectedTracks || organizeResult.totalTracksInStaging,
                 statusMessage: "Verifying library file records",
@@ -1698,11 +1691,10 @@ export class DownloadedTracksImportService {
                 );
             }
             await rememberImportTouchedFiles(job.id, importedFileIds);
-            const reportFile = (index: number, total: number, progress: number, description: string): void => {
+            const reportFile = (index: number, total: number, progress: number, statusMessage: string): void => {
                 options.updateState({
                     progress,
-                    description,
-                    statusMessage: description,
+                    statusMessage,
                     currentFileNum: index,
                     totalFiles: total,
                     state: "importing",
@@ -1712,16 +1704,15 @@ export class DownloadedTracksImportService {
             const metadataConfig = Config.getMetadataConfig();
             const qualityConfig = Config.getQualityConfig();
             if (metadataConfig.save_album_cover || qualityConfig.embed_cover) {
-                options.updateState({ progress: 90, description: "ImportDownload: caching artwork", statusMessage: "Caching artwork", state: "importing" });
+                options.updateState({ progress: 90, statusMessage: "Caching artwork", state: "importing" });
                 cancellationCheckpoint("before caching dest album artwork");
                 await ensureDestAlbumArtworkForFileIds(importedFileIds, (index, total) => {
-                    reportFile(index, total, 90, "ImportDownload: caching artwork");
+                    reportFile(index, total, 90, "Caching artwork");
                 });
             }
 
             options.updateState({
                 progress: 94,
-                description: "ImportDownload: applying audio tag rules",
                 currentFileNum: organizeResult.processedTrackIds.length,
                 totalFiles: organizeResult.expectedTracks || organizeResult.totalTracksInStaging,
                 statusMessage: "Applying audio tag rules",
@@ -1732,7 +1723,7 @@ export class DownloadedTracksImportService {
             await ensureAlbumCatalogGenresForFileIds(importedFileIds);
             if (isAudioTagMaintenanceEnabled(metadataConfig, qualityConfig)) {
                 const retagResult = await AudioTagService.apply(importedFileIds, {
-                    onFileStart: (index, total) => reportFile(index, total, 94, "ImportDownload: applying audio tag rules"),
+                    onFileStart: (index, total) => reportFile(index, total, 94, "Applying audio tag rules"),
                 });
                 assertImportedAudioTagsApplied(retagResult, `${type} ${providerId}`);
             }
@@ -1759,7 +1750,6 @@ export class DownloadedTracksImportService {
             cancellationCheckpoint("before applying video tag rules");
             options.updateState({
                 progress: 94,
-                description: "ImportDownload: applying video tag rules",
                 currentFileNum: organizeResult.processedTrackIds.length,
                 totalFiles: organizeResult.totalTracksInStaging,
                 statusMessage: "Applying video tag rules",
@@ -1771,7 +1761,6 @@ export class DownloadedTracksImportService {
             const retagResult = await VideoTagService.apply(videoFileIds, {
                 onFileStart: (index, total) => options.updateState({
                     progress: 94,
-                    description: "ImportDownload: applying video tag rules",
                     statusMessage: "Applying video tag rules",
                     currentFileNum: index,
                     totalFiles: total,
@@ -1789,19 +1778,17 @@ export class DownloadedTracksImportService {
             const settledFileIds = importedLibraryFileIds(organizeResult);
             if (settledFileIds.length > 0) {
                 const importedRows = db.prepare(`
-                    SELECT DISTINCT track_id, recording_id, album_edition_id, library_id
+                    SELECT DISTINCT track_id, recording_id, album_edition_id
                     FROM TrackFiles
                     WHERE id IN ${SQL_JSON_LIST}
                 `).all(jsonList(settledFileIds)) as Array<{
                     track_id: number | null;
                     recording_id: number | null;
                     album_edition_id: number | null;
-                    library_id: number | null;
                 }>;
                 const recordingIds = [...new Set(
                     importedRows.map((row) => row.recording_id).filter((id): id is number => id != null),
                 )];
-                await settleImportedRecordings(recordingIds);
                 const trackIds = [...new Set(
                     importedRows.map((row) => row.track_id).filter((id): id is number => id != null),
                 )];
@@ -1822,7 +1809,7 @@ export class DownloadedTracksImportService {
                 }
             }
         } catch (settleError) {
-            console.warn("[ImportDownload] Unmonitored-file settlement failed:", settleError);
+            console.warn("[ImportDownload] Could not clear resolved offer warnings:", settleError);
         }
 
         cancellationCheckpoint("before recording import history");
@@ -1961,7 +1948,6 @@ export class DownloadedTracksImportService {
         const completedWithWarning = Boolean(warningMessage);
         options.updateState({
             progress: 100,
-            description: "ImportDownload: completed",
             currentFileNum: organizeResult.processedTrackIds.length,
             totalFiles: organizeResult.expectedTracks || organizeResult.totalTracksInStaging,
             statusMessage: completedWithWarning ? warningMessage : "Import completed",
@@ -2042,18 +2028,24 @@ export function shouldQueueImportEnrichment(options: {
         && (options.type === "album" || options.type === "track")
         && needsTagSupplementRefresh(options.metadataConfig);
     const wantsLyrics = Boolean(options.metadataConfig.save_lyrics || options.qualityConfig.embed_lyrics);
-    return wantsSupplements || wantsLyrics || Boolean(options.albumVideoCover);
+    return wantsSupplements || wantsLyrics || Boolean(options.albumVideoCover) || removesUnmonitoredFiles();
 }
 
 /**
- * Network extras for files an import already filed: provider tag supplements,
- * lyrics and the animated album cover. Each tolerates provider failure; the
- * audio stays filed either way. Re-running converges: sidecars that exist are
+ * What an import leaves for later, so that it frees its slot: provider tag
+ * supplements, lyrics, the animated album cover, and the lesser copies the new
+ * files replace. The extras tolerate provider failure; the audio stays filed.
+ * Re-running converges: sidecars that exist are
  * kept and the retag writes the same tags only when new DB facts or
  * embeddable lyrics arrived.
  */
 export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): Promise<void> {
     const fileIds = payload.fileIds;
+    try {
+        await settleImportedFiles(fileIds);
+    } catch (error) {
+        console.warn("[ImportEnrichment] Replaced copies stay until the daily clean-up:", error);
+    }
     const metadataConfig = Config.getMetadataConfig();
     const qualityConfig = Config.getQualityConfig();
     let supplementsChanged = 0;

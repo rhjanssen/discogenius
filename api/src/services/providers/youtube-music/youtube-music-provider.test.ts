@@ -851,6 +851,20 @@ test("a YouTube bot check holds the provider until new cookies or a few hours ha
   assert.equal(providerNeedsReauth("youtube-music"), false);
 });
 
+test("a YouTube refusal says so when the saved cookies have expired", async () => {
+  const { ProviderAuthError } = await import("../provider-auth-error.js");
+  const { providerAuthCopy } = await import("../provider-auth-state.js");
+  const { presentFailure } = await import("../../commands/failure-presentation.js");
+  const refused = await failingYtDlp(
+    "WARNING: [youtube] The provided YouTube account cookies are no longer valid. They have likely been rotated in the browser as a security measure.\n"
+    + "ERROR: [youtube] KLW0TLSmdr4: Sign in to confirm you're not a bot.\n",
+  ).download(baseDownloadRequest(path.join(testConfigDir, "expired-job")), { onProgress() {} }).then(() => null, (error: unknown) => error);
+
+  assert.ok(refused instanceof ProviderAuthError, String(refused));
+  assert.equal(presentFailure(refused.message, { provider: "youtube-music" })?.summary, "Your YouTube cookies have expired");
+  assert.equal(providerAuthCopy("youtube-music", refused.message).queueMessage, "Waiting for new YouTube cookies");
+});
+
 test("yt-dlp backend terminates the child process when a running job is cancelled", async () => {
   const controller = new AbortController();
   let child: FakeYtDlpProcess | null = null;

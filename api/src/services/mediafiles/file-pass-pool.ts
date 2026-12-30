@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import pLimit from "p-limit";
 import { sqliteWritePressure } from "../../database/sqlite-write-mutex.js";
 import { mediaIoLatencyEwmaMs } from "../commands/disk-admission.js";
 import { getConfigSection } from "../config/config.js";
@@ -28,6 +29,17 @@ export function maxFilePassWorkers(cpus?: number): number {
   const configured = getConfigSection("quality").file_pass_workers ?? 0;
   if (configured >= 1) return Math.min(Math.floor(configured), threads);
   return Math.max(1, Math.min(MAX_AUTO_FILE_PASS_WORKERS, Math.floor(threads / 2)));
+}
+
+/** Work on a downloaded file is mostly waiting for the disk. On hard disks more than four at a time is no faster. */
+const MAX_STAGED_FILES_AT_ONCE = 4;
+
+/** Results in the order of `files`. When one throws, the others finish first, so nothing still works on the files. */
+export async function mapStagedFiles<T, R>(files: readonly T[], work: (file: T, index: number) => Promise<R>): Promise<R[]> {
+  const limit = pLimit(Math.min(MAX_STAGED_FILES_AT_ONCE, maxFilePassWorkers()));
+  const running = files.map((file, index) => limit(() => work(file, index)));
+  await Promise.allSettled(running);
+  return Promise.all(running);
 }
 
 /**

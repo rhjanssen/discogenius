@@ -9,7 +9,7 @@ import path from "node:path";
 import type { DownloadBackend, DownloadProgress, DownloadRequest } from "../../download/download-backend.js";
 import { ProviderUnavailableError } from "../../download/provider-unavailable-error.js";
 import { Config, configuredAudioQuality } from "../../config/config.js";
-import { asProviderAuthError } from "../provider-auth-error.js";
+import { asProviderAuthError, YOUTUBE_COOKIES_EXPIRED_MESSAGE } from "../provider-auth-error.js";
 import { configuredVideoMaxHeight } from "../provider-quality.js";
 import {
   loadYouTubeMusicHeaders,
@@ -235,6 +235,9 @@ const YT_DLP_VIDEO_UNAVAILABLE = /^ERROR:\s*\[youtube\]\s*([\w-]{11}):\s*(?:This
 /** YouTube requires signed-in cookies to confirm age for this video. */
 const YT_DLP_AGE_RESTRICTED = /^ERROR:\s*\[youtube\]\s*([\w-]{11}):\s*Sign in to confirm your age/iu;
 
+/** YouTube replaced the cookies in the browser they came from. yt-dlp goes on without a login. */
+const YT_DLP_COOKIES_EXPIRED = /^WARNING:.*account cookies are no longer valid/iu;
+
 /** The last ERROR line, or the surrounding stderr when yt-dlp printed a bare
  * "ERROR:" and put its reason on other lines. */
 function ytDlpFailureDetail(fatalError: string | undefined, errorLines: readonly string[]): string | undefined {
@@ -367,6 +370,7 @@ export class YtDlpBackend implements DownloadBackend {
       let aborted = false;
       let stdoutBuffer = "";
       let stderrBuffer = "";
+      let cookiesExpired = false;
       const errorLines: string[] = [];
       let fatalError: string | undefined;
       let clearKillTimer: (() => void) | null = null;
@@ -392,6 +396,7 @@ export class YtDlpBackend implements DownloadBackend {
           return;
         }
         const clean = stripAnsi(line);
+        if (source === "stderr" && YT_DLP_COOKIES_EXPIRED.test(clean)) cookiesExpired = true;
         if (source === "stderr" && clean && !/^\[download\]/u.test(clean)) {
           if (/^ERROR:/iu.test(clean)) fatalError = clean;
           errorLines.push(clean);
@@ -424,7 +429,8 @@ export class YtDlpBackend implements DownloadBackend {
         }
         if (code !== 0) {
           const detail = ytDlpFailureDetail(fatalError, errorLines);
-          const message = `yt-dlp exited with code ${code ?? "signal"}${detail ? `: ${detail}` : ""}`;
+          const message = (cookiesExpired ? `${YOUTUBE_COOKIES_EXPIRED_MESSAGE}. ` : "")
+            + `yt-dlp exited with code ${code ?? "signal"}${detail ? `: ${detail}` : ""}`;
           const entityType = request.entityType === "video" ? "video" : "track";
           const unavailableVideoId = fatalError?.match(YT_DLP_VIDEO_UNAVAILABLE)?.[1];
           const ageRestrictedVideoId = !hasCookies

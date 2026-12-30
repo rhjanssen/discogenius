@@ -498,9 +498,10 @@ test("the preview counts what cleanup would delete, by folder, and deletes nothi
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, before);
 });
 
-test("import settlement waits for a competing writer instead of failing on SQLITE_BUSY", async () => {
+test("the task after an import removes the lesser copy, also while another writer is busy", async () => {
   const { updateConfig } = await import("../config/config.js");
   const { default: Database } = await import("better-sqlite3");
+  const { enrichImportedFiles } = await import("./downloaded-tracks-import-service.js");
   updateConfig("monitoring", { remove_unmonitored_files: true });
   seedArtist();
   seedLibraryGroup("rg-keep", 1);
@@ -543,7 +544,9 @@ test("import settlement waits for a competing writer instead of failing on SQLIT
   }, "test:competing-writer");
   try {
     await started;
-    const settled = settlement.settleImportedRecordings([recording.id]);
+    const settled = enrichImportedFiles({
+      title: "Keep", fileIds: [kept], provider: "tidal", albumProviderIds: [], trackProviderIds: [],
+    });
     setTimeout(releaseWorker, 50);
     await settled;
     await workerWrite;

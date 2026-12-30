@@ -45,7 +45,7 @@ interface PreloadedMoveState {
   sidecarsByTable: Record<SidecarTable, Set<number>>;
 }
 
-const isEnabled = () => getConfigSection("monitoring")?.remove_unmonitored_files === true;
+export const removesUnmonitoredFiles = () => getConfigSection("monitoring")?.remove_unmonitored_files === true;
 
 /**
  * Bring an artist's files in line with what curation monitors ("Remove
@@ -57,7 +57,7 @@ export async function settleArtistFiles(artistId: string, options: {
   /** Skip artist-wide folder sweeps. Used after one import. */
   filesOnly?: boolean;
 } = {}): Promise<SettlementResult> {
-  if (!isEnabled() || !isArtistFollowed(artistId)) return { moved: 0, deleted: 0, missing: 0, errors: 0 };
+  if (!removesUnmonitoredFiles() || !isArtistFollowed(artistId)) return { moved: 0, deleted: 0, missing: 0, errors: 0 };
   const oldFolders = new Map<string, { directory: string; libraryRoot: string }>();
   const decisions = decide(artistId, options.recordingIds);
   const moves = movesIn(decisions);
@@ -228,8 +228,11 @@ async function renameMovedFiles(
 }
 
 /** After an import: settle the unmonitored files that hold the same music. */
-export async function settleImportedRecordings(recordingIds: readonly number[]): Promise<void> {
-  if (!isEnabled() || recordingIds.length === 0) return;
+export async function settleImportedFiles(fileIds: readonly number[]): Promise<void> {
+  if (!removesUnmonitoredFiles() || fileIds.length === 0) return;
+  const recordingIds = db.prepare(`
+    SELECT DISTINCT recording_id FROM TrackFiles WHERE id IN ${SQL_JSON_LIST} AND recording_id IS NOT NULL
+  `).pluck().all(jsonList(fileIds)) as number[];
   const artistIds = db.prepare(`
     SELECT DISTINCT artist.mbid
     FROM TrackFiles file
@@ -252,7 +255,7 @@ export async function settleFollowedArtists(options: {
   onProgress?: (completed: number, total: number) => void;
 } = {}): Promise<SettlementResult> {
   const total: SettlementResult = { moved: 0, deleted: 0, missing: 0, errors: 0 };
-  const artists = isEnabled() ? followedArtistIds() : [];
+  const artists = removesUnmonitoredFiles() ? followedArtistIds() : [];
   for (let i = 0; i < artists.length; i++) {
     if (options.isCancelled?.()) throw new Error("Housekeeping cancellation requested");
     if (options.isTimedOut?.()) break;

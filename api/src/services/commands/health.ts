@@ -27,7 +27,7 @@ import { listProviderAuthPublic, type ProviderAuthPublic } from "../providers/pr
 import { CommandNames } from "./command-names.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
 import { getRuntimeControl, isBackgroundWorkPaused, setRuntimeControl } from "./runtime-control.js";
-import { providerLabel } from "./failure-presentation.js";
+import { presentFailure, providerLabel } from "./failure-presentation.js";
 import { importAdmissionStallMs, listStrandedImportHandoffs } from "./import-admission.js";
 
 // Single source of truth; see the note on the constant.
@@ -990,7 +990,7 @@ function providerAuthCheckFrom(rows: ProviderAuthPublic[]): HealthCheckResult {
   const held = blocked.reduce((sum, row) => sum + row.held, 0);
   const reasons = blocked.map((row) => {
     const label = providerLabel(row.provider) ?? row.provider;
-    const reason = row.lastError?.replace(/\.\s*$/u, "") || "sign in again";
+    const reason = presentFailure(row.lastError, { provider: row.provider })?.summary || "sign in again";
     const waiting = row.held === 1 ? "one download waits" : `${row.held} downloads wait`;
     return `${reason.includes(label) ? reason : `${label}: ${reason}`}${row.held > 0 ? ` (${waiting})` : ""}`;
   });

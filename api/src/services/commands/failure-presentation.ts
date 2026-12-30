@@ -1,5 +1,6 @@
 import type { FailureCategoryContract, FailureNoticeContract } from "../../contracts/status.js";
 import { providerAuthCopy } from "../providers/provider-auth-state.js";
+import { YOUTUBE_COOKIES_EXPIRED_MESSAGE } from "../providers/provider-auth-error.js";
 
 const PROVIDER_LABELS: Record<string, string> = {
   tidal: "TIDAL",
@@ -93,6 +94,13 @@ const RULES: Rule[] = [
     category: "account",
     summary: ({ label }) => `${label} was refreshing its sign-in`,
     hint: () => "Retry in a minute.",
+  },
+  {
+    test: new RegExp(YOUTUBE_COOKIES_EXPIRED_MESSAGE, "u"),
+    category: "account",
+    summary: () => "Your YouTube cookies have expired",
+    hint: () => "Export new cookies from a private window and close that window at once, then retry.",
+    action: signInAction,
   },
   {
     test: /sign in to confirm your age/iu,

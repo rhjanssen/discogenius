@@ -52,7 +52,6 @@ test("SQL helpers emit shared live-marker predicates", () => {
   const related = relatedAudioIsLiveSql({
     trackTitleExpr: "audio.title",
     recordingIdExpr: "audio.id",
-    recordingMbidExpr: "audio.mbid",
   });
   assert.match(related, /secondary_types/);
 

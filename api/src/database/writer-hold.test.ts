@@ -9,7 +9,9 @@ process.env.DISCOGENIUS_WAL_HIGH_WATER_BYTES = String(24 * 1024 * 1024);
 const { tempDir } = prepareActiveSchemaEnv("writer-hold");
 const { db, dbModule } = await openActiveSchemaDb();
 const { startWalMaintenance, stopWalMaintenance } = await import("../services/database/wal-maintenance.js");
-const { resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("./sqlite-write-mutex.js");
+const {
+  resetSqliteWriteMutexStatsForTests, setSqliteWriteHoldBudgetTestModeForTests, sqliteWriteMutexDiagnostics,
+} = await import("./sqlite-write-mutex.js");
 after(async () => {
   await stopWalMaintenance();
   closeActiveSchemaDb(dbModule, tempDir);
@@ -97,4 +99,33 @@ test("a chunked write with slow rows commits before the hold budget and keeps ev
   const stats = sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "test:slow-chunk");
   assert.ok(stats && stats.grants >= 4, `12 rows of 40ms need several grants, got ${stats?.grants}`);
   assert.ok(stats.maxHoldMs < 250, `held ${stats.maxHoldMs}ms`);
+});
+
+test("changes that came in while a checkpoint waited are not copied with the mutex held", async () => {
+  const wal = `${process.env.DB_PATH}-wal`;
+  const checkpointStats = () => sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "wal:checkpoint");
+  const insert = db.prepare("INSERT INTO hold_probe (value) VALUES (?)");
+  const write = () => { for (let index = 0; index < 4_000; index += 1) insert.run("z".repeat(4_000)); };
+  resetSqliteWriteMutexStatsForTests();
+  setSqliteWriteHoldBudgetTestModeForTests(false);
+  try {
+    await dbModule.withSqliteWriteGateAsyncForTests(async () => {
+      write();
+      const written = walState().log;
+      startWalMaintenance();
+      const deadline = Date.now() + 15_000;
+      while (walState().checkpointed < written && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      write();
+    }, "test:rewrite");
+    const deadline = Date.now() + 15_000;
+    while (fs.statSync(wal).size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(fs.statSync(wal).size, 0);
+    assert.ok((checkpointStats()?.grants ?? 0) >= 2, "the first turn must be given up");
+  } finally {
+    setSqliteWriteHoldBudgetTestModeForTests(null);
+    await stopWalMaintenance();
+  }
 });

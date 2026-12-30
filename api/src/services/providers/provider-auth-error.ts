@@ -41,6 +41,8 @@ export function isAppleTruncatedSegmentError(error: unknown): boolean {
 export const TIDAL_SESSION_WAIT_MESSAGE =
   "TIDAL session is not available yet; waiting for a token refresh";
 
+export const YOUTUBE_COOKIES_EXPIRED_MESSAGE = "The YouTube cookies are no longer valid";
+
 /** YouTube refuses the whole session, not one video. yt-dlp prints either apostrophe. */
 const YOUTUBE_BOT_CHECK_PATTERN = "sign in to confirm you.re not a bot";
 

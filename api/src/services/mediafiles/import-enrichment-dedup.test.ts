@@ -231,6 +231,25 @@ test("shouldQueueImportEnrichment skips queueing when no supplements, lyrics, or
   );
 });
 
+test("shouldQueueImportEnrichment queues the clean-up of replaced copies when that is all there is to do", async () => {
+  const { updateConfig } = await import("../config/config.js");
+  updateConfig("monitoring", { remove_unmonitored_files: true });
+  try {
+    assert.equal(
+      importModule.shouldQueueImportEnrichment({
+        metadataConfig: { write_audio_tags_policy: "no", embed_replaygain: false, save_lyrics: false } as any,
+        qualityConfig: { embed_lyrics: false, embed_cover: false } as any,
+        provider: "tidal",
+        type: "album",
+        albumVideoCover: null,
+      }),
+      true,
+    );
+  } finally {
+    updateConfig("monitoring", { remove_unmonitored_files: false });
+  }
+});
+
 test("prepareLibraryFileUpsert moves catalog, library, and existing-row SELECTs outside the write gate", async () => {
   seedCanonicalAlbum(dbModule.db, {
     artistMbid: "artist-prep-1",

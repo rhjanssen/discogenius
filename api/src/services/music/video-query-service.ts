@@ -754,7 +754,6 @@ export function getAlbumAssociatedVideos(
     videoVariantExpr: "video.video_variant",
     trackTitleExpr: "audio.title",
     recordingIdExpr: "audio.id",
-    recordingMbidExpr: "audio.mbid",
   });
   const linkedViaRelation = db.prepare(`
     ${associatedVideoSelectSql({
@@ -989,7 +988,6 @@ function getVideoAlbumRefs(recordingId: string): VideoAlbumRefContract[] {
     videoVariantExpr: "video.video_variant",
     trackTitleExpr: "audio.title",
     recordingIdExpr: "audio.id",
-    recordingMbidExpr: "audio.mbid",
   });
   const rows = db.prepare(`
     WITH source AS (

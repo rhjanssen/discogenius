@@ -3,7 +3,12 @@ import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { streamingProviderManager } from "../providers/index.js";
 import type { RefreshOptions } from "./scan-types.js";
 import { videoComparableTitle } from "../mediafiles/import-matching-utils.js";
-import { livePerformanceTitleSql } from "./live-performance-markers.js";
+import {
+    liveAlbumOnlyRecordingSql,
+    recordingOnLiveAlbumSql,
+    recordingOnNonLiveAlbumSql,
+    recordingOnStudioAlbumSql,
+} from "./live-performance-markers.js";
 import {
     buildVideoIdentity,
     durationMs,
@@ -317,7 +322,6 @@ function loadAudioRecordingCandidatesForProviderAlbum(
     provider: string,
     providerAlbumId: string,
 ): AudioRecordingCandidateRow[] {
-    const liveAlbumSql = livePerformanceTitleSql("a.title");
     return db.prepare(`
         SELECT DISTINCT
           rec.id,
@@ -325,34 +329,8 @@ function loadAudioRecordingCandidatesForProviderAlbum(
           rec.title,
           rec.length_ms,
           rec.isrcs,
-          CASE WHEN EXISTS (
-            SELECT 1
-            FROM Tracks t
-            JOIN AlbumEditions ar
-              ON ar.id IN (t.album_edition_id,
-                  (SELECT id FROM AlbumEditions WHERE mbid = t.release_mbid))
-            JOIN Albums a ON a.mbid = ar.release_group_mbid
-            WHERE (t.recording_id = rec.id OR (rec.mbid IS NOT NULL AND t.recording_mbid = rec.mbid))
-              AND (
-                a.secondary_types IS NULL
-                OR TRIM(a.secondary_types) = ''
-                OR a.secondary_types = '[]'
-                OR LOWER(a.secondary_types) NOT LIKE '%"live"%'
-              )
-          ) THEN 1 ELSE 0 END AS has_non_live_album,
-          CASE WHEN EXISTS (
-            SELECT 1
-            FROM Tracks t
-            JOIN AlbumEditions ar
-              ON ar.id IN (t.album_edition_id,
-                  (SELECT id FROM AlbumEditions WHERE mbid = t.release_mbid))
-            JOIN Albums a ON a.mbid = ar.release_group_mbid
-            WHERE (t.recording_id = rec.id OR (rec.mbid IS NOT NULL AND t.recording_mbid = rec.mbid))
-              AND (
-                LOWER(COALESCE(a.secondary_types, '')) LIKE '%"live"%'
-                OR ${liveAlbumSql}
-              )
-          ) THEN 1 ELSE 0 END AS has_live_album
+          ${recordingOnNonLiveAlbumSql("rec.id")} AS has_non_live_album,
+          ${recordingOnLiveAlbumSql("rec.id")} AS has_live_album
         FROM ProviderItems track
         JOIN ProviderEditionMembers member ON member.member_item_id = track.id
         JOIN ProviderItems release_item
@@ -390,7 +368,6 @@ function loadAudioRecordingCandidatesForProviderVideoMembership(
     provider: string,
     providerVideoId: string,
 ): AudioRecordingCandidateRow[] {
-    const liveAlbumSql = livePerformanceTitleSql("a.title");
     return db.prepare(`
         SELECT DISTINCT
           rec.id,
@@ -398,34 +375,8 @@ function loadAudioRecordingCandidatesForProviderVideoMembership(
           rec.title,
           rec.length_ms,
           rec.isrcs,
-          CASE WHEN EXISTS (
-            SELECT 1
-            FROM Tracks t
-            JOIN AlbumEditions ar
-              ON ar.id IN (t.album_edition_id,
-                  (SELECT id FROM AlbumEditions WHERE mbid = t.release_mbid))
-            JOIN Albums a ON a.mbid = ar.release_group_mbid
-            WHERE (t.recording_id = rec.id OR (rec.mbid IS NOT NULL AND t.recording_mbid = rec.mbid))
-              AND (
-                a.secondary_types IS NULL
-                OR TRIM(a.secondary_types) = ''
-                OR a.secondary_types = '[]'
-                OR LOWER(a.secondary_types) NOT LIKE '%"live"%'
-              )
-          ) THEN 1 ELSE 0 END AS has_non_live_album,
-          CASE WHEN EXISTS (
-            SELECT 1
-            FROM Tracks t
-            JOIN AlbumEditions ar
-              ON ar.id IN (t.album_edition_id,
-                  (SELECT id FROM AlbumEditions WHERE mbid = t.release_mbid))
-            JOIN Albums a ON a.mbid = ar.release_group_mbid
-            WHERE (t.recording_id = rec.id OR (rec.mbid IS NOT NULL AND t.recording_mbid = rec.mbid))
-              AND (
-                LOWER(COALESCE(a.secondary_types, '')) LIKE '%"live"%'
-                OR ${liveAlbumSql}
-              )
-          ) THEN 1 ELSE 0 END AS has_live_album
+          ${recordingOnNonLiveAlbumSql("rec.id")} AS has_non_live_album,
+          ${recordingOnLiveAlbumSql("rec.id")} AS has_live_album
         FROM ProviderItems video_item
         JOIN ProviderEditionMembers video_member
           ON video_member.member_item_id = video_item.id
@@ -606,7 +557,6 @@ function audioCandidatesForPass(
 }
 
 function loadAudioRecordingCandidatesForArtist(artistMbid: string): AudioRecordingCandidateRow[] {
-    const liveAlbumSql = livePerformanceTitleSql("a.title");
     return db.prepare(`
         SELECT
           rec.id,
@@ -614,49 +564,9 @@ function loadAudioRecordingCandidatesForArtist(artistMbid: string): AudioRecordi
           rec.title,
           rec.length_ms,
           rec.isrcs,
-          CASE WHEN EXISTS (
-            SELECT 1
-            FROM Tracks t
-            JOIN AlbumEditions ar
-              ON ar.id IN (t.album_edition_id,
-                  (SELECT id FROM AlbumEditions WHERE mbid = t.release_mbid))
-            JOIN Albums a ON a.mbid = ar.release_group_mbid
-            WHERE (t.recording_id = rec.id OR (rec.mbid IS NOT NULL AND t.recording_mbid = rec.mbid))
-              AND (
-                a.secondary_types IS NULL
-                OR TRIM(a.secondary_types) = ''
-                OR a.secondary_types = '[]'
-                OR LOWER(a.secondary_types) NOT LIKE '%"live"%'
-              )
-          ) THEN 1 ELSE 0 END AS has_non_live_album,
-          CASE WHEN EXISTS (
-            SELECT 1
-            FROM Tracks t
-            JOIN AlbumEditions ar
-              ON ar.id IN (t.album_edition_id,
-                  (SELECT id FROM AlbumEditions WHERE mbid = t.release_mbid))
-            JOIN Albums a ON a.mbid = ar.release_group_mbid
-            WHERE (t.recording_id = rec.id OR (rec.mbid IS NOT NULL AND t.recording_mbid = rec.mbid))
-              AND LOWER(COALESCE(a.primary_type, '')) IN ('album', 'ep', 'single')
-              AND (
-                a.secondary_types IS NULL
-                OR TRIM(a.secondary_types) = ''
-                OR a.secondary_types = '[]'
-              )
-          ) THEN 1 ELSE 0 END AS has_studio_album,
-          CASE WHEN EXISTS (
-            SELECT 1
-            FROM Tracks t
-            JOIN AlbumEditions ar
-              ON ar.id IN (t.album_edition_id,
-                  (SELECT id FROM AlbumEditions WHERE mbid = t.release_mbid))
-            JOIN Albums a ON a.mbid = ar.release_group_mbid
-            WHERE (t.recording_id = rec.id OR (rec.mbid IS NOT NULL AND t.recording_mbid = rec.mbid))
-              AND (
-                LOWER(COALESCE(a.secondary_types, '')) LIKE '%"live"%'
-                OR ${liveAlbumSql}
-              )
-          ) THEN 1 ELSE 0 END AS has_live_album
+          ${recordingOnNonLiveAlbumSql("rec.id")} AS has_non_live_album,
+          ${recordingOnStudioAlbumSql("rec.id")} AS has_studio_album,
+          ${recordingOnLiveAlbumSql("rec.id")} AS has_live_album
         FROM Recordings rec
         WHERE rec.artist_mbid = ?
           AND rec.is_video = 0
@@ -2049,8 +1959,7 @@ function planProviderVideoAudioRelations(
             rr.target_recording_id AS audio_id,
             rr.source AS relation_source,
             rr.data AS relation_data,
-            audio.title AS audio_title,
-            audio.mbid AS mbid
+            audio.title AS audio_title
         FROM RecordingRelations rr
         JOIN Recordings audio ON audio.id = rr.target_recording_id
         WHERE rr.relation_type = 'provider_video_for'
@@ -2064,7 +1973,6 @@ function planProviderVideoAudioRelations(
         relation_source: string | null;
         relation_data: string | null;
         audio_title: string | null;
-        mbid: string | null;
     }>;
     const relationsByVideo = new Map<number, typeof existingRelations>();
     for (const row of existingRelations) {
@@ -2079,37 +1987,9 @@ function planProviderVideoAudioRelations(
           AND target_recording_id = ?
           AND relation_type = 'provider_video_for'
     `);
-    const audioHasNonLiveAlbum = db.prepare(`
-        SELECT 1 AS hit
-        FROM Tracks t
-        JOIN AlbumEditions ar
-          ON ar.id IN (t.album_edition_id,
-              (SELECT id FROM AlbumEditions WHERE mbid = t.release_mbid))
-        JOIN Albums a ON a.mbid = ar.release_group_mbid
-        WHERE (t.recording_id = ? OR (t.recording_mbid IS NOT NULL AND t.recording_mbid = ?))
-          AND (
-            a.secondary_types IS NULL
-            OR TRIM(a.secondary_types) = ''
-            OR a.secondary_types = '[]'
-            OR LOWER(a.secondary_types) NOT LIKE '%"live"%'
-          )
-        LIMIT 1
-    `);
-    const liveAlbumTitleSql = livePerformanceTitleSql("a.title");
-    const audioHasLiveAlbum = db.prepare(`
-        SELECT 1 AS hit
-        FROM Tracks t
-        JOIN AlbumEditions ar
-          ON ar.id IN (t.album_edition_id,
-              (SELECT id FROM AlbumEditions WHERE mbid = t.release_mbid))
-        JOIN Albums a ON a.mbid = ar.release_group_mbid
-        WHERE (t.recording_id = ? OR (t.recording_mbid IS NOT NULL AND t.recording_mbid = ?))
-          AND (
-            LOWER(COALESCE(a.secondary_types, '')) LIKE '%"live"%'
-            OR ${liveAlbumTitleSql}
-          )
-        LIMIT 1
-    `);
+    const onlyOnLiveAlbums = db.prepare(`
+        SELECT ${liveAlbumOnlyRecordingSql("rec.id")} FROM Recordings rec WHERE rec.id = ?
+    `).pluck();
 
     const operations: Array<() => void> = [];
     const rowsByVideo = new Map<number, typeof rows>();
@@ -2144,14 +2024,8 @@ function planProviderVideoAudioRelations(
                 || normalizeVideoVariant(videoVariant) === "live"
                 || providerRows.some((candidate) =>
                     normalizeVideoVariant(candidate.video_variant) === "live");
-            const audioOnLiveAlbum = Boolean(
-                audioHasLiveAlbum.get(relation.audio_id, relation.mbid ?? null),
-            );
-            const audioOnNonLiveAlbum = Boolean(
-                audioHasNonLiveAlbum.get(relation.audio_id, relation.mbid ?? null),
-            );
-            const audioIsLiveSide = isLivePerformanceTitle(relation.audio_title)
-                || (audioOnLiveAlbum && !audioOnNonLiveAlbum);
+            const audioOnlyOnLiveAlbums = Boolean(onlyOnLiveAlbums.get(relation.audio_id));
+            const audioIsLiveSide = isLivePerformanceTitle(relation.audio_title) || audioOnlyOnLiveAlbums;
             const liveCoreTitleCompatible = (() => {
                 const videoCore = videoComparableTitle(videoTitle);
                 const audioCore = videoComparableTitle(relation.audio_title);
@@ -2168,8 +2042,7 @@ function planProviderVideoAudioRelations(
             const liveVideoOntoStudioAudio = videoIsLive && !audioIsLiveSide;
             const mainOntoLiveTitle = isMainVideoVariant(videoVariant) && audioIsLiveSide;
             const mainOntoLiveOnlyAlbum = isMainVideoVariant(videoVariant)
-                && audioOnLiveAlbum
-                && !audioOnNonLiveAlbum;
+                && audioOnlyOnLiveAlbums;
             if (
                 !incompatibleTitle
                 && !liveVideoOntoStudioAudio

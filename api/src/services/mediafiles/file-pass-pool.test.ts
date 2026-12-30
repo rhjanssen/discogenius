@@ -190,3 +190,18 @@ test("runAdaptivePool halves down to 1 on sustained contention and propagates th
   );
   assert.deepEqual(started, [1, 2], "error must stop pulling further items");
 });
+
+test("mapStagedFiles keeps the order and lets running files finish before it fails", async () => {
+  assert.deepEqual(await pool.mapStagedFiles([30, 5, 15], async (ms, index) => {
+    await delay(ms);
+    return `${index}:${ms}`;
+  }), ["0:30", "1:5", "2:15"]);
+
+  const finished: string[] = [];
+  await assert.rejects(pool.mapStagedFiles(["slow", "broken", "last"], async (file) => {
+    if (file === "broken") throw new Error("unreadable");
+    await delay(20);
+    finished.push(file);
+  }), /unreadable/);
+  assert.deepEqual(finished.sort(), ["last", "slow"]);
+});

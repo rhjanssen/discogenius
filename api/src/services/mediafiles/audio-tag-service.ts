@@ -12,6 +12,7 @@ import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import path from "node:path";
 import * as mm from "music-metadata";
 import pLimit from "p-limit";
+import { mapStagedFiles } from "./file-pass-pool.js";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import {
   type MetadataConfig,
@@ -2270,12 +2271,11 @@ export class AudioTagService {
     };
 
     try {
-      for (let index = 0; index < items.length; index += 1) {
-        const item = items[index];
-        if (!fs.existsSync(item.stagedPath)) continue;
+      await mapStagedFiles(items, async (item, index) => {
+        if (!fs.existsSync(item.stagedPath)) return;
 
         const row = this.getStagedTrackRow(item, -(index + 1));
-        if (!row) continue;
+        if (!row) return;
 
         const desiredTagsArr = this.buildDesiredTags(row, config);
         const fingerprint = this.retagFingerprint(config, quality, desiredTagsArr);
@@ -2317,7 +2317,7 @@ export class AudioTagService {
               retagged: false,
               skipped: true,
             });
-            continue;
+            return;
           }
 
           if (shouldSkipEmbeddedAudioTagWrite(row)) {
@@ -2328,7 +2328,7 @@ export class AudioTagService {
               skipped: false,
               error: `${row.extension || "file"} cannot store Picard multi-value tags`,
             });
-            continue;
+            return;
           }
 
           const desiredTags = this.buildAudioTagWriteMap(desiredTagsArr, row.extension);
@@ -2343,7 +2343,7 @@ export class AudioTagService {
               skipped: false,
               error: write.error || "Metadata write failed",
             });
-            continue;
+            return;
           }
 
           if (!write.coverEmbedded && combinedCover) {
@@ -2356,7 +2356,7 @@ export class AudioTagService {
                 skipped: false,
                 error: "Embedded cover write failed",
               });
-              continue;
+              return;
             }
           }
 
@@ -2375,7 +2375,7 @@ export class AudioTagService {
             error: error instanceof Error ? error.message : String(error),
           });
         }
-      }
+      });
     } finally {
       for (const tempDir of embeddedCoverContext.temporaryDirectories) {
         try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* best-effort */ }
