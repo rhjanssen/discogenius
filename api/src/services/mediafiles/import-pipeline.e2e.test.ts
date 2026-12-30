@@ -70,6 +70,7 @@ const SECOND = album("second", "Second Album");
 const THIRD = album("third", "Third Album");
 const INTERRUPTED = album("interrupted", "Interrupted Album");
 const DAMAGED = album("damaged", "Damaged Album");
+const PARALLEL = album("parallel", "Parallel Album");
 
 before(async () => {
   for (const dir of [musicRoot, process.env.SPATIAL_PATH!, process.env.VIDEO_PATH!, downloadRoot]) {
@@ -207,7 +208,7 @@ async function startFromQueueWake<T>(work: () => Promise<T>): Promise<T> {
 
 async function importAlbum(fixture: AlbumFixture, staging = stage(fixture)): Promise<void> {
   const job = importJob(fixture, staging);
-  const states: Array<{ state?: string; description?: string }> = [];
+  const states: Array<{ state?: string; statusMessage?: string }> = [];
   await importModule.DownloadedTracksImportService.process(job, { updateState: (state) => states.push(state) });
   assert.equal(states.some((state) => state.state === "failed" || state.state === "importFailed"), false,
     JSON.stringify(states.filter((state) => state.state === "failed" || state.state === "importFailed")));
@@ -274,6 +275,44 @@ test("a file that was cut off stays out of the library while the rest of the alb
   assert.deepEqual(trackFiles(DAMAGED).map((row) => row.canonical_track_mbid), whole.map((track) => track.trackMbid).sort());
   const incomplete = dbModule.db.prepare("SELECT data FROM history_events WHERE event_type = 'AlbumImportIncomplete'").all();
   assert.equal(incomplete.length, 1, "History does not say that a track is missing");
+});
+
+test("an import checks as many files at once as the file workers setting allows", { skip: process.platform === "win32" }, async () => {
+  seed(PARALLEL);
+  const staging = stage(PARALLEL);
+  const log = path.join(tempDir, "decodes.log");
+  const wrapper = path.join(tempDir, "ffmpeg-wrapper");
+  fs.writeFileSync(wrapper, [
+    "#!/bin/sh",
+    'case "$*" in *"-f null"*) echo start >> "$DECODE_LOG"; sleep 0.4; ffmpeg "$@"; code=$?; echo end >> "$DECODE_LOG"; exit $code;; esac',
+    'case "$*" in *-show_*) exec ffprobe "$@";; esac',
+    'exec ffmpeg "$@"',
+  ].join("\n"), { mode: 0o755 });
+  const config = configModule.readConfig();
+  const previousWorkers = config.quality.file_pass_workers;
+  config.quality.file_pass_workers = 2;
+  configModule.writeConfig(config);
+  const previousBinary = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = wrapper;
+  process.env.DECODE_LOG = log;
+  try {
+    await importAlbum(PARALLEL, staging);
+  } finally {
+    if (previousBinary === undefined) delete process.env.FFMPEG_PATH;
+    else process.env.FFMPEG_PATH = previousBinary;
+    delete process.env.DECODE_LOG;
+    config.quality.file_pass_workers = previousWorkers;
+    configModule.writeConfig(config);
+  }
+
+  await assertImported(PARALLEL);
+  let running = 0;
+  let most = 0;
+  for (const line of fs.readFileSync(log, "utf8").trim().split("\n")) {
+    running += line === "start" ? 1 : -1;
+    most = Math.max(most, running);
+  }
+  assert.equal(most, 2);
 });
 
 test("an import completes while a retag of another album runs", async () => {

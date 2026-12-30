@@ -1,6 +1,6 @@
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { appEvents, AppEvent } from "../commands/app-events.js";
-import { normalizeProviderId, TIDAL_SESSION_WAIT_MESSAGE } from "./provider-auth-error.js";
+import { normalizeProviderId, TIDAL_SESSION_WAIT_MESSAGE, YOUTUBE_COOKIES_EXPIRED_MESSAGE } from "./provider-auth-error.js";
 
 export type ProviderAuthStatus = "ok" | "needs_reauth" | "unknown";
 
@@ -123,6 +123,14 @@ export function providerAuthCopy(provider: string, lastError?: string | null): P
       };
     }
     return { provider: id, ...COPY["tidal"] };
+  }
+  if (id === "youtube-music" && lastError?.includes(YOUTUBE_COOKIES_EXPIRED_MESSAGE)) {
+    return {
+      provider: id,
+      ...COPY["youtube-music"],
+      banner: "Your YouTube cookies have expired. Export new ones from a private window and close that window at once.",
+      queueMessage: "Waiting for new YouTube cookies",
+    };
   }
   const known = COPY[id];
   if (known) return { provider: id, ...known };
