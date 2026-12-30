@@ -260,17 +260,19 @@ function releaseObsoleteInlineVideos(
 
 /** Editions exchanging stable track identities must commit together. Unrelated
  * editions remain separate admission units, even in a large release group. */
-export function groupConnectedEditions<T extends { Id: string; Tracks: readonly LidarrTrack[] }>(db: Database.Database, editions: readonly T[]): T[][] {
+export function groupConnectedEditions<T extends { Id: string; Tracks: readonly LidarrTrack[] }>(
+  editions: readonly T[],
+  storedEditionOfTrack: ReadonlyMap<string, string>,
+): T[][] {
   const parents = new Map(editions.map(edition => [edition.Id, edition.Id]));
   const root = (id: string): string => {
     let current = id;
     while (parents.get(current) !== current) current = parents.get(current)!;
     return current;
   };
-  const existingEdition = db.prepare("SELECT release_mbid FROM Tracks WHERE mbid=?");
   for (const edition of editions) for (const track of edition.Tracks) {
-    const existing = existingEdition.get(track.Id) as { release_mbid: string } | undefined;
-    if (existing && parents.has(existing.release_mbid)) parents.set(root(existing.release_mbid), root(edition.Id));
+    const stored = storedEditionOfTrack.get(track.Id);
+    if (stored && parents.has(stored)) parents.set(root(stored), root(edition.Id));
   }
   const groups = new Map<string, T[]>();
   for (const edition of editions) {

@@ -957,25 +957,36 @@ export class ServarrMetadataService {
     const contentHash = `${hashes.facts}:${hashes.credits}`;
     const existing = db.prepare(`
       SELECT
+        rg.id,
         rg.content_hash AS contentHash,
         rg.relationship_credits_hash AS creditsHash,
         EXISTS(SELECT 1 FROM AlbumEditions ar WHERE ar.release_group_mbid = rg.mbid) AS hasReleases,
         EXISTS(SELECT 1 FROM ArtistMetadata owner WHERE owner.mbid = ? AND owner.name = owner.mbid) AS ownerUnnamed
       FROM Albums rg
       WHERE rg.mbid = ?
-    `).get(ownerArtistMbid, releaseGroupMbid) as { contentHash?: string | null; creditsHash: string | null; hasReleases?: number; ownerUnnamed?: number } | undefined;
+    `).get(ownerArtistMbid, releaseGroupMbid) as { id: number; contentHash?: string | null; creditsHash: string | null; hasReleases?: number; ownerUnnamed?: number } | undefined;
     if (existing?.contentHash && existing.contentHash.split(":")[0] === hashes.facts && existing.hasReleases && !existing.ownerUnnamed) {
       // Older completion markers may precede an interrupted track chunk. Check
       // exact catalogue track identities, using the indexed edition boundary,
       // so a matching hash cannot suppress repair of absent/pruned children.
       const editionExists = db.prepare("SELECT 1 FROM AlbumEditions WHERE mbid = ?");
-      const storedTracks = db.prepare("SELECT id, mbid, recording_id, recording_mbid, medium_position, position FROM Tracks WHERE release_mbid = ?");
       const preloadedTracks = new Map<string, { id: number; recording_id: number | null }>();
+      type StoredTrack = { id: number; mbid: string; release_mbid: string; recording_id: number | null; recording_mbid: string; medium_position: number; position: number };
+      const storedByEdition = new Map<string, Map<string, StoredTrack>>();
+      // By our own ids: the editions of an album and their tracks lie together
+      // on disk, while each MBID is a seek of its own.
+      for (const row of db.prepare(`
+        SELECT id, mbid, release_mbid, recording_id, recording_mbid, medium_position, position
+        FROM Tracks WHERE album_edition_id IN (SELECT id FROM AlbumEditions WHERE release_group_id = ?)
+      `).iterate(existing.id) as Iterable<StoredTrack>) {
+        preloadedTracks.set(row.mbid, { id: row.id, recording_id: row.recording_id });
+        const stored = storedByEdition.get(row.release_mbid) ?? new Map<string, StoredTrack>();
+        stored.set(row.mbid, row);
+        storedByEdition.set(row.release_mbid, stored);
+      }
       const complete = releases.every(release => {
-        if (!editionExists.get(release.Id)) return false;
-        const rows = storedTracks.all(release.Id) as Array<{ id: number; mbid: string; recording_id: number | null; recording_mbid: string; medium_position: number; position: number }>;
-        const stored = new Map(rows.map(row => [row.mbid, row]));
-        for (const row of rows) preloadedTracks.set(row.mbid, { id: row.id, recording_id: row.recording_id });
+        const stored = storedByEdition.get(release.Id);
+        if (!stored) return release.Tracks.length === 0 && Boolean(editionExists.get(release.Id));
         return stored.size === release.Tracks.length && release.Tracks.every(track => {
           const row = stored.get(track.Id);
           return row?.recording_mbid === track.RecordingId && row.medium_position === track.MediumNumber && row.position === track.TrackPosition;
@@ -1391,13 +1402,16 @@ export class ServarrMetadataService {
       is_video: number | null;
       artist_mbid: string | null;
     };
+    const editionIds = new Map((db.prepare(`SELECT mbid, id FROM AlbumEditions WHERE mbid IN ${SQL_JSON_LIST}`)
+      .all(jsonList(releaseMbids)) as Array<{ mbid: string; id: number }>).map((row) => [row.mbid, row.id]));
+    const storedEditionIds = Array.from(editionIds.values());
     const allRecordingLookupMbids = Array.from(new Set([
       ...allReleaseTracks.map((track) => track.RecordingId),
       ...allRecordingRedirects.keys(),
     ])).sort(compareBinary);
     const storedRecordings = new Map<string, StoredRecordingRow>();
     if (allRecordingLookupMbids.length > 0) {
-      const readRecordings = (where: string, values: string[]) => {
+      const readRecordings = (where: string, values: Array<string | number>) => {
         const rows = db.prepare(`
           SELECT mbid, title, length_ms, disambiguation, isrcs, is_video, artist_mbid
           FROM Recordings WHERE ${where}
@@ -1405,8 +1419,8 @@ export class ServarrMetadataService {
         for (const row of rows) storedRecordings.set(row.mbid, row);
       };
       readRecordings(
-        `id IN (SELECT recording_id FROM Tracks WHERE release_mbid IN ${SQL_JSON_LIST})`,
-        releases.map((release) => release.Id),
+        `id IN (SELECT recording_id FROM Tracks WHERE album_edition_id IN ${SQL_JSON_LIST})`,
+        storedEditionIds,
       );
       const others = allRecordingLookupMbids.filter((mbid) => !storedRecordings.has(mbid));
       if (others.length > 0) readRecordings(`mbid IN ${SQL_JSON_LIST}`, others);
@@ -1416,7 +1430,9 @@ export class ServarrMetadataService {
       if (storedRecordings.has(oldMbid)) existingRedirectOldMbids.add(oldMbid);
     }
 
-    const editionGroups = groupConnectedEditions(db, releases);
+    const editionGroups = groupConnectedEditions(releases, new Map(db.prepare(
+      `SELECT mbid, release_mbid FROM Tracks WHERE album_edition_id IN ${SQL_JSON_LIST}`,
+    ).raw().all(jsonList(storedEditionIds)) as Array<[string, string]>));
     // One connected edition group per transaction, same as chunk size 1.
     // A credit, relation, video-match, or audio/video identity collision rolls
     // that group back and leaves it for a later refresh. It must not fail the
@@ -1426,6 +1442,7 @@ export class ServarrMetadataService {
     for (const editions of editionGroups) {
       const groupTracks = editions.flatMap((release) => release.Tracks);
       const releaseIds = editions.map((release) => release.Id);
+      const groupEditionIds = releaseIds.map((mbid) => editionIds.get(mbid)).filter((id) => id !== undefined);
       const trackMbids = [...new Set(groupTracks.map((track) => track.Id))];
 
       // Diff recordings, tracks, redirects, and follow-ups outside the write
@@ -1501,8 +1518,8 @@ export class ServarrMetadataService {
       if (releaseIds.length > 0) {
         const rows = db.prepare(`
           SELECT id, mbid, recording_id, release_mbid, recording_mbid, medium_position, position, number, title, length_ms
-          FROM Tracks WHERE release_mbid IN ${SQL_JSON_LIST}
-        `).all(jsonList(releaseIds)) as Array<{
+          FROM Tracks WHERE album_edition_id IN ${SQL_JSON_LIST}
+        `).all(jsonList(groupEditionIds)) as Array<{
           id: number;
           mbid: string;
           recording_id: number | null;
@@ -1583,18 +1600,18 @@ export class ServarrMetadataService {
             SELECT DISTINCT track.release_mbid
             FROM Tracks track
             JOIN TrackFiles file ON file.track_id = track.id
-            WHERE track.release_mbid IN ${SQL_JSON_LIST}
+            WHERE track.album_edition_id IN ${SQL_JSON_LIST}
               AND file.file_type = 'track' AND track.recording_id != file.recording_id
-          `).pluck().all(jsonList(releaseIds)) as string[])
+          `).pluck().all(jsonList(groupEditionIds)) as string[])
         : new Set<string>();
       const mismatchedMatchReleases = releaseIds.length > 0
         ? new Set(db.prepare(`
             SELECT DISTINCT track.release_mbid
             FROM Tracks track
             JOIN ProviderTrackMatches match ON match.track_id = track.id
-            WHERE track.release_mbid IN ${SQL_JSON_LIST}
+            WHERE track.album_edition_id IN ${SQL_JSON_LIST}
               AND match.recording_id != track.recording_id
-          `).pluck().all(jsonList(releaseIds)) as string[])
+          `).pluck().all(jsonList(groupEditionIds)) as string[])
         : new Set<string>();
 
       const deferredEditionMbids = releaseIds.length > 0

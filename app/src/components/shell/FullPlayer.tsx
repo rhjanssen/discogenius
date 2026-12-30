@@ -64,10 +64,9 @@ const COVER_MAX = "440px";
 const useStyles = makeStyles({
   drawer: { width: "100%", height: "100%", maxHeight: "100%", overflow: "hidden" },
   root: { width: "100%", height: "100%", position: "relative", backgroundColor: "transparent" },
+  // The colours of a page: the same layer over the same base.
+  layer: { ...contentLayerStyles, position: "relative", height: "100%" },
   layout: {
-    // The colours of a page: the same layer over the same base.
-    ...contentLayerStyles,
-    position: "relative",
     height: "100%",
     boxSizing: "border-box",
     display: "grid",
@@ -185,61 +184,63 @@ export function FullPlayer({
   return (
     <FluentProvider theme={theme} className={styles.root}>
       <UltraBlurBackground layers={layers} />
-      <div className={styles.layout}>
-        <div className={styles.top}>
-          <Button appearance="subtle" size="large" icon={<ChevronDown24Regular />} aria-label="Minimise player" onClick={onMinimise} />
-          <Button appearance="subtle" size="large" icon={<Dismiss24Regular />} aria-label="Stop playing" onClick={onStop} />
-        </div>
-        <div className={styles.stage}>
-          {view === "cover" || besidePanel ? (
-            <CoverThumb
-              src={coverUrl}
-              className={styles.cover}
-              fallback={<div className={mergeClasses(styles.cover, styles.coverFallback)}><MusicNote224Regular /></div>}
-            />
-          ) : panel(view)}
-        </div>
-        <div className={styles.controls}>
-          <div className={styles.row}>
-            <PlayerTime seconds={currentTime} />
-            <SeekBar {...seekBar} playback={playback} size="large" />
-            <PlayerTime seconds={Math.max(0, duration - currentTime)} remaining />
+      <div className={styles.layer}>
+        <div className={styles.layout}>
+          <div className={styles.top}>
+            <Button appearance="subtle" size="large" icon={<ChevronDown24Regular />} aria-label="Minimise player" onClick={onMinimise} />
+            <Button appearance="subtle" size="large" icon={<Dismiss24Regular />} aria-label="Stop playing" onClick={onStop} />
           </div>
-          <div className={styles.names}>
-            <Text as="h2" size={500} weight="semibold" className={styles.title}>{track.title}</Text>
-            {track.artist_name ? <Text size={400}><ArtistCredits track={track} /></Text> : null}
-            {albumTitle ? (
-              <Link as="button" appearance="subtle" disabled={!albumId} onClick={() => albumId && navigateToAlbumTrack(navigate, albumId, track.id)}>
-                <Text className={styles.quiet}>{albumTitle}</Text>
-              </Link>
-            ) : null}
+          <div className={styles.stage}>
+            {view === "cover" || besidePanel ? (
+              <CoverThumb
+                src={coverUrl}
+                className={styles.cover}
+                fallback={<div className={mergeClasses(styles.cover, styles.coverFallback)}><MusicNote224Regular /></div>}
+              />
+            ) : panel(view)}
           </div>
-          <div className={mergeClasses(styles.row, styles.transport)}>
-            <PreviousButton large onClick={onPrevious} />
-            <PlayPauseButton large playback={playback} />
-            <NextButton large onClick={onNext} />
-          </div>
-          {quality ? <Badge appearance="outline" color="informative" size="large">{quality}</Badge> : null}
-          {besidePanel ? null : (
-            <div className={mergeClasses(styles.row, styles.transport, styles.panels)}>
-              <AppTooltip content="Lyrics" relationship="label">
-                <ToggleButton appearance="subtle" size="large" icon={<Lyrics />} checked={view === "lyrics"} onClick={() => toggleView("lyrics")} aria-label="Lyrics" />
-              </AppTooltip>
-              <AppTooltip content="Up next" relationship="label">
-                <ToggleButton appearance="subtle" size="large" icon={<UpNext />} checked={view === "next"} onClick={() => toggleView("next")} aria-label="Up next" />
-              </AppTooltip>
+          <div className={styles.controls}>
+            <div className={styles.row}>
+              <PlayerTime seconds={currentTime} />
+              <SeekBar {...seekBar} playback={playback} size="large" />
+              <PlayerTime seconds={Math.max(0, duration - currentTime)} remaining />
             </div>
-          )}
-        </div>
-        {besidePanel ? (
-          <div className={styles.side}>
-            <TabList selectedValue={sideView} onTabSelect={(_, data) => onView(data.value as PlayerView)}>
-              <Tab value="next">Up next</Tab>
-              <Tab value="lyrics">Lyrics</Tab>
-            </TabList>
-            {panel(sideView)}
+            <div className={styles.names}>
+              <Text as="h2" size={500} weight="semibold" className={styles.title}>{track.title}</Text>
+              {track.artist_name ? <Text size={400}><ArtistCredits track={track} /></Text> : null}
+              {albumTitle ? (
+                <Link as="button" appearance="subtle" disabled={!albumId} onClick={() => albumId && navigateToAlbumTrack(navigate, albumId, track.id)}>
+                  <Text className={styles.quiet}>{albumTitle}</Text>
+                </Link>
+              ) : null}
+            </div>
+            <div className={mergeClasses(styles.row, styles.transport)}>
+              <PreviousButton large onClick={onPrevious} />
+              <PlayPauseButton large playback={playback} />
+              <NextButton large onClick={onNext} />
+            </div>
+            {quality ? <Badge appearance="outline" color="informative" size="large">{quality}</Badge> : null}
+            {besidePanel ? null : (
+              <div className={mergeClasses(styles.row, styles.transport, styles.panels)}>
+                <AppTooltip content="Lyrics" relationship="label">
+                  <ToggleButton appearance="subtle" size="large" icon={<Lyrics />} checked={view === "lyrics"} onClick={() => toggleView("lyrics")} aria-label="Lyrics" />
+                </AppTooltip>
+                <AppTooltip content="Up next" relationship="label">
+                  <ToggleButton appearance="subtle" size="large" icon={<UpNext />} checked={view === "next"} onClick={() => toggleView("next")} aria-label="Up next" />
+                </AppTooltip>
+              </div>
+            )}
           </div>
-        ) : null}
+          {besidePanel ? (
+            <div className={styles.side}>
+              <TabList selectedValue={sideView} onTabSelect={(_, data) => onView(data.value as PlayerView)}>
+                <Tab value="next">Up next</Tab>
+                <Tab value="lyrics">Lyrics</Tab>
+              </TabList>
+              {panel(sideView)}
+            </div>
+          ) : null}
+        </div>
       </div>
     </FluentProvider>
   );

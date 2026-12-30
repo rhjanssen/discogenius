@@ -29,7 +29,8 @@ All notable changes to this project are documented in this file.
   page are read in three parts at once, and offers are left out for songs that have a file.
 - A page waits 45 seconds for a slow disk before it says that it failed. Some gave up after 10
   or 15 while the server was still reading.
-- Refreshing an artist reads less from the disk.
+- Refreshing an artist reads far less from the disk: the check whether an album is still
+  complete reads about a tenth of what it did.
 - An album leaves the queue when every track that the service offers is imported. It stayed there
   for good with "Offer needs refreshed track information" when the service lacked a track.
 - YouTube Music keeps the cookies that YouTube renews during a download, as a browser does.
