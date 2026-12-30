@@ -137,6 +137,10 @@ async function tick(): Promise<void> {
   let outcome: WalMaintenanceAttempt;
   try {
     const { value, waitedMs } = await withWriteGate("wal:checkpoint", () => {
+      // The writer this waited for may have added gigabytes, as a compaction does.
+      // Those are copied beside the writers first, not with the mutex held.
+      const { log, checkpointed } = checkpoint("NOOP");
+      if (log - checkpointed >= EAGER_CHECKPOINT_FRAMES) return null;
       const previousTimeout = db.pragma("busy_timeout", { simple: true });
       const startedAt = Date.now();
       try {
@@ -148,6 +152,7 @@ async function tick(): Promise<void> {
         db.pragma(`busy_timeout = ${previousTimeout}`);
       }
     });
+    if (!value) return;
     outcome = {
       at: new Date().toISOString(),
       walBytesBefore: before,
