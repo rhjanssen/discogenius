@@ -2041,6 +2041,11 @@ export function shouldQueueImportEnrichment(options: {
  */
 export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): Promise<void> {
     const fileIds = payload.fileIds;
+    try {
+        await settleImportedFiles(fileIds);
+    } catch (error) {
+        console.warn("[ImportEnrichment] Replaced copies stay until the daily clean-up:", error);
+    }
     const metadataConfig = Config.getMetadataConfig();
     const qualityConfig = Config.getQualityConfig();
     let supplementsChanged = 0;
@@ -2102,7 +2107,6 @@ export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): 
         });
         assertImportedAudioTagsApplied(retagResult, `${retagFileIds.length} imported file(s)`);
     }
-    await settleImportedFiles(fileIds);
 }
 
 /** Catalog identity + album metadata refresh after an import completed and
