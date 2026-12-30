@@ -27,6 +27,9 @@ Status: pending | in progress | decided | revisit
 - pending: the artist background for Plex. It is said to read `artist-background.jpg`; not confirmed, so not written.
 - later, 3.x: player, one file per recording, OpenSubsonic, apps (ADR-22 in `PRODUCT_VISION.md`).
 - pending: live-verify Plex artist refresh after a new music video (ADR-6 in `PRODUCT_VISION.md`) on a real server.
+- pending: split `Auth.tsx` in two. Connecting or renewing a service in Settings becomes a dialog on the
+  settings page, as the *arr apps do it (`.ref_sonarr/frontend/src/Settings/DownloadClients`). The full-screen
+  page stays for the first run, with the other first choices (folders, quality, release types) as steps.
 - pending: medley / multi-recording video UX (one video of several tracks).
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
 - pending: SoundCloud permalink / Auth / diagnostics polish. DRM decrypt stays rejected.

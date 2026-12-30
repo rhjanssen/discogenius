@@ -31,9 +31,8 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { MediaTypeBadge } from '@/components/ui/MediaTypeBadge';
 import { QualityBadge } from '@/components/ui/QualityBadge';
 import { EmptyState, ErrorState } from '@/components/ui/ContentState';
-import { DataGridSkeleton } from '@/components/ui/LoadingSkeletons';
+import { PageLoading } from "@/components/loading/PageLoading";
 import { cardSecondarySurfaceStyles, cardSurfaceStyles } from '@/theme/materials';
-import { useDelayedVisible } from '@/hooks/useDelayedVisible';
 import { useGlobalEvents } from '@/hooks/useGlobalEvents';
 import { useSelectableCollection } from '@/hooks/useSelectableCollection';
 import { useToast } from '@/hooks/useToast';
@@ -562,7 +561,6 @@ const UnmappedFiles = () => {
     });
 
     // Shared delayed-loading policy: no skeleton flash for sub-second loads.
-    const showLoadingSkeleton = useDelayedVisible(isLoading);
 
     const lastEvent = useGlobalEvents(['file.added', 'file.deleted']);
 
@@ -959,22 +957,7 @@ const UnmappedFiles = () => {
         toggleSort,
     ]);
 
-    if (isLoading) {
-        if (!showLoadingSkeleton) {
-            return <div className={styles.emptyState} />;
-        }
-        return (
-            <div className={styles.emptyState}>
-                <DataGridSkeleton
-                  rows={8}
-                  columns={5}
-                  columnTemplate="minmax(140px, 1.2fr) minmax(120px, 0.9fr) minmax(100px, 0.55fr) minmax(120px, 0.75fr) 88px"
-                  compact
-                  actionColumns={[4]}
-                />
-            </div>
-        );
-    }
+    if (isLoading) return <PageLoading />;
 
     if (unmappedError && !unmappedData) {
         return (

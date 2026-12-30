@@ -13,8 +13,7 @@ import {
     tokens,
     Spinner,
 } from "@fluentui/react-components";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
-import { VideoDetailSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   ArrowDownload24Regular,
@@ -640,19 +639,7 @@ const VideoPage = () => {
         };
     }, [handlePlaybackFailure, isDownloaded, isPlaying, remoteStreamUrl]);
 
-    // Shared delayed-loading policy: blank for sub-second cached hits; layout-
-    // matched skeleton for slower fetches (Fluent: skeleton when structure is known).
-    const showVideoSkeleton = useDelayedVisible(isVideoLoading);
-    if (isVideoLoading) {
-        if (!showVideoSkeleton) {
-            return <div className={styles.stateShell} />;
-        }
-        return (
-            <div className={styles.stateShell}>
-                <VideoDetailSkeleton className={styles.container} />
-            </div>
-        );
-    }
+    if (isVideoLoading) return <PageLoading />;
 
     if (isNotFoundError(error) || (!error && !video)) {
         return (

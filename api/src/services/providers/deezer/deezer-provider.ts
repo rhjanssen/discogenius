@@ -222,7 +222,6 @@ export class DeezerProvider implements StreamingProvider {
       id: "streamrip-deezer",
       capabilities: ["stereo"],
       enabled: true,
-      setupNote: "Uses the pinned Streamrip CLI and a Deezer ARL cookie.",
     }],
     catalog: { search: true, artistCatalog: true, releaseOffers: true, videos: false },
     imports: { supported: ["followed-artists", "favorite-tracks", "playlist"] },

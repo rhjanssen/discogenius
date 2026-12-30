@@ -37,9 +37,8 @@ import { useDetailActionButtonClass } from "@/components/media/detailStyles";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorState } from "@/components/ui/ContentState";
-import { DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
 import { useArtworkBrandColor } from "@/hooks/useArtworkBrandColor";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useToast } from "@/hooks/useToast";
 import { useUltraBlurHero } from "@/hooks/useUltraBlurHero";
 import { formatRelativeTime } from "@/pages/activity/activityUtils";
@@ -79,8 +78,7 @@ export default function PlaylistPage() {
     setConfirmUnfollowOpen(false);
   }, [key.provider, key.category, key.listId]);
   const queryKey = ["playlists", key.provider, key.category, key.listId];
-  const { data: playlist, isLoading, isError, error, refetch } = useQuery({ queryKey, queryFn: () => api.getPlaylist(key) });
-  const showSkeleton = useDelayedVisible(isLoading);
+  const { data: playlist, isError, error, refetch } = useQuery({ queryKey, queryFn: () => api.getPlaylist(key) });
   const { playingTrackId, toggle } = usePlayer();
   const explicitImage = providerArtworkThumbnailUrl(key.provider, playlist?.image, 640) ?? null;
   const fallbackCovers = explicitImage ? [] : derivePlaylistCovers(playlist?.tracks);
@@ -125,7 +123,7 @@ export default function PlaylistPage() {
       />
     );
   }
-  if (!playlist) return showSkeleton ? <DataGridSkeleton /> : null;
+  if (!playlist) return <PageLoading />;
 
   const autoDownload = (
     <Menu>

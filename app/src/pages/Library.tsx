@@ -54,7 +54,6 @@ import { ImportArtistsModal } from "@/components/ui/ImportArtistsModal";
 import { useTracks } from "@/hooks/useTracks";
 import { useVideos } from "@/hooks/useVideos";
 import { useToast } from "@/hooks/useToast";
-import { useDelayedVisible } from "@/hooks/useDelayedVisible";
 import { useSelectableCollection } from "@/hooks/useSelectableCollection";
 import { DataGrid, useDataGridCellStyles } from "@/components/DataGrid";
 import type { DataGridColumn } from "@/components/DataGrid";
@@ -72,7 +71,8 @@ import {
   dispatchOpenSearch,
 } from "@/utils/appEvents";
 import { formatDurationSeconds } from "@/utils/format";
-import { CardGridSkeleton, DataGridSkeleton } from "@/components/ui/LoadingSkeletons";
+import { PageLoading } from "@/components/loading/PageLoading";
+import { CardGridSkeleton } from "@/components/ui/CardGridSkeleton";
 import {
   LibraryArtistsSelectionBar,
   useLibraryArtistColumns,
@@ -763,7 +763,6 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
   // Shared delayed-loading policy: skeletons only after the active tab's
   // initial load persists past the grace window, never for sub-second
   // cached responses.
-  const showLoadingSkeleton = useDelayedVisible(activeInfiniteScroll.initialLoading);
 
   const importableFollowedProviders = useMemo(
     () => (streamingProviders?.providers ?? []).filter((provider: StreamingProviderStatus) => (
@@ -1195,68 +1194,10 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     );
   }
 
-  // Helper to render loading state in content area. Gated by the shared
-  // delayed-loading policy so sub-second cached loads render a blank pane
-  // instead of flashing skeleton rows.
   const renderLoadingContent = () => {
-    if (!showLoadingSkeleton) return null;
-    switch (selectedTab) {
-      case "tracks":
-        return (
-          <DataGridSkeleton
-            rows={10}
-            columns={8}
-            columnTemplate="52px minmax(180px, 1.25fr) minmax(120px, 1fr) minmax(150px, 1.35fr) max-content 72px 88px 44px"
-            compact
-            thumbnailColumns={[0]}
-            actionColumns={[7]}
-          />
-        );
-      case "videos":
-        if (viewMode === "list") {
-          return (
-            <DataGridSkeleton
-              rows={10}
-              columns={5}
-              columnTemplate="64px minmax(220px, 1fr) max-content 70px 120px"
-              compact
-              thumbnailColumns={[0]}
-              actionColumns={[4]}
-            />
-          );
-        }
-        return <VideoGrid videos={[]} loading />;
-      case "albums":
-        if (viewMode === "list") {
-          return (
-            <DataGridSkeleton
-              rows={10}
-              columns={6}
-              columnTemplate="40px minmax(220px, 1fr) 72px 64px 96px 120px"
-              compact
-              thumbnailColumns={[0]}
-              actionColumns={[5]}
-            />
-          );
-        }
-        return <CardGridSkeleton cards={12} />;
-      case "artists":
-      default:
-        if (viewMode === "list") {
-          return (
-            <DataGridSkeleton
-              rows={10}
-              columns={6}
-              columnTemplate="40px minmax(220px, 1fr) 72px 72px 132px 140px"
-              compact
-              thumbnailColumns={[0]}
-              circularThumbnailColumns={[0]}
-              actionColumns={[5]}
-            />
-          );
-        }
-        return <CardGridSkeleton cards={12} />;
-    }
+    if (selectedTab === "tracks" || viewMode === "list") return <PageLoading />;
+    if (selectedTab === "videos") return <VideoGrid videos={[]} loading />;
+    return <CardGridSkeleton cards={12} />;
   };
 
   const isFiltered = libraryFilter !== "all" || Boolean(albumProviderFilter) || Boolean(albumQualityTierFilter)

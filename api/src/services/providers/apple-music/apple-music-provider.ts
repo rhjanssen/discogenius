@@ -120,7 +120,6 @@ export class AppleMusicProvider implements StreamingProvider {
         id: "apple-music-downloader",
         capabilities: ["stereo", "spatial", "video"],
         enabled: true,
-        setupNote: "Requires zhaarey/apple-music-downloader plus its decryption wrapper and Apple Music user tokens.",
       },
     ],
     catalog: {

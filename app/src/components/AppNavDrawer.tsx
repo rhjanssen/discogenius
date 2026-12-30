@@ -97,16 +97,12 @@ const healthLabel: Record<HealthOverallStatusContract, string> = {
 // The overlay pane is a transient surface (theme/materials.ts).
 const useStyles = makeStyles({
   inlineDrawer: {
-    width: "280px",
     flexShrink: 0,
     position: "sticky",
     top: "var(--dg-app-bar-height, 48px)",
     height: "calc(100vh - var(--dg-app-bar-height, 48px) - var(--dg-player-height, 0px))",
     alignSelf: "flex-start",
     ...acrylicFillStyles,
-  },
-  overlayDrawer: {
-    width: "280px",
   },
   transparentItem: {
     backgroundColor: tokens.colorTransparentBackground,
@@ -237,7 +233,7 @@ export function AppNavDrawer({ type, open, badges, onOpenChange }: AppNavDrawerP
       open={open}
       selectedValue={selectedValue}
       onOpenChange={(_, data) => onOpenChange(data.open)}
-      className={type === "inline" ? styles.inlineDrawer : styles.overlayDrawer}
+      className={type === "inline" ? styles.inlineDrawer : undefined}
     >
       {type === "overlay" ? (
         <NavDrawerHeader>

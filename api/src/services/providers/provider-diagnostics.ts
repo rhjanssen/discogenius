@@ -121,7 +121,6 @@ function buildDownloadBackendDiagnostic(provider: StreamingProvider, checkedAt: 
       supportsCapabilities,
       declaredCapabilities: declared.capabilities,
       registeredCapabilities: registered?.capabilities ?? [],
-      setupNote: declared.setupNote,
     };
   });
 

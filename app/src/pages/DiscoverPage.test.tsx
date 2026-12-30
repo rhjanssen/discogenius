@@ -120,7 +120,7 @@ it("keeps the place of a list that is still loading, and gives it up when nothin
   renderPage([album("1")], { enabled: false, freshReleases: null, albums: null, artists: null }, new Promise((resolve) => { answer = resolve; }));
   await screen.findByRole("link", { name: /Album 1/ });
   const suggested = screen.getByRole("region", { name: "Artists you may like" });
-  expect(within(suggested).getByLabelText("Loading cards")).toBeInTheDocument();
+  expect(within(suggested).getByLabelText("Loading")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Popular albums" }), "ListenBrainz is switched off").toBeNull();
   answer([]);
   await waitFor(() => expect(screen.queryByRole("region", { name: "Artists you may like" })).toBeNull());
@@ -158,7 +158,7 @@ it("holds the place of followed playlists while loading, and drops the row when 
   });
   await screen.findByRole("link", { name: /Album 1/ });
   const following = screen.getByRole("region", { name: "Playlists you follow" });
-  expect(within(following).getByLabelText("Loading cards")).toBeInTheDocument();
+  expect(within(following).getByLabelText("Loading")).toBeInTheDocument();
   answer([]);
   await waitFor(() => expect(screen.queryByRole("region", { name: "Playlists you follow" })).toBeNull());
 });

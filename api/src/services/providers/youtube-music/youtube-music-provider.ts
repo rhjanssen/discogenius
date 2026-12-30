@@ -217,7 +217,6 @@ export class YouTubeMusicProvider implements StreamingProvider {
       id: "yt-dlp",
       capabilities: ["stereo", "video"],
       enabled: true,
-      setupNote: "Requires ytmusicapi for catalog access plus yt-dlp and ffmpeg for lossy audio/video downloads.",
     }],
     catalog: { search: true, artistCatalog: true, releaseOffers: true, videos: true },
     imports: { supported: ["library-artists", "playlist", "favorite-tracks", "mix"] },

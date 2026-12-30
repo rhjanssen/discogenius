@@ -86,7 +86,6 @@ export interface ProviderManifest {
     capabilities: Array<"stereo" | "spatial" | "video">;
     enabled: boolean;
     /** Human-facing setup note for diagnostics/settings; never consumed by core workflow logic. */
-    setupNote?: string;
   }>;
   catalog: {
     search: boolean;

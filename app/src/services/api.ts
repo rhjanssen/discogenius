@@ -345,7 +345,6 @@ export type StreamingProviderStatus = {
       id: string;
       capabilities: Array<'stereo' | 'spatial' | 'video'>;
       enabled: boolean;
-      setupNote?: string;
     }>;
     catalog: {
       search: boolean;

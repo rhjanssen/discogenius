@@ -283,9 +283,6 @@ export class SoundCloudProvider implements StreamingProvider {
       id: "soundcloud-yt-dlp",
       capabilities: ["stereo"],
       enabled: true,
-      setupNote:
-        "Prefers native progressive MP3 when the account can resolve it; falls back to yt-dlp with the oauth header. "
-        + "Lossy only. Major-label tracks are often SNIP or encrypted HLS only — Go+ does not unlock those for Discogenius downloads.",
     }],
     catalog: { search: true, artistCatalog: true, releaseOffers: true, videos: false },
     imports: { supported: ["favorite-tracks", "playlist"] },
