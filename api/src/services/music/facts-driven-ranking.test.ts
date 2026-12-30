@@ -127,6 +127,28 @@ test("a lossy-preferring profile still acquires a lossless-only source", () => {
   assert.equal(plans[0].coverage, 1);
 });
 
+test("a profile that needs no lossless takes the preferred service, not the lossy one", () => {
+  const normal = PROFILE(
+    ["lossy", "lossless", "hires-lossless"], "lossy",
+    ["hires-lossless", "lossless", "lossy"],
+  );
+  const first = (lossy: number, providerPriority: string[]) => enumerateAcquisitionPlans({
+    orderedTrackIds: [1],
+    profile: { ...normal, continueUpgradesAfterCutoff: false },
+    sources: [
+      source("flac", [variant({ quality: "lossless", codec: "flac" })]),
+      source("aac", [variant({ codec: "aac", bitrateKbps: lossy })]),
+    ],
+    providerPriority,
+    preferredProviderEditionMatchId: null,
+    exclusive: false,
+    preferExplicit: true,
+  })[0].provider;
+  assert.equal(first(320, ["flac", "aac"]), "flac");
+  assert.equal(first(320, ["aac", "flac"]), "aac");
+  assert.equal(first(128, ["aac", "flac"]), "flac", "a weak stream does not go before lossless");
+});
+
 test("a quality the profile disallows is genuinely excluded", () => {
   // The gate is `allowedQualities`, and it is the only thing that gates.
   const losslessOnly = PROFILE(["lossless"], "lossless", ["lossless"]);

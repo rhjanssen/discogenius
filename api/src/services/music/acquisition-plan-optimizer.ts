@@ -156,17 +156,21 @@ const relationRank: Record<ProviderReleaseRelation, number> = {
   overlap: 1,
 };
 
-/** Codec-corrected bitrate of a lossy track, so 128 kbps Opus beats 128 kbps MP3. */
-function lossyScore(track: OptimizedAcquisitionTrack): number {
-  if (track.sourceQuality !== "lossy") return 0;
+/**
+ * Codec-corrected bitrate of a lossy track, so 128 kbps Opus beats 128 kbps MP3.
+ * Lossless counts as the best lossy there is: a profile that does not tell the two
+ * apart leaves that tie to the order of the services.
+ */
+function deliveredScore(track: OptimizedAcquisitionTrack): number {
+  if (track.sourceQuality !== "lossy") return 320;
   return lossyQualityScore({
     codec: (track.deliveredCodec ?? null) as AudioCodec | null,
     bitrateKbps: track.deliveredBitrateKbps ?? null,
   }) ?? 0;
 }
 
-function lossyScoreTotal(tracks: readonly OptimizedAcquisitionTrack[]): number {
-  return tracks.reduce((total, track) => total + lossyScore(track), 0);
+function deliveredScoreTotal(tracks: readonly OptimizedAcquisitionTrack[]): number {
+  return tracks.reduce((total, track) => total + deliveredScore(track), 0);
 }
 
 function qualityRank(
@@ -219,7 +223,7 @@ function compareOptions(
     // out of row-id order. The cutoff governs whether we keep upgrading files;
     // it must not make a fresh choice between offers arbitrary.
     || left.qualityRank - right.qualityRank
-    || lossyScore(right) - lossyScore(left)
+    || deliveredScore(right) - deliveredScore(left)
     // Same quality: prefer the explicit stream when Settings says so.
     || trackExplicitPreferenceRank(right.explicit, preferExplicit)
       - trackExplicitPreferenceRank(left.explicit, preferExplicit)
@@ -439,7 +443,7 @@ function compareCandidatePlans(
     // there however far apart they are — TIDAL's AAC 320 and a 128 kbps stream
     // are both `lossy`. What the offers actually deliver breaks it, before
     // source count or provider priority get a say.
-    || lossyScoreTotal(right.tracks) - lossyScoreTotal(left.tracks)
+    || deliveredScoreTotal(right.tracks) - deliveredScoreTotal(left.tracks)
     || left.sourceIds.length - right.sourceIds.length
     || left.fragmentation - right.fragmentation
     || right.relationScore - left.relationScore
