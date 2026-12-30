@@ -326,6 +326,18 @@ test("same-quality singles do not fragment an equivalent coherent plan", () => {
   assert.equal(plan?.downloadMode, "album");
 });
 
+test("an album that is partly lossy is fetched per track, each in its own quality", () => {
+  const mixed = source(20, "exact", [[1, "lossless"], [2, "lossy"]], { provider: "deezer" });
+  const plan = optimizeAcquisitionPlan({
+    orderedTrackIds: [1, 2],
+    profile: highWithLossy,
+    providerPriority: ["deezer"],
+    sources: [mixed],
+  });
+  assert.equal(plan?.downloadMode, "tracks");
+  assert.deepEqual(plan?.tracks.map((track) => track.sourceQuality), ["lossless", "lossy"]);
+});
+
 test("source superset uses track mode and leaves extras unassigned", () => {
   const superset = source(
     40,

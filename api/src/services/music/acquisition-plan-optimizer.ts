@@ -972,10 +972,14 @@ function buildProviderPlans(
     const singleSource = usedSourceIds.length === 1
       ? sourceById.get(usedSourceIds[0])
       : null;
+    // An album is requested in one quality. Asked for as FLAC, Deezer refuses
+    // the tracks it holds as MP3 only.
+    const mixesLossy = new Set(tracks.map((track) => track.sourceQuality === "lossy")).size > 1;
     const albumSafe = Boolean(
       singleSource
       && singleSource.relation === "exact"
       && singleSource.albumDownloadSafe
+      && !mixesLossy
       && tracks.length === orderedTrackIds.length
       && singleSource.sourceTrackCount === orderedTrackIds.length
       && singleSource.trackMatches.length === orderedTrackIds.length,

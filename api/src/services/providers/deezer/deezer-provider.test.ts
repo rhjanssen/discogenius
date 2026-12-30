@@ -94,7 +94,9 @@ test("Deezer follows artist-album and album-track pagination", async () => {
 });
 
 test("a signed-in Deezer names the best format it holds of each track", async () => {
+  let sentHeaders = "";
   const provider = new DeezerProvider(fixtureFetch, async (input, init) => {
+    sentHeaders = JSON.stringify(init?.headers);
     const method = new URL(input).searchParams.get("method");
     const results = method === "deezer.ping" ? { SESSION: "sid" }
       : method === "deezer.getUserData" ? { checkForm: "token", USER: { USER_ID: 42 } }
@@ -111,6 +113,9 @@ test("a signed-in Deezer names the best format it holds of each track", async ()
   saveDeezerCredentials({ arl: "test-arl-cookie-value-1234567890" });
   try {
     assert.deepEqual(await qualities(), [["FLAC", ["FLAC"]], ["MP3_128", ["MP3_128"]]]);
+    saveDeezerCredentials({ arl: "another-arl-cookie-value-1234567890" });
+    await qualities();
+    assert.match(sentHeaders, /another-arl-cookie-value/, "a new login is used at once");
     const unreachable = new DeezerProvider(fixtureFetch, async () => { throw new Error("offline"); });
     assert.equal((await unreachable.getAlbumTracks("658386461")).length, 2, "the track list does not depend on it");
   } finally {

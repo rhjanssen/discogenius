@@ -180,7 +180,7 @@ export async function deezerGwCall(
 
 const FORMATS = ["FLAC", "MP3_320", "MP3_128"] as const;
 const SESSION_LIFETIME_MS = 10 * 60 * 1000;
-let sharedSession: { openedAt: number; session: Promise<DeezerGwSession> } | null = null;
+let sharedSession: { arl: string; openedAt: number; session: Promise<DeezerGwSession> } | null = null;
 
 /**
  * The best format Deezer holds of each track on an album. Its public API does
@@ -191,8 +191,9 @@ export async function loadDeezerAlbumFormats(
   albumId: string,
   fetchImpl?: DeezerGwFetchLike,
 ): Promise<Map<string, typeof FORMATS[number]>> {
-  if (!sharedSession || Date.now() - sharedSession.openedAt > SESSION_LIFETIME_MS) {
-    sharedSession = { openedAt: Date.now(), session: createDeezerGwSession(undefined, fetchImpl) };
+  const arl = loadDeezerCredentials()?.arl ?? "";
+  if (sharedSession?.arl !== arl || Date.now() - sharedSession.openedAt > SESSION_LIFETIME_MS) {
+    sharedSession = { arl, openedAt: Date.now(), session: createDeezerGwSession(arl, fetchImpl) };
   }
   let page: Record<string, unknown>;
   try {
