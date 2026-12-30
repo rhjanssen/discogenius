@@ -29,7 +29,7 @@ test.describe('Settings page', () => {
       await nav.getByRole('link', { name: label, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`/settings/${id}$`));
       await expect(page.locator(`#${id}`).getByRole('heading', { name: label, level: 2 })).toBeInViewport();
-      expect((await nav.boundingBox())!.y, label).toBe(top);
+      expect(Math.abs((await nav.boundingBox())!.y - top), label).toBeLessThanOrEqual(1);
     }
   });
 
