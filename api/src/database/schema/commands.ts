@@ -336,9 +336,5 @@ export function createCommandsIndexes(db: Database.Database): void {
   `);
   db.exec(`CREATE INDEX idx_commands_queue_view ON commands(name, status, priority, trigger, queue_order, created_at, started_at, updated_at, id)`);
   db.exec(`CREATE INDEX idx_scheduled_tasks_enabled ON scheduled_tasks(enabled)`);
-  db.exec("CREATE INDEX idx_history_events_date ON history_events(date DESC)");
-  db.exec("CREATE INDEX idx_history_events_artist ON history_events(artist_id, date DESC)");
-  db.exec("CREATE INDEX idx_history_events_album ON history_events(album_id, date DESC)");
-  db.exec("CREATE INDEX idx_history_events_media ON history_events(media_id, date DESC)");
   db.exec("CREATE INDEX idx_history_events_event_type ON history_events(event_type, date DESC)");
 }

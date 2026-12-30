@@ -1,7 +1,7 @@
 import { registerSqliteWriteHoldBudget } from "../../database/sqlite-write-mutex.js";
 import path from "node:path";
 import { CommandTrigger } from "./command-trigger.js";
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db, UNREAD_INDEXES, withSqliteWriteGate } from "../../database.js";
 import {
     collectHealthDiagnosticsSnapshot,
     type HealthDiagnosticsSnapshot,
@@ -17,8 +17,8 @@ import { ArtistTopTrackService } from "../music/artist-top-track-service.js";
 /** VACUUM rewrites the whole file, so a schedule only pays for it when a quarter of it is free. */
 const COMPACT_FREE_PAGE_RATIO = 0.25;
 const COMPACT_LEASE_MS = 4 * 60 * 60_000;
-for (const step of ["compact:catalog", "compact:vacuum"]) {
-    registerSqliteWriteHoldBudget(step, { maxHoldMs: COMPACT_LEASE_MS, reason: "Rewrites the whole database file; the task says that other changes wait" });
+for (const step of ["compact:indexes", "compact:catalog", "compact:vacuum"]) {
+    registerSqliteWriteHoldBudget(step, { maxHoldMs: COMPACT_LEASE_MS, reason: "Rewrites the database file; the task says that other changes wait" });
 }
 
 export interface SchedulerJobDescriptionUpdate {
@@ -136,6 +136,9 @@ export async function runLowCouplingMaintenanceJob(
             // Each step below can be one native call of hours: no heartbeat can run until it returns.
             CommandQueueManager.renewLease(job.id, job.worker_id ?? "", COMPACT_LEASE_MS);
             context.updateCommandDescription({ progress: 10, description: 'Compacting. Other changes wait until this is done' });
+            for (const index of UNREAD_INDEXES) {
+                await withSqliteWriteGate(() => { db.exec(`DROP INDEX IF EXISTS ${index}`); }, "compact:indexes");
+            }
             const { compactWithoutUnusedCatalog } = await import('../catalog/catalog-pruning-service.js');
             const albums = await compactWithoutUnusedCatalog();
             const vacuum = albums == null && (job.trigger === CommandTrigger.Manual

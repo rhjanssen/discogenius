@@ -542,6 +542,15 @@ const RETIRED_INDEXES = [
   "idx_track_files_canonical_artist", "idx_track_files_root_labels",
 ];
 
+/**
+ * Indexes no query reads. Dropping one reads all of it, about a minute for these
+ * on a busy hard disk, so `CompactDatabase` does it instead of the start-up.
+ */
+export const UNREAD_INDEXES = [
+  "idx_history_events_date", "idx_history_events_artist", "idx_history_events_album",
+  "idx_history_events_media", "idx_provider_items_upc", "idx_metadata_identity_status_status",
+];
+
 function ensureIndexDefinition(name: string, createSql: string): void {
   const normalize = (sql: string) => sql.replace(/\s+/g, " ").replace(/;$/, "").trim();
   const existing = db.prepare(
@@ -980,7 +989,6 @@ function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
   schemaDb.exec("CREATE INDEX idx_artist_statistics_mbid ON ArtistStatistics(artist_mbid)");
   schemaDb.exec("CREATE INDEX idx_artist_statistics_metadata ON ArtistStatistics(artist_metadata_id, library_id)");
 
-  schemaDb.exec(`CREATE INDEX idx_metadata_identity_status_status ON metadata_identity_status(status, updated_at DESC)`);
 
   // Foreign key and lookup performance indexes
   schemaDb.exec("CREATE INDEX idx_mb_releases_artist_mbid ON AlbumEditions(artist_mbid)");

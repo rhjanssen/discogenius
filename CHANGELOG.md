@@ -14,6 +14,9 @@ All notable changes to this project are documented in this file.
   MP3 only. Such albums were chosen for Deezer and then arrived half empty. Stored
   albums follow with their next track list refresh. Where 128 kbps is the only
   source and the quality profile allows it, it is downloaded instead of refused.
+- An import and an artist refresh hold up other changes for less long. The app kept
+  six indexes up to date that nothing reads; the database maintenance removes them.
+  The popularity and video updates now let other changes in between.
 - YouTube downloads pause between tracks, with yt-dlp's own preset against rate
   limits. Without a pause YouTube sooner asks for a bot check, and that stops all
   its downloads for hours.
