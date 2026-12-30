@@ -128,7 +128,7 @@ export function providerAuthCopy(provider: string, lastError?: string | null): P
     return {
       provider: id,
       ...COPY["youtube-music"],
-      banner: "Your YouTube cookies have expired. Export new ones from a private window and close that window at once.",
+      banner: "Your YouTube cookies have expired. Copy new ones from a private window of Firefox and close that window at once.",
       queueMessage: "Waiting for new YouTube cookies",
     };
   }

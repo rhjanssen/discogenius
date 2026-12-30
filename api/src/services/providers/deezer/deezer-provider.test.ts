@@ -123,6 +123,27 @@ test("a signed-in Deezer names the best format it holds of each track", async ()
   }
 });
 
+test("a track that Deezer does not play here is unavailable, unless Deezer names a replacement", async () => {
+  const provider = new DeezerProvider(async () => ({
+    ok: true, status: 200,
+    json: async () => ({ ...album, tracks: { data: [1, 2, 3].map((id) => ({ ...track, id, readable: id === 1 })) } }),
+  }), async (input) => {
+    const method = new URL(input).searchParams.get("method");
+    const results = method === "deezer.ping" ? { SESSION: "sid" }
+      : method === "deezer.getUserData" ? { checkForm: "token", USER: { USER_ID: 42 } }
+        : { data: [{ SNG_ID: "1", FALLBACK: [] }, { SNG_ID: "2", FALLBACK: { SNG_ID: "20" } }, { SNG_ID: "3" }] };
+    return { ok: true, status: 200, json: async () => ({ error: [], results }) };
+  });
+  const playable = async () => (await provider.getAlbumTracks("658386461")).map((item) => item.playable);
+  assert.deepEqual(await playable(), [undefined, undefined, undefined], "signed out Deezer names no replacements");
+  saveDeezerCredentials({ arl: "replacement-arl-cookie-value-1234567890" });
+  try {
+    assert.deepEqual(await playable(), [undefined, undefined, false]);
+  } finally {
+    clearDeezerCredentials();
+  }
+});
+
 test("Deezer looks albums up by barcode, and does not believe another album than the one asked for", async () => {
   const answers: Record<string, unknown> = {
     "/album/upc:012345678905": { ...album, upc: "12345678905" },
@@ -435,7 +456,7 @@ const NON_STREAMABLE_TRACEBACK = `
 │   38 │   # uses retired e-cdns-proxy hosts. Preserve the acquisition quality │
 │ ❱ 40 │   raise NonStreamableError(                                          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-NonStreamableError: Deezer requested quality unavailable: no media URL for this track; legacy 128 kbps fallback disabled.`;
+_NoMediaUrl: Deezer requested quality unavailable: no media URL for this track; legacy 128 kbps fallback disabled.`;
 
 const REGION_BLOCK_TRACEBACK = `
 ╭───────────────────── Traceback (most recent call last) ──────────────────────╮
@@ -449,17 +470,35 @@ test("a single track that Deezer refuses ends as unavailable, whatever the reaso
     ["quality"],
   );
   saveDeezerCredentials({ arl: "h".repeat(192) });
-  for (const outputTail of [NON_STREAMABLE_TRACEBACK, REGION_BLOCK_TRACEBACK]) {
+  for (const [outputTail, quality, availability] of [
+    [NON_STREAMABLE_TRACEBACK, "FLAC", "other_quality"],
+    [NON_STREAMABLE_TRACEBACK, "MP3_320", "unavailable"],
+    [REGION_BLOCK_TRACEBACK, "FLAC", "unavailable"],
+  ] as const) {
     const backend = new StreamripDeezerBackend(deezerRunner(1, outputTail, { count: 0 }));
     const error = await backend.download({
       provider: "deezer",
+      quality,
       entityType: "track",
       providerId: "41462",
       downloadPath: path.join(tempDir, "non-streamable"),
     }, { onProgress: () => undefined }).then(() => null, (failure: unknown) => failure);
     assert.ok(error instanceof ProviderUnavailableError, String(error));
     assert.equal(error.entityType, "track");
+    assert.equal(error.availability, availability);
   }
+});
+
+test("a track whose album Deezer no longer knows is kept", async () => {
+  saveDeezerCredentials({ arl: "k".repeat(192) });
+  const outputTail = "[17:58:54] ERROR    Error fetching album of track 539583: DataException: album/71528 no data    deezer.py:82";
+  const track = (producedFiles: string[]) => new StreamripDeezerBackend(async () => ({
+    exitCode: 0, outputTail, classifiedErrors: classifyStreamripOutput(outputTail), producedFiles,
+  })).download({
+    provider: "deezer", entityType: "track", providerId: "539583", downloadPath: path.join(tempDir, "album-gone"),
+  }, { onProgress: () => undefined });
+  await track(["539583.flac"]);
+  await assert.rejects(track([]), ProviderUnavailableError);
 });
 
 test("a crash after a file was written still fails the track", async () => {

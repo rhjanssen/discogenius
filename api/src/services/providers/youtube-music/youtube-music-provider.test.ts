@@ -355,8 +355,29 @@ test("a Cookie header alone is a complete login", () => {
   );
   assert.throws(() => parseYouTubeMusicLogin("PREF=dark; YSC=visitor"), /not from a signed-in session/i);
   assert.throws(() => parseYouTubeMusicLogin("  "), /Paste the copied request/i);
+  assert.throws(
+    () => parseYouTubeMusicLogin("SAPISID=test-secret; SID=session; __Secure-1PSIDTS=a; __Secure-1PSIDRTS=b"),
+    /ties this login to your computer.*Firefox/iu,
+    "Google ends a copy of a device-bound login",
+  );
   clearYouTubeMusicCredentials();
   assert.deepEqual(getYouTubeMusicCredentialState(), { browserHeadersConfigured: false, cookiesConfigured: false });
+});
+
+test("the request headers Firefox copies are accepted", () => {
+  clearYouTubeMusicCredentials();
+  saveYouTubeMusicLogin(parseYouTubeMusicLogin([
+    "POST /youtubei/v1/browse?prettyPrint=false HTTP/2",
+    "Host: music.youtube.com",
+    "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:152.0) Gecko/20100101 Firefox/152.0",
+    "X-Goog-AuthUser: 1",
+    "Cookie: SAPISID=firefox-secret; SID=session",
+  ].join("\r\n")));
+  const stored = loadYouTubeMusicHeaders();
+  assert.equal(stored?.Cookie, "SAPISID=firefox-secret; SID=session");
+  assert.equal(stored?.["X-Goog-AuthUser"], "1");
+  assert.match(stored?.["User-Agent"] ?? "", /Firefox/u);
+  clearYouTubeMusicCredentials();
 });
 
 test("Copy as Node.js fetch paste is accepted and trimmed to auth headers", () => {
@@ -849,7 +870,13 @@ test("a YouTube bot check holds the provider until new cookies or a few hours ha
   }
   assert.equal(providerNeedsReauth("youtube-music"), false);
 
-  await recordProviderAuthFailure("youtube-music", "Sign in to confirm you're not a bot");
+  await recordProviderAuthFailure("youtube-music", "The YouTube cookies are no longer valid. Sign in to confirm you're not a bot");
+  Date.now = () => realNow() + 2 * YOUTUBE_BOT_CHECK_RETRY_MS;
+  try {
+    assert.equal(await releaseYouTubeBotCheckHold(), false, "waiting does not bring back a session that YouTube ended");
+  } finally {
+    Date.now = realNow;
+  }
   clearYouTubeMusicCredentials();
   const connect = async (page: string) => {
     const realFetch = globalThis.fetch;

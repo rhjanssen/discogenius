@@ -118,3 +118,24 @@ test('a host that does not answer is left alone for five minutes, other hosts ar
     setArtworkHttpFetcher(null);
   }
 });
+
+test('a scan that is too large to load is replaced by the smaller copy of the same host', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const asked: string[] = [];
+  setArtworkHttpFetcher(async (url) => {
+    asked.push(String(url));
+    const tooLarge = /\/front$|\/origin\.jpg$/u.test(String(url));
+    return { url: new URL(url), response: new Response(png, { headers: tooLarge ? { 'content-length': String(35 * 1024 * 1024) } : {} }) };
+  });
+  try {
+    for (const [original, smaller] of [
+      ['https://coverartarchive.org/release-group/a/front', 'https://coverartarchive.org/release-group/a/front-1200'],
+      ['https://resources.tidal.com/images/a/b/c/d/e/origin.jpg', 'https://resources.tidal.com/images/a/b/c/d/e/1280x1280.jpg'],
+    ]) {
+      assert.ok(await fetchArtworkWithFallbacks(original));
+      assert.deepEqual(asked.splice(0), [original, smaller]);
+    }
+  } finally {
+    setArtworkHttpFetcher(null);
+  }
+});

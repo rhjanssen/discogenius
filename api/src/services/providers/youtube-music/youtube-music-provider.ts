@@ -192,9 +192,9 @@ export class YouTubeMusicProvider implements StreamingProvider {
     setupIntro:
       "Copy one request of a signed-in YouTube Music window. Discogenius checks the login with YouTube before it saves it.",
     setupInstructions: [
-      "Open a private window, sign in at https://music.youtube.com and press F12 to open the developer tools.",
+      "Open a private window in Firefox, sign in at https://music.youtube.com and press F12 to open the developer tools. A login copied from Chrome on Windows stops working within hours.",
       "Choose Network, open your Library, and type youtubei in the filter box.",
-      "Right-click a request named browse → Copy → Copy as fetch (Node.js), and paste it below.",
+      "Right-click a request named browse, choose Copy Value and then Copy Request Headers, and paste it below. In other browsers this is Copy as fetch (Node.js).",
       "Close the private window at once. YouTube replaces the cookies of a session that stays open, and the copy stops working.",
     ],
     credentialFields: [

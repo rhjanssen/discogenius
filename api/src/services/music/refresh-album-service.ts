@@ -1,5 +1,6 @@
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { replanMonitoredEditionsAsync } from "./acquisition-planning-service.js";
+import { markAcquisitionPlanningStale } from "./acquisition-planning-control.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import {
     AcquisitionPlanInUseError,
@@ -840,6 +841,46 @@ export class RefreshAlbumService {
             null,
             canonicalLink.releaseMbid,
         );
+    }
+
+    /**
+     * Read a service's qualities of a track or album again after it refused the one it
+     * listed, so that the next plan asks for what exists or picks another service.
+     * False when it still lists lossless: then the refusal has another cause and counts as a failure.
+     */
+    static async refreshRefusedQuality(target: { provider: string; entityType: string; providerId: string }): Promise<boolean> {
+        const provider = streamingProviderManager.getStreamingProvider(target.provider);
+        const tracks = db.prepare(`
+            SELECT DISTINCT member.member_item_id AS id, release.provider_id AS album_id
+            FROM ProviderItems item
+            JOIN ProviderEditionMembers member
+              ON member.${target.entityType === "track" ? "member_item_id" : "provider_edition_item_id"} = item.id
+            JOIN ProviderItems release ON release.id = member.provider_edition_item_id
+            WHERE item.provider = ? AND item.entity_type = ? AND item.provider_id = ?
+        `).all(provider.id, target.entityType === "track" ? "track" : "release", target.providerId) as Array<{ id: number; album_id: string }>;
+        if (tracks.length === 0) return false;
+        const listsLossless = () => Boolean(db.prepare(`
+            SELECT 1 FROM ProviderItemAudioVariants
+            WHERE provider_item_id IN ${SQL_JSON_LIST} AND availability = 'available' AND lossless = 1
+        `).get(jsonList(tracks.map((track) => track.id))));
+        if (!listsLossless()) return true;
+
+        const findTrack = db.prepare(
+            "SELECT id FROM ProviderItems WHERE provider = ? AND entity_type = 'track' AND provider_id = ?",
+        ).pluck();
+        for (const albumId of new Set(tracks.map((track) => track.album_id))) {
+            const current = await provider.getAlbumTracks(albumId);
+            await withSqliteWriteGate(() => db.transaction(() => {
+                const catalog = new ProviderCatalogRepository(db);
+                for (const track of current) {
+                    const id = findTrack.get(provider.id, String(track.providerId)) as number | undefined;
+                    const variants = providerAudioVariants(provider.id, [...(track.qualityTags ?? []), track.quality]);
+                    if (id && variants.length > 0) catalog.replaceAudioVariants(id, variants, { provider: provider.id });
+                }
+            })(), "refresh-album:refused-quality");
+        }
+        markAcquisitionPlanningStale();
+        return !listsLossless();
     }
 
     /**

@@ -271,6 +271,8 @@ export function classifyStreamripOutput(output: string): StreamripClassifiedErro
     // Rich prints traceback frames as boxed source code; a comment or argument
     // in that code ("e-cdns-proxy", "timeout=30") is not an error message.
     if (/^[│╭╰]/u.test(line)) continue;
+    // Deezer no longer knows the album. Streamrip says so and downloads the track.
+    if (/\berror fetching album of track\b/iu.test(line)) continue;
     let kind: StreamripErrorKind | null = null;
     let permanent = true;
     if (/error processing media item:\s*['"]id['"]|keyerror:\s*['"]id['"]/iu.test(line)) {
@@ -302,7 +304,7 @@ export function classifyStreamripOutput(output: string): StreamripClassifiedErro
     const key = `${kind}:${line}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    errors.push({ kind, permanent, message: line.slice(0, 500) });
+    errors.push({ kind, permanent, message: line.replace(/\s{2,}/gu, " ").slice(0, 500) });
   }
   return errors;
 }
@@ -318,7 +320,9 @@ const DEEZER_CONTENT_UNAVAILABLE = [
   /\bDataException\b/u,
   /\berror getting downloadable data for track\b/iu,
   /\bNonStreamableError: /u,
+  /\b_NoMediaUrl: /u,
 ];
+const DEEZER_OTHER_QUALITY = /\brequested quality unavailable: no media URL\b/u;
 const DEEZER_ACCOUNT_LIMIT = /\bwith your subscription\b/iu;
 
 export function streamripReportsContentUnavailable(
@@ -512,6 +516,8 @@ export class StreamripDeezerBackend implements DownloadBackend {
         request.providerId,
         `Deezer has no downloadable data for ${request.entityType} ${request.providerId}`
           + `${errorSummary ? `: ${errorSummary}` : ""}`,
+        streamripQualityCeiling(request.quality) === "2" && DEEZER_OTHER_QUALITY.test(result.outputTail.replace(/\s+/gu, " "))
+          ? "other_quality" : "unavailable",
       );
     }
     // Streamrip exits 0 when it skips a track, so any other exit is a crash

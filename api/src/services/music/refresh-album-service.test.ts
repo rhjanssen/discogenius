@@ -1261,3 +1261,45 @@ test("rematchStoredProviderRelease runs acquisition planning outside withSqliteW
     db.prepare("DELETE FROM AcquisitionPlans WHERE library_id = ? AND edition_id = ?").run(libraryId, editionId);
   }
 });
+
+test("a refused FLAC makes the app read which quality the service has of each track", async () => {
+  const { db } = dbModule;
+  const { streamingProviderManager } = await import("../providers/index.js");
+  const { ProviderCatalogRepository } = await import("../providers/provider-catalog-repository.js");
+  const deezer = streamingProviderManager.getStreamingProvider("deezer");
+  const insert = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability) VALUES ('deezer', ?, ?, ?, 'available') RETURNING id").pluck();
+  const album = insert.get("release", "373706", "What'd I Say") as number;
+  const tracks = ["4006540", "4006542"].map((id, index) => {
+    const track = insert.get("track", id, `Track ${index + 1}`) as number;
+    db.prepare("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position) VALUES (?, ?, 1, ?)").run(album, track, index + 1);
+    new ProviderCatalogRepository(db).replaceAudioVariants(track, refreshServiceModule.providerAudioVariants("deezer", ["FLAC", "MP3_320"]), { provider: "deezer" });
+    return track;
+  });
+  const qualities = () => tracks.map((track) => db.prepare(
+    "SELECT quality_class FROM ProviderItemAudioVariants WHERE provider_item_id = ? AND availability = 'available'",
+  ).pluck().all(track));
+  const listed = { "4006540": "MP3_320", "4006542": "FLAC" } as Record<string, string>;
+  let reads = 0;
+  const original = deezer.getAlbumTracks;
+  deezer.getAlbumTracks = (async () => {
+    reads += 1;
+    return Object.entries(listed).map(([providerId, quality]) => ({ providerId, quality, qualityTags: [quality] }));
+  }) as unknown as typeof original;
+  try {
+    const refused = (entityType: string, providerId: string) =>
+      refreshServiceModule.RefreshAlbumService.refreshRefusedQuality({ provider: "deezer", entityType, providerId });
+    assert.deepEqual(qualities(), [["lossless"], ["lossless"]]);
+
+    assert.equal(await refused("track", "4006540"), true);
+    assert.deepEqual(qualities(), [["lossy"], ["lossless"]]);
+    assert.equal(await refused("track", "4006542"), false, "Deezer still lists it as FLAC, so the refusal has another cause");
+
+    listed["4006542"] = "MP3_128";
+    assert.equal(await refused("album", "373706"), true);
+    assert.deepEqual(qualities(), [["lossy"], ["lossy"]]);
+    assert.equal(await refused("track", "4006542"), true, "a plan from before the correction does not count against the offer");
+    assert.equal(reads, 3, "what is already known is not asked again");
+  } finally {
+    deezer.getAlbumTracks = original;
+  }
+});
