@@ -4,6 +4,7 @@ import express, { Express } from "express";
 import fs from "fs";
 import path from "path";
 
+import "./utils/connect-timeout.js";
 import { closeDatabase, initDatabase, withSqliteWriteGate } from "./database.js";
 import { startedFromBackup } from "./services/database/database-restore.js";
 import { startReadWorkers, stopReadWorkers } from "./services/database/read-workers.js";

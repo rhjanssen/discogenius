@@ -45,6 +45,9 @@ const { listMissingEditions } = await import("../services/music/missing-editions
 const { recordProviderAuthFailure, recordProviderAuthOk } = await import("../services/providers/provider-auth-state.js");
 const { ArtworkMutationJournal } = await import("../services/metadata/artwork-mutation-journal.js");
 const { getLyricsForProviderMedia } = await import("../services/extras/lyrics/lyric-service.js");
+const { DownloadWaitQueue } = await import("../services/download/download-wait-queue.js");
+const { getExistingLibraryFiles } = await import("../services/download/download-recovery.js");
+const { classifyUnmonitoredFiles } = await import("../services/mediafiles/unmonitored-file-policy.js");
 
 seedCanonicalAlbum(db, {
   artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg-unmonitored", releaseMbid: "plan-release-unmonitored",
@@ -254,7 +257,9 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
   } },
   { path: "album import", run: () => {
     countReleaseTracks("tidal", ["1", "2"]);
+    for (const type of ["album", "track", "video"] as const) getExistingLibraryFiles(type, "1", "tidal", libraryId);
   } },
+  { path: "clean-up of unmonitored files", run: () => classifyUnmonitoredFiles(db, [1], { mode: "coverage", recordingIds: [1] }) },
   { path: "system status", run: () => {
     collectHealthDiagnosticsSnapshot();
   } },
@@ -381,6 +386,39 @@ test("the status of the active commands, read on the main thread, does not open 
   const reads = [...statements].filter((sql) => /FROM commands/.test(sql) && /'queued'/.test(sql));
   assert.ok(reads.length > 0);
   for (const sql of reads) assert.match(explain(sql).join("\n"), /USING COVERING INDEX/);
+});
+
+test("a curation reads the user's own choices, not every monitored album", async () => {
+  const statements = await captureStatements(() => CurationService.processAll(artistId));
+  for (const [choice, index] of [
+    [/decision = 'user'\) ORDER BY/, /idx_library_albums_user_decisions/],
+    [/selection_mode = 'manual' ORDER BY/, /idx_library_editions_manual/],
+  ]) {
+    const reads = [...statements].filter((sql) => choice.test(sql));
+    assert.equal(reads.length, 1);
+    assert.match(explain(reads[0]).join("\n"), index);
+  }
+});
+
+test("queueing an album looks for its waiting row by plan, not through the whole queue", async () => {
+  const libraryEditionId = db.prepare("SELECT id FROM LibraryEditions LIMIT 1").pluck().get() as number;
+  const { id: planId } = seedSelectedAcquisitionPlan(db, { libraryEditionId, provider: "tidal", planKey: "plan-queue" });
+  const statements = await captureStatements(() => DownloadWaitQueue.enqueue({
+    mediaKind: "album", commandName: CommandNames.DownloadAlbum, planId, refKey: "plan-queue", payload: {},
+  } as never));
+  const lookups = [...statements].filter((sql) => /FROM AcquisitionPlans plan\s+CROSS JOIN DownloadQueue/.test(sql));
+  assert.equal(lookups.length, 1);
+  assert.match(explain(lookups[0]).join("\n"), /SEARCH plan [\s\S]*SEARCH queue USING INDEX idx_download_queue_plan/);
+});
+
+test("the side files of a deleted album are read by folder, not from every folder", async () => {
+  const { LibraryFilesService } = await import("../services/mediafiles/library-files.js");
+  const statements = await captureStatements(() => LibraryFilesService["releaseExtrasForDeletedTrackFiles"]({
+    deletedTrackFileIds: [], storedFilePaths: ["/library/music/Gone/Album/1.flac"], linkedExtras: [],
+  }));
+  const reads = [...statements].filter((sql) => /FROM (MetadataFiles|LyricFiles|ExtraFiles)/.test(sql));
+  assert.equal(reads.length, 3);
+  for (const sql of reads) assert.match(explain(sql).join("\n"), /\(file_path>\? AND file_path<\?\)/);
 });
 
 test("the size of an artist on disk is added up without opening every file row", async () => {

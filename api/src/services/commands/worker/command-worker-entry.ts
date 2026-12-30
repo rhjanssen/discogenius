@@ -1,5 +1,6 @@
 import { parentPort } from "node:worker_threads";
 
+import "../../../utils/connect-timeout.js";
 import {CommandNames} from "../command-names.js";
 import {CommandQueueManager, type CommandModelOf} from "../command-queue-manager.js";
 import { executeCommand } from "../command-context.js";

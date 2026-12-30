@@ -1,4 +1,4 @@
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { streamingProviderManager } from "../providers/index.js";
 import type { RefreshOptions } from "./scan-types.js";
@@ -2534,46 +2534,40 @@ export class RefreshVideoService {
             WHERE id = ?
         `);
         const affectedRecordings = new Set<number>();
-        for (let offset = 0; offset < videos.length; offset += 10) {
-          await withSqliteWriteGate(() => db.transaction(() => {
-            for (const video of videos.slice(offset, offset + 10)) {
-                const existingRecordingId = getAcceptedProviderVideoRecordingId(
-                    video.provider,
-                    String(video.provider_id),
-                );
-                const recordingId = ensureProviderVideoRecording({
-                    video,
-                    artistMbid,
-                    existingRecordingId,
-                });
-                if (recordingId) {
-                    affectedRecordings.add(recordingId);
-                    updateRecordingState.run(
-                        nullableText(video.release_date),
-                        nullableText(video.image_id),
-                        durationMs(video.duration),
-                        recordingId,
-                    );
-                    upsertProviderVideoAudioRelation({
-                        videoRecordingId: recordingId,
-                        videoRecordingMbid: null,
-                        audioMatch: video._explicitAudioMatch,
-                        provider: video.provider,
-                        videoTitle: video.title,
-                    });
-                }
-
-                persistNormalizedProviderVideo({
-                    video,
-                    provider: video.provider,
+        await runGatedChunkedWrite(videos, (video) => {
+            const existingRecordingId = getAcceptedProviderVideoRecordingId(
+                video.provider,
+                String(video.provider_id),
+            );
+            const recordingId = ensureProviderVideoRecording({
+                video,
+                artistMbid,
+                existingRecordingId,
+            });
+            if (recordingId) {
+                affectedRecordings.add(recordingId);
+                updateRecordingState.run(
+                    nullableText(video.release_date),
+                    nullableText(video.image_id),
+                    durationMs(video.duration),
                     recordingId,
-                    identity: buildVideoIdentity(video),
+                );
+                upsertProviderVideoAudioRelation({
+                    videoRecordingId: recordingId,
+                    videoRecordingMbid: null,
+                    audioMatch: video._explicitAudioMatch,
+                    provider: video.provider,
+                    videoTitle: video.title,
                 });
             }
 
-          })(), "videos:counterpart-batch");
-          await yieldToEventLoop();
-        }
+            persistNormalizedProviderVideo({
+                video,
+                provider: video.provider,
+                recordingId,
+                identity: buildVideoIdentity(video),
+            });
+        }, 10, "videos:counterpart-batch");
         if (artistMbid) {
             await this.repairVideoRecordsInBatches(artistMbid, () => {
                 for (const video of videos) {

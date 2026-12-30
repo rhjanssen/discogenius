@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.65.0] - 2026-12-30
+
+### Fixed
+
+- After an import, the check for files that are already there and the clean-up of
+  unmonitored files read one album or artist. They read the whole library before,
+  which took over a minute each on a busy hard disk.
+- A signed-in Deezer now says per track in which quality it has the music. Every
+  track counted as FLAC before, while part of the older catalogue exists as 128 kbps
+  MP3 only. Such albums were chosen for Deezer and then arrived half empty. Stored
+  albums follow with their next track list refresh. Where 128 kbps is the only
+  source and the quality profile allows it, it is downloaded instead of refused.
+- Curating an artist read every monitored album to find the ones you chose yourself,
+  and queueing an album went through the whole download queue. Both now go straight
+  to the rows they need. So does removing the covers of a deleted album.
+- An import and an artist refresh hold up other changes for less long. The app kept
+  six indexes up to date that nothing reads; the database maintenance removes them.
+  The popularity and video updates now let other changes in between.
+- The first start of a new version no longer sets the owner of every music file again.
+  With the library folders mounted one by one that happened at each update, and took
+  minutes to hours on a hard disk.
+- Searches and track lists of Apple Music failed with "fetch failed" while the app was
+  busy, and those albums were skipped until the next refresh. A connection now gets
+  5 seconds instead of a quarter of a second.
+- YouTube downloads pause between tracks, with yt-dlp's own preset against rate
+  limits. Without a pause YouTube sooner asks for a bot check, and that stops all
+  its downloads for hours.
+
 ## [2.64.0] - 2026-12-30
 
 ### Changed

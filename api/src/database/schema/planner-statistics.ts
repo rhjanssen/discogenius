@@ -17,10 +17,12 @@ const STATISTICS = [
   ["ProviderItems", "idx_provider_items_checked_artists", "5000 2"],
   ["ProviderItems", "sqlite_autoindex_ProviderItems_1", "1000000 250000 80000 1"],
   ["Recordings", "idx_recordings_video", "1000000 100000"],
+  ["TrackFiles", "idx_track_files_audio_completion", "100000 50000 2"],
   ["TrackFiles", "idx_track_files_library_artist", "100000 50000 200"],
   ["TrackFiles", "idx_track_files_library_recording", "100000 50000 2"],
   ["TrackFiles", "idx_track_files_library_release", "100000 50000 12"],
   ["TrackFiles", "idx_track_files_library_track", "100000 50000 2"],
+  ["TrackFiles", "idx_track_files_video_completion", "100000 50000 2"],
 ];
 
 export function ensurePlannerStatistics(db: Database.Database): void {

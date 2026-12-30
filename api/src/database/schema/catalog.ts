@@ -720,7 +720,6 @@ export function createCatalogSchema(db: Database.Database): void {
   // Tracks already has UNIQUE(release_mbid, medium_position, position) and both
   // covering indexes below lead with album_edition_id, so no single-column
   // idx_tracks_album_release_id / idx_mb_tracks_release_position is created.
-  db.exec("CREATE INDEX idx_provider_items_upc ON ProviderItems(provider, upc) WHERE upc IS NOT NULL");
   db.exec("CREATE INDEX idx_provider_items_isrc ON ProviderItems(provider, isrc) WHERE isrc IS NOT NULL");
   // The download-queue list resolves each item's metadata by provider_id (N+1
   // lookups in DownloadQueueQueryService). Every other ProviderItems index leads

@@ -659,7 +659,6 @@ export function createCurrentDomainSchema(db: Database.Database): void {
     CREATE INDEX idx_track_credits_artist ON TrackArtistCredits(artist_id, track_id);
     CREATE INDEX idx_recording_credits_artist ON RecordingArtistCredits(artist_id, recording_id);
 
-    CREATE INDEX idx_provider_items_upc ON ProviderItems(provider, upc) WHERE upc IS NOT NULL;
     CREATE INDEX idx_provider_items_isrc ON ProviderItems(provider, isrc) WHERE isrc IS NOT NULL;
     CREATE INDEX idx_provider_release_members_member ON ProviderEditionMembers(member_item_id, provider_edition_item_id);
     CREATE INDEX idx_provider_item_credits_artist ON ProviderItemCredits(artist_item_id, item_id);

@@ -144,18 +144,29 @@ class MonitoredMusic {
   constructor(private readonly database: Database.Database, private readonly rows: readonly FileRow[]) {
     const libraryIds = jsonList(distinct(rows.map((row) => row.library_id)));
     // The same music sits on albums of the same artist, or carries the same recording.
+    // Two lookups: one OR over both tables reads every monitored track of the library.
     const tracks = database.prepare(`
+      WITH candidate(track_id) AS (
+        SELECT track.id
+        FROM Albums album
+        JOIN AlbumEditions edition ON edition.release_group_id = album.id
+        JOIN LibraryEditions monitored ON monitored.edition_id = edition.id
+        JOIN Tracks track ON track.album_edition_id = edition.id
+        WHERE album.artist_metadata_id IN ${SQL_JSON_LIST} AND track.recording_id IS NOT NULL
+        UNION
+        SELECT id FROM Tracks WHERE recording_id IN ${SQL_JSON_LIST}
+      )
       SELECT monitored.library_id, track.id AS track_id, track.recording_id, track.album_edition_id,
              edition.title AS edition_title, album.artist_metadata_id AS album_artist_id, album.id AS release_group_id
-      FROM LibraryEditions monitored
-      JOIN AlbumEditions edition ON edition.id = monitored.edition_id
+      FROM candidate
+      JOIN Tracks track ON track.id = candidate.track_id
+      JOIN AlbumEditions edition ON edition.id = track.album_edition_id
       JOIN Albums album ON album.id = edition.release_group_id
-      JOIN Tracks track ON track.album_edition_id = edition.id
-      WHERE monitored.library_id IN ${SQL_JSON_LIST} AND track.recording_id IS NOT NULL
-        AND (album.artist_metadata_id IN ${SQL_JSON_LIST} OR track.recording_id IN ${SQL_JSON_LIST})
+      JOIN LibraryEditions monitored ON monitored.edition_id = edition.id
+      WHERE monitored.library_id IN ${SQL_JSON_LIST}
       ORDER BY monitored.representative DESC, track.id
     `).all(
-      libraryIds, jsonList(distinct(rows.map((row) => row.album_artist_id))), jsonList(rows.map((row) => row.recording_id!)),
+      jsonList(distinct(rows.map((row) => row.album_artist_id))), jsonList(rows.map((row) => row.recording_id!)), libraryIds,
     ) as MonitoredTrack[];
     const files = database.prepare(`${FILE_SQL}
       JOIN LibraryEditions monitored ON monitored.library_id = file.library_id AND monitored.edition_id = file.album_edition_id

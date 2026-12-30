@@ -56,7 +56,7 @@ import { libraryNameForSlot, SPATIAL_LIBRARY_NAME } from "../music/library-setti
 import { renderAudioRelativePathForLibrary } from "./audio-library-path.js";
 import { getCanonicalAlbumMetadata, getCanonicalMediumNaming } from "../metadata/canonical-album-metadata.js";
 import { ExtraFileService, FOLDER_SCOPED_METADATA_TYPES, isExtraFileType, isLyricExtraFileType, isMetadataExtraFileType, type ExtraFileTableName } from "../extras/files/extra-file-service.js";
-import { captureLinkedExtras, type LinkedExtraSnapshot } from "../extras/files/extra-file-deletion.js";
+import { captureLinkedExtras, selectFolderExtras, type LinkedExtraSnapshot } from "../extras/files/extra-file-deletion.js";
 import { currentDiskAdmissionCommandId, withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { LyricFileService } from "../extras/lyrics/lyric-file-service.js";
@@ -4174,22 +4174,16 @@ export class LibraryFilesService {
       addExtra(table, row);
     }
 
-    const storedDirs = new Set(input.storedFilePaths.map((filePath) => normalizeComparablePath(path.dirname(filePath))));
-    for (const directory of storedDirs) {
+    const storedDirs = new Map<string, Set<string>>();
+    for (const filePath of input.storedFilePaths) {
+      const rawDirectory = path.dirname(filePath);
+      const directory = normalizeComparablePath(rawDirectory);
+      storedDirs.set(directory, (storedDirs.get(directory) ?? new Set()).add(rawDirectory));
+    }
+    for (const [directory, rawDirectories] of storedDirs) {
       if (!directory || this.directoryHasAnyTrackFiles(directory)) continue;
-      const likePattern = `${directory.replace(/([\\%_])/g, "\\$1")}/%`;
       for (const table of this.EXTRA_FILE_TABLES) {
-        const rows = db.prepare(`
-          SELECT id, file_path, library_root
-          FROM ${table}
-          WHERE track_file_id IS NULL
-            AND ${comparablePathColumnSql("file_path")} LIKE ? ESCAPE '\\'
-        `).all(likePattern) as Array<{ id: number; file_path: string; library_root: string }>;
-        for (const row of rows) {
-          if (normalizeComparablePath(path.dirname(row.file_path)) === directory) {
-            addExtra(table, row);
-          }
-        }
+        for (const row of selectFolderExtras(table, directory, [...rawDirectories])) addExtra(table, row);
       }
     }
 

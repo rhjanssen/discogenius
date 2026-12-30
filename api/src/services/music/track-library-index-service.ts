@@ -1,4 +1,4 @@
-import { db, withSqliteWriteGate } from "../../database.js";
+import { db, runGatedChunkedWrite } from "../../database.js";
 import { yieldToEventLoop } from "../../utils/concurrent.js";
 
 const EDITIONS_PER_READ = 50;
@@ -29,15 +29,10 @@ export async function refreshTrackLibraryPopularity(artistMbid: string): Promise
       WHERE entry.album_edition_id IN (${chunk.map(() => "?").join(",")})
         AND (entry.popularity <> COALESCE(recording.popularity, 0) OR recording.is_video = 1)
     `).all(...chunk) as Array<{ id: number; current: number; is_video: number }>;
-    if (changed.length > 0) {
-      await withSqliteWriteGate(() => db.transaction(() => {
-        for (const row of changed) {
-          if (row.is_video) remove.run(row.id);
-          else update.run(row.current, row.id);
-        }
-      })(), "track-library-popularity");
-      updated += changed.length;
-    }
+    updated += await runGatedChunkedWrite(changed, (row) => {
+      if (row.is_video) remove.run(row.id);
+      else update.run(row.current, row.id);
+    }, 50, "track-library-popularity");
     await yieldToEventLoop();
   }
   return updated;

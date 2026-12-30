@@ -177,3 +177,35 @@ export async function deezerGwCall(
 ): Promise<Record<string, unknown>> {
   return gwRequest(method, payload, session, fetchImpl);
 }
+
+const FORMATS = ["FLAC", "MP3_320", "MP3_128"] as const;
+const SESSION_LIFETIME_MS = 10 * 60 * 1000;
+let sharedSession: { arl: string; openedAt: number; session: Promise<DeezerGwSession> } | null = null;
+
+/**
+ * The best format Deezer holds of each track on an album. Its public API does
+ * not say, and part of the older catalogue exists as 128 kbps MP3 only. Needs a
+ * signed-in session: without one Deezer reports every size as 0.
+ */
+export async function loadDeezerAlbumFormats(
+  albumId: string,
+  fetchImpl?: DeezerGwFetchLike,
+): Promise<Map<string, typeof FORMATS[number]>> {
+  const arl = loadDeezerCredentials()?.arl ?? "";
+  if (sharedSession?.arl !== arl || Date.now() - sharedSession.openedAt > SESSION_LIFETIME_MS) {
+    sharedSession = { arl, openedAt: Date.now(), session: createDeezerGwSession(arl, fetchImpl) };
+  }
+  let page: Record<string, unknown>;
+  try {
+    page = await deezerGwCall(await sharedSession.session, "song.getListByAlbum", { ALB_ID: albumId, START: 0, NB: -1 }, fetchImpl);
+  } catch (error) {
+    sharedSession = null;
+    throw error;
+  }
+  const formats = new Map<string, typeof FORMATS[number]>();
+  for (const song of (page.data ?? []) as Array<Record<string, unknown>>) {
+    const best = FORMATS.find((format) => Number(song[`FILESIZE_${format}`]) > 0);
+    if (best) formats.set(String(song.SNG_ID), best);
+  }
+  return formats;
+}

@@ -98,6 +98,7 @@ test("CompactDatabase removes a large catalog nobody follows, and says so", asyn
     db.transaction(() => { for (let index = start; index < start + 300; index++) addAlbum.run(`unused-${index}`, 2, "other"); })();
   }
 
+  db.exec("CREATE INDEX idx_history_events_album ON history_events(album_id, date DESC)");
   const compact = async (trigger: number) => {
     const id = CommandQueueManager.push(CommandNames.CompactDatabase, {}, undefined, 0, trigger);
     const job = CommandQueueManager.claimForExecution(id, "compact-owner", 60_000)!;
@@ -111,6 +112,8 @@ test("CompactDatabase removes a large catalog nobody follows, and says so", asyn
 
   assert.match(await compact(CommandTrigger.Scheduled), /Removed 5100 albums of artists you do not follow/);
   assert.deepEqual(db.prepare("SELECT mbid FROM Albums").pluck().all(), ["kept"]);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'idx_history_events_album'").get(), undefined,
+    "an index an older version left behind goes too");
   assert.deepEqual(db.prepare("SELECT name FROM ArtistMetadata").pluck().all(), ["Bastille"]);
   assert.equal(await compact(CommandTrigger.Scheduled), "Too little free space to compact");
   assert.match(await compact(CommandTrigger.Manual), /^Database compacted from [\d.]+ GB to [\d.]+ GB$/);
