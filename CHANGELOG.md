@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- After the weekly database compaction, imports go on at once. The app folded gigabytes
+  of changes into the database while nothing else could write, which took over ten
+  minutes on a hard disk.
+- Matching a music video with its song reads far less for songs that are on hundreds of
+  releases. It took up to a minute each on a busy hard disk.
+- System status names a YouTube bot check in one plain sentence, and no longer says that
+  a part of YouTube Music is missing when the server is only slow.
+
 ## [2.65.0] - 2026-12-30
 
 ### Fixed
