@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import { CONFIRMED_UNAVAILABLE_PREFIX } from "../download/offer-availability.js";
 import type { NormalizedAudioQuality } from "../music/acquisition-plan-optimizer.js";
 import {
-  expectedFactsForProviderTier,
+  expectedFactsForOffer,
   type ProviderSessionCapabilities,
 } from "./audio-facts.js";
 import { getProviderSessionCapabilities } from "./provider-session-capabilities.js";
@@ -139,9 +139,10 @@ export function resolveAudioVariantRow(
   provider?: string | null,
   capabilities?: ProviderSessionCapabilities,
 ): ResolvedAudioVariantRow {
-  const expectedFacts = expectedFactsForProviderTier(
+  const expectedFacts = expectedFactsForOffer(
     provider,
     variant.variantKey,
+    variant.providerQualityLabel,
     capabilities ?? getProviderSessionCapabilities(provider),
   );
   return {
@@ -418,7 +419,7 @@ export class ProviderCatalogRepository {
    * A provider hands us a tier and nothing finer, so a variant row would
    * otherwise carry only `quality_class` — and ranking two lossy offers on
    * that is impossible. Filling each row from
-   * `expectedFactsForProviderTier` gives the planner a codec and a bitrate to
+   * `expectedFactsForOffer` gives the planner a codec and a bitrate to
    * compare, without a per-track request anywhere.
    *
    * Anything the provider actually told us wins over the expectation: a real

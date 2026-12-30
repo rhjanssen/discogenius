@@ -1,9 +1,5 @@
 import type { ProviderReleaseRelation } from "./provider-release-relation.js";
-import {
-  compareAudioFidelity,
-  lossyQualityScore,
-  type AudioFacts,
-} from "../providers/audio-facts.js";
+import { lossyQualityScore, type AudioCodec } from "../providers/audio-facts.js";
 
 export type NormalizedAudioQuality =
   | "lossy"
@@ -24,14 +20,12 @@ export interface AcquisitionAudioVariant {
   quality: NormalizedAudioQuality;
   available: boolean;
   /**
-   * What this variant is expected to deliver, filled from the provider tier
-   * when the row was written. The profile ranks by class, so these are what
-   * separate two offers that tie there.
+   * What this variant is expected to deliver. The profile ranks by class, so
+   * these are what separate two lossy offers. Lossless offers need nothing more:
+   * a service names no depth or sample rate within the class.
    */
   codec?: string | null;
   bitrateKbps?: number | null;
-  bitDepth?: number | null;
-  sampleRateHz?: number | null;
 }
 
 export interface AcquisitionTrackMatch {
@@ -104,8 +98,6 @@ export interface OptimizedAcquisitionTrack {
    */
   deliveredCodec?: string | null;
   deliveredBitrateKbps?: number | null;
-  deliveredBitDepth?: number | null;
-  deliveredSampleRateHz?: number | null;
 }
 
 export interface OptimizedAcquisitionPlan {
@@ -165,56 +157,20 @@ const relationRank: Record<ProviderReleaseRelation, number> = {
 };
 
 /**
- * Order two options by the properties their variant rows carry.
- *
- * Returns >0 when `left` is worse, matching the ascending comparator it is
- * used in. Missing properties compare equal rather than as zero, so an offer
- * we know nothing about never loses to one we do merely for being unmeasured.
+ * Codec-corrected bitrate of a lossy track, so 128 kbps Opus beats 128 kbps MP3.
+ * Lossless counts as the best lossy there is: a profile that does not tell the two
+ * apart leaves that tie to the order of the services.
  */
-function deliveredFacts(option: OptimizedAcquisitionTrack): AudioFacts | null {
-  if (option.deliveredBitrateKbps == null && option.deliveredBitDepth == null
-    && option.deliveredSampleRateHz == null) return null;
-  return {
-    evidenceSource: "provider-catalog", confidence: "expected",
-    codec: (option.deliveredCodec ?? null) as AudioFacts["codec"],
-    codecProfile: null, container: null,
-    lossless: option.sourceQuality !== "lossy",
-    bitDepth: option.deliveredBitDepth ?? null,
-    sampleRateHz: option.deliveredSampleRateHz ?? null,
-    bitrateKbps: option.deliveredBitrateKbps ?? null,
-    channelCount: null, channelLayout: null,
-    immersiveFormat: null, objectAudio: null,
-  };
+function deliveredScore(track: OptimizedAcquisitionTrack): number {
+  if (track.sourceQuality !== "lossy") return 320;
+  return lossyQualityScore({
+    codec: (track.deliveredCodec ?? null) as AudioCodec | null,
+    bitrateKbps: track.deliveredBitrateKbps ?? null,
+  }) ?? 0;
 }
 
-function compareDeliveredQuality(left: TrackOption, right: TrackOption): number {
-  const leftFacts = deliveredFacts(left);
-  const rightFacts = deliveredFacts(right);
-  if (!leftFacts || !rightFacts) return 0;
-  return compareAudioFidelity(leftFacts, rightFacts);
-}
-
-/**
- * A plan's delivered quality, summed over its tracks. Higher is better.
- *
- * Lossy tracks contribute their codec-corrected score; lossless tracks
- * contribute depth and sample rate, scaled so they cannot be outvoted by a
- * large lossy bitrate. Tracks with no delivered properties contribute nothing,
- * so a plan is never punished for a sparse variant row.
- */
-function deliveredQualityTotal(tracks: readonly OptimizedAcquisitionTrack[]): number {
-  let total = 0;
-  for (const track of tracks) {
-    if (track.sourceQuality === "lossy") {
-      const facts = deliveredFacts(track);
-      total += facts ? (lossyQualityScore(facts) ?? 0) : 0;
-      continue;
-    }
-    const depth = track.deliveredBitDepth ?? 0;
-    const sampleRate = track.deliveredSampleRateHz ?? 0;
-    total += depth * 1000 + Math.round(sampleRate / 1000);
-  }
-  return total;
+function deliveredScoreTotal(tracks: readonly OptimizedAcquisitionTrack[]): number {
+  return tracks.reduce((total, track) => total + deliveredScore(track), 0);
 }
 
 function qualityRank(
@@ -267,12 +223,7 @@ function compareOptions(
     // out of row-id order. The cutoff governs whether we keep upgrading files;
     // it must not make a fresh choice between offers arbitrary.
     || left.qualityRank - right.qualityRank
-    // Same class: order by what the offers actually deliver. Lossy compares on
-    // a codec-corrected score, so 128 kbps Opus beats 128 kbps MP3; lossless
-    // compares on depth then sample rate. Presentation is deliberately not
-    // consulted — whether immersive beats hi-res stereo is a profile
-    // preference, and the profile has already spoken by this point.
-    || compareDeliveredQuality(right, left)
+    || deliveredScore(right) - deliveredScore(left)
     // Same quality: prefer the explicit stream when Settings says so.
     || trackExplicitPreferenceRank(right.explicit, preferExplicit)
       - trackExplicitPreferenceRank(left.explicit, preferExplicit)
@@ -492,7 +443,7 @@ function compareCandidatePlans(
     // there however far apart they are — TIDAL's AAC 320 and a 128 kbps stream
     // are both `lossy`. What the offers actually deliver breaks it, before
     // source count or provider priority get a say.
-    || deliveredQualityTotal(right.tracks) - deliveredQualityTotal(left.tracks)
+    || deliveredScoreTotal(right.tracks) - deliveredScoreTotal(left.tracks)
     || left.sourceIds.length - right.sourceIds.length
     || left.fragmentation - right.fragmentation
     || right.relationScore - left.relationScore
@@ -921,8 +872,6 @@ function buildProviderPlans(
           sourceQuality: variant.quality,
           deliveredCodec: variant.codec ?? null,
           deliveredBitrateKbps: variant.bitrateKbps ?? null,
-          deliveredBitDepth: variant.bitDepth ?? null,
-          deliveredSampleRateHz: variant.sampleRateHz ?? null,
           qualityRank: qualityRank(profile, variant.quality),
           cutoffSatisfied: cutoffSatisfied(profile, variant.quality),
           sourceRank: sourceRank.get(source.providerEditionMatchId)!,

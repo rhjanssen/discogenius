@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.71.1] - 2026-12-30
+
+### Fixed
+
+- With equal quality the app chose the service of which it had stored more details, instead of the
+  one that you rank higher. This grew with 2.71.0, which made albums move from TIDAL to Deezer.
+- An MP3 of 128 kbps at Deezer counted as one of 320 kbps, so it went before better compressed audio elsewhere.
+
 ## [2.71.0] - 2026-12-30
 
 ### Changed

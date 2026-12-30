@@ -87,14 +87,6 @@ test("a codec advantage decides when bitrates match", () => {
   assert.equal(best.provider, "opus-provider");
 });
 
-test("within lossless, bit depth decides before sample rate", () => {
-  const best = winner([
-    source("cd", [variant({ quality: "lossless", codec: "flac", bitDepth: 16, sampleRateHz: 44100 })]),
-    source("hires", [variant({ quality: "lossless", codec: "flac", bitDepth: 24, sampleRateHz: 44100 })]),
-  ]);
-  assert.equal(best.provider, "hires");
-});
-
 test("an offer with no delivered properties is not penalised for being unmeasured", () => {
   // It should lose to nothing merely because its variant row is sparse; the
   // class comparison and the existing tie-breaks still decide.
@@ -124,7 +116,7 @@ test("a lossy-preferring profile still acquires a lossless-only source", () => {
     orderedTrackIds: [1],
     profile: normal,
     sources: [source("flac-only", [
-      variant({ quality: "lossless", codec: "flac", bitDepth: 16, sampleRateHz: 44100 }),
+      variant({ quality: "lossless", codec: "flac" }),
     ])],
     providerPriority: [],
     preferredProviderEditionMatchId: null,
@@ -133,6 +125,28 @@ test("a lossy-preferring profile still acquires a lossless-only source", () => {
   });
   assert.equal(plans.length > 0, true, "converting to the wanted output is a later decision");
   assert.equal(plans[0].coverage, 1);
+});
+
+test("a profile that needs no lossless takes the preferred service, not the lossy one", () => {
+  const normal = PROFILE(
+    ["lossy", "lossless", "hires-lossless"], "lossy",
+    ["hires-lossless", "lossless", "lossy"],
+  );
+  const first = (lossy: number, providerPriority: string[]) => enumerateAcquisitionPlans({
+    orderedTrackIds: [1],
+    profile: { ...normal, continueUpgradesAfterCutoff: false },
+    sources: [
+      source("flac", [variant({ quality: "lossless", codec: "flac" })]),
+      source("aac", [variant({ codec: "aac", bitrateKbps: lossy })]),
+    ],
+    providerPriority,
+    preferredProviderEditionMatchId: null,
+    exclusive: false,
+    preferExplicit: true,
+  })[0].provider;
+  assert.equal(first(320, ["flac", "aac"]), "flac");
+  assert.equal(first(320, ["aac", "flac"]), "aac");
+  assert.equal(first(128, ["aac", "flac"]), "flac", "a weak stream does not go before lossless");
 });
 
 test("a quality the profile disallows is genuinely excluded", () => {

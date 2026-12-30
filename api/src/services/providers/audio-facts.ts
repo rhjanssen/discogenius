@@ -179,7 +179,7 @@ const VARIANT_KEY_TO_TIER: Record<string, Record<string, string>> = {
   },
   deezer: { "stereo:lossy": "mp3_320", "stereo:lossless": "flac" },
   // Resolved against the session's entitlement below, not fixed here.
-  "youtube-music": { "stereo:lossy": "normal" },
+  "youtube-music": { "stereo:lossy": "normal", youtube_lossy: "normal", youtube_premium: "high" },
   soundcloud: { "stereo:lossy": "standard" },
 };
 
@@ -218,6 +218,21 @@ export function expectedFactsForProviderTier(
   }
   const facts = tiers[tier];
   return facts ? { ...facts } : null;
+}
+
+/**
+ * What an offer is expected to deliver. Only within lossy does the service's own
+ * word say more than the class: Deezer's MP3_128 is not its MP3_320, and an offer
+ * read with YouTube Premium is not one read without.
+ */
+export function expectedFactsForOffer(
+  provider: string | null | undefined,
+  variantKey: string,
+  label: string | null | undefined,
+  capabilities: ProviderSessionCapabilities = {},
+): AudioFacts | null {
+  return (variantKey === "stereo:lossy" ? expectedFactsForProviderTier(provider, label, capabilities) : null)
+    ?? expectedFactsForProviderTier(provider, variantKey, capabilities);
 }
 
 /* ── Derived classifications ────────────────────────────────────────── */
@@ -275,8 +290,7 @@ const TAPER_CEILING_KBPS = 320;
  * coarse ranking heuristic as a conversion. It orders offers and nothing else.
  *
  */
-export function lossyQualityScore(facts: AudioFacts): number | null {
-  if (facts.lossless !== false) return null;
+export function lossyQualityScore(facts: Pick<AudioFacts, "codec" | "bitrateKbps">): number | null {
   const bitrate = facts.bitrateKbps;
   if (bitrate == null) return null;
   // An unknown codec is scored at parity rather than penalised: YouTube's tiers
