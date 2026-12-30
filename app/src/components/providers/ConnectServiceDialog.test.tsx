@@ -83,7 +83,7 @@ describe("ConnectServiceDialog", () => {
     expect(toast).toHaveBeenCalledOnce();
   });
 
-  it("reads the services again after Cancel: one of the two logins of Apple may have been saved", async () => {
+  it("reads the services again when only the first of the two logins of Apple works", async () => {
     const client = new QueryClient();
     client.setQueryData(["streamingProviders"], []);
     vi.spyOn(api, "saveProviderCredentials").mockResolvedValue({ success: true } as never);
@@ -94,9 +94,8 @@ describe("ConnectServiceDialog", () => {
     fireEvent.change(screen.getByLabelText(/password/iu), { target: { value: "test" } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByText("The sign-in program does not answer.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(client.getQueryState(["streamingProviders"])?.isInvalidated).toBe(true);
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("asks for the code of Apple before it says that lossless music works", async () => {

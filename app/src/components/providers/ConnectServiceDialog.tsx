@@ -220,12 +220,22 @@ function CredentialForm({ service, onCancel, onConnected }: ServiceProps) {
   );
 }
 
+function useRefreshServices() {
+  const queryClient = useQueryClient();
+  return () => {
+    for (const queryKey of [["streamingProviders"], ["providerAuthStatus"], ["provider-auth-health"]]) {
+      void queryClient.invalidateQueries({ queryKey });
+    }
+  };
+}
+
 /**
  * Apple Music has two logins: a cookie for the catalogue, and the Apple ID for
  * the program that decrypts lossless music. The Apple ID is passed on, never stored.
  */
 function AppleMusicLogin({ service, onCancel, onConnected }: ServiceProps) {
   const styles = useStyles();
+  const refreshServices = useRefreshServices();
   const [token, setToken] = useState("");
   const [appleId, setAppleId] = useState("");
   const [password, setPassword] = useState("");
@@ -237,6 +247,7 @@ function AppleMusicLogin({ service, onCancel, onConnected }: ServiceProps) {
     mutationFn: async () => {
       if (token.trim()) {
         await api.saveProviderCredentials(service.id, { developerToken: "", mediaUserToken: token.trim(), storefront: "" });
+        refreshServices();
       }
       if (withAppleId) await api.runAppleWrapperLogin(appleId.trim(), password.trim());
     },
@@ -342,34 +353,28 @@ export function ConnectServiceDialog({ services, serviceId, onChoose, onClose }:
   onClose: () => void;
 }) {
   const styles = useStyles();
-  const queryClient = useQueryClient();
+  const refreshServices = useRefreshServices();
   const { toast } = useToast();
   // The surface stays for a moment while it closes, with what it showed.
   const [shownId, setShownId] = useState(serviceId);
   if (serviceId !== null && serviceId !== shownId) setShownId(serviceId);
   const service = services.find(({ id }) => id === shownId);
 
-  // Also after Cancel: the first of the two logins of Apple Music may have been saved.
-  const close = () => {
-    for (const queryKey of [["streamingProviders"], ["providerAuthStatus"], ["provider-auth-health"]]) {
-      void queryClient.invalidateQueries({ queryKey });
-    }
-    onClose();
-  };
   const connected = (message?: string | null) => {
+    refreshServices();
     toast({ title: `${service?.name} connected`, description: message ?? undefined });
-    close();
+    onClose();
   };
 
   return (
     <Dialog
       open={serviceId !== null}
       // A click beside it comes easily when you return from copying a login, and would lose what you pasted.
-      onOpenChange={(_, data) => { if (!data.open && data.type !== "backdropClick") close(); }}
+      onOpenChange={(_, data) => { if (!data.open && data.type !== "backdropClick") onClose(); }}
     >
       <DialogSurface>
         {service ? (
-          <ServiceLogin key={service.id} service={service} onCancel={close} onConnected={connected} />
+          <ServiceLogin key={service.id} service={service} onCancel={onClose} onConnected={connected} />
         ) : (
           <DialogBody>
             <DialogTitle>Connect a streaming service</DialogTitle>
@@ -382,7 +387,7 @@ export function ConnectServiceDialog({ services, serviceId, onChoose, onClose }:
               ))}
             </DialogContent>
             <DialogActions>
-              <Button appearance="secondary" onClick={close}>Cancel</Button>
+              <Button appearance="secondary" onClick={onClose}>Cancel</Button>
             </DialogActions>
           </DialogBody>
         )}
