@@ -352,11 +352,10 @@ const EDITION_CANDIDATE_SQL = `
       source_by_recording AS MATERIALIZED (
         SELECT target.id AS track_id, track_match.id AS provider_track_match_id
         FROM target_track target
-        JOIN Tracks source_track
-          ON source_track.recording_id = target.recording_id
         JOIN ProviderTrackMatches track_match
-          ON track_match.track_id = source_track.id
+          ON track_match.recording_id = target.recording_id
          AND track_match.match_state = 'accepted'
+         AND track_match.track_id IS NOT NULL
       ),
       -- Tier 2: two provider tracks carrying the SAME ISRC.
       --
