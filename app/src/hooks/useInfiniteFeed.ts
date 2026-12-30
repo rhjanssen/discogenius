@@ -1,3 +1,4 @@
+import { PAGE_TIMEOUT_MS } from "@/utils/pageTimeout";
 import { useInfiniteQuery, type QueryKey } from "@tanstack/react-query";
 import { ACTIVITY_REFRESH_EVENT } from "@/utils/appEvents";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
@@ -53,7 +54,7 @@ const FEED_GLOBAL_EVENTS = [
 export function useInfiniteFeed<TItem>({
     queryKey,
     pageSize,
-    timeoutMs = 10_000,
+    timeoutMs = PAGE_TIMEOUT_MS,
     refreshErrorFallbackMessage,
     fetchPage,
     getItemId,

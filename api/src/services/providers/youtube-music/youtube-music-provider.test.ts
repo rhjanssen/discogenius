@@ -500,6 +500,13 @@ test("a download never overwrites a login pasted meanwhile, nor keeps the answer
     () => saveYouTubeMusicLogin(parseYouTubeMusicLogin("SID=other; SAPISID=key2; LOGIN_INFO=account2; SIDCC=fresh")),
   );
   assert.equal(loadYouTubeMusicHeaders()?.Cookie, "SID=other; SAPISID=key2; LOGIN_INFO=account2; SIDCC=fresh");
+
+  saveYouTubeMusicLogin(parseYouTubeMusicLogin(ROLLING_LOGIN));
+  await downloadWhile(
+    (cookies) => cookies.replace("SIDCC\told", "SIDCC\tnew"),
+    () => saveYouTubeMusicLogin(parseYouTubeMusicLogin(ROLLING_LOGIN.replace("SIDCC=old", "SIDCC=pasted"))),
+  );
+  assert.match(loadYouTubeMusicHeaders()?.Cookie ?? "", /SIDCC=pasted/u);
   clearYouTubeMusicCredentials();
 });
 

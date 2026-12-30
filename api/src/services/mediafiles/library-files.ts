@@ -3551,16 +3551,16 @@ export class LibraryFilesService {
       LEFT JOIN LibraryEditions library_edition
         ON library_edition.library_id = lf.library_id
        AND library_edition.edition_id = file_edition.id
+      -- Only a video, or a file without recording, needs the row: a seek per file.
       LEFT JOIN Recordings rec
-        ON rec.id = COALESCE(
-          lf.recording_id,
-          (
-            SELECT recording.id
-            FROM Recordings recording
-            WHERE recording.mbid = lf.canonical_recording_mbid
-            LIMIT 1
+        ON rec.id = CASE
+          WHEN lf.file_class = 'video' OR lf.file_type = 'video' THEN COALESCE(
+            lf.recording_id,
+            (SELECT recording.id FROM Recordings recording WHERE recording.mbid = lf.canonical_recording_mbid LIMIT 1)
           )
-        )
+          WHEN lf.recording_id IS NULL THEN
+            (SELECT recording.id FROM Recordings recording WHERE recording.mbid = lf.canonical_recording_mbid LIMIT 1)
+        END
       WHERE lf.artist_metadata_id = ?
         AND (
           (lf.library_id IS NOT NULL AND lf.release_group_id IS NOT NULL)

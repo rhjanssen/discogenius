@@ -1,3 +1,4 @@
+import { PAGE_TIMEOUT_MS } from "@/utils/pageTimeout";
 import { useQuery } from "@tanstack/react-query";
 import { api, retryOnceUnlessNotFound } from "@/services/api";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
@@ -29,7 +30,7 @@ export function useArtistPage(artistId: string | undefined) {
             return api.getArtistPage(artistId, {
                 section: "identity",
                 signal,
-                timeoutMs: 15_000,
+                timeoutMs: PAGE_TIMEOUT_MS,
             });
         },
         enabled: Boolean(artistId),
@@ -43,7 +44,7 @@ export function useArtistPage(artistId: string | undefined) {
         queryFn: async ({ signal }) => api.getArtistPage(artistId!, {
             section: "albums",
             signal,
-            timeoutMs: 20_000,
+            timeoutMs: PAGE_TIMEOUT_MS,
         }),
         enabled: Boolean(artistId) && summaryQuery.isSuccess,
         refetchOnWindowFocus: false,
@@ -60,7 +61,7 @@ export function useArtistPage(artistId: string | undefined) {
         queryFn: async ({ signal }) => api.getArtistPage(artistId!, {
             section: "tracks",
             signal,
-            timeoutMs: 20_000,
+            timeoutMs: PAGE_TIMEOUT_MS,
         }),
         enabled: Boolean(artistId) && summaryQuery.isSuccess,
         refetchOnWindowFocus: false,
@@ -73,7 +74,7 @@ export function useArtistPage(artistId: string | undefined) {
         queryFn: async ({ signal }) => api.getArtistPage(artistId!, {
             section: "videos",
             signal,
-            timeoutMs: 20_000,
+            timeoutMs: PAGE_TIMEOUT_MS,
         }),
         enabled: Boolean(artistId) && summaryQuery.isSuccess,
         refetchOnWindowFocus: false,

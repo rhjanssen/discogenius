@@ -1,3 +1,4 @@
+import { PAGE_TIMEOUT_MS } from "@/utils/pageTimeout";
 import { Fragment, useState, useCallback, useMemo, useLayoutEffect, useRef, useEffect } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
@@ -380,7 +381,7 @@ const AlbumPage = () => {
   const editionTracksQuery = useQuery({
     queryKey: ['albumPage', albumId, 'editionTracks', activeTabEditionId],
     queryFn: ({ signal }) => albumId && activeTabEditionId != null
-      ? api.getAlbumEditionTracks(albumId, activeTabEditionId, { signal, timeoutMs: 45_000 })
+      ? api.getAlbumEditionTracks(albumId, activeTabEditionId, { signal, timeoutMs: PAGE_TIMEOUT_MS })
       : Promise.resolve(EMPTY_ALBUM_TRACKS),
     enabled: Boolean(albumId) && activeTabEditionId != null && activeTabEditionId !== initialTrackListEditionId,
     refetchOnWindowFocus: false,

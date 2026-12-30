@@ -26,8 +26,9 @@ All notable changes to this project are documented in this file.
 
 - The Tracks and Albums lists open about three times faster on a hard disk. The details of a
   page are read in three parts at once, and offers are left out for songs that have a file.
-- A list waits 45 seconds for a slow disk before it says that it failed. It gave up after 15
-  while the server was still reading.
+- A page waits 45 seconds for a slow disk before it says that it failed. Some gave up after 10
+  or 15 while the server was still reading.
+- Refreshing an artist reads less from the disk.
 - An album leaves the queue when every track that the service offers is imported. It stayed there
   for good with "Offer needs refreshed track information" when the service lacked a track.
 - YouTube Music keeps the cookies that YouTube renews during a download, as a browser does.

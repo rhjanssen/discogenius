@@ -486,7 +486,7 @@ const TrackList = <T extends TrackListItem>({
     const displayAlbum = shouldShowAlbum(track, showAlbum, contextAlbumTitle)
       ? getAlbumTitle(track, contextAlbumTitle)
       : null;
-    const artistCredits = showArtist && track.artist_name ? <ArtistCredits track={track} /> : null;
+    const artistCredits = showArtist && (track.artist_name || track.artist_credits?.length) ? <ArtistCredits track={track} /> : null;
     const mobileMeta = [
       artistCredits,
       showAlbum ? displayAlbum : null,
@@ -621,7 +621,7 @@ const TrackList = <T extends TrackListItem>({
         render: (track) => {
           const credits = (
             <span className={mergeClasses(dgCell.subtitleText, styles.linkText)}>
-              {track.artist_name ? <ArtistCredits track={track} /> : "Unknown Artist"}
+              {track.artist_name || track.artist_credits?.length ? <ArtistCredits track={track} /> : "Unknown Artist"}
             </span>
           );
           // On an artist or album page every row would show the same picture.

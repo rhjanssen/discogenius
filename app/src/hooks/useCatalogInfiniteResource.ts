@@ -1,3 +1,4 @@
+import { PAGE_TIMEOUT_MS } from "@/utils/pageTimeout";
 import { useInfiniteQuery, type InfiniteData, type QueryKey } from "@tanstack/react-query";
 
 export type CatalogPage<TItem> = {
@@ -40,7 +41,7 @@ function normalizeCatalogPage<TItem>(response: unknown, offset: number): Catalog
 export function useCatalogInfiniteResource<TItem, TResponse = unknown>({
   queryKey,
   pageSize,
-  timeoutMs = 45_000,
+  timeoutMs = PAGE_TIMEOUT_MS,
   staleTime = 30_000,
   enabled = true,
   fetchPage,

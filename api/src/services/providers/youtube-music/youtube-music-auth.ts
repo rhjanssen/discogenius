@@ -398,12 +398,14 @@ function cookieValues(netscape: string): Map<string, string> {
 function keepRenewedCookies(storedPath: string, before: Map<string, string>, after: Map<string, string>): void {
   // YouTube clears LOGIN_INFO when it signs a session out.
   if (!after.has("LOGIN_INFO") || !fs.existsSync(storedPath)) return;
+  const stored = fs.readFileSync(storedPath, "utf8");
+  const current = cookieValues(stored);
   const renewed = new Map([...after].filter(([name, value]) =>
     // yt-dlp sets its own language and time zone in PREF.
-    name !== "PREF" && before.has(name) && before.get(name) !== value));
-  const stored = fs.readFileSync(storedPath, "utf8");
-  // Another login may have been pasted during the run.
-  if (renewed.size === 0 || cookieValues(stored).get("SID") !== before.get("SID")) return;
+    name !== "PREF" && before.has(name) && before.get(name) !== value
+    // A newer value came from another run, or from a login pasted meanwhile.
+    && current.get(name) === before.get(name)));
+  if (renewed.size === 0) return;
 
   atomicWrite(storedPath, stored.split("\n").map((line) => {
     const fields = line.split("\t");

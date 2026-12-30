@@ -1379,9 +1379,9 @@ export class ServarrMetadataService {
         track.DurationMs,
       );
     };
-    // Fetch all referenced canonical and redirect-old recordings in one sorted
-    // pass per release group so multi-edition albums avoid repeated random B-tree
-    // seeks across the Recordings index.
+    // Read the recordings of the stored tracks by row id: they were written
+    // together. By MBID each one is a disk seek of its own, so that is for the
+    // new recordings and the redirect-old ones.
     type StoredRecordingRow = {
       mbid: string;
       title: string | null;
@@ -1397,11 +1397,19 @@ export class ServarrMetadataService {
     ])).sort(compareBinary);
     const storedRecordings = new Map<string, StoredRecordingRow>();
     if (allRecordingLookupMbids.length > 0) {
-      const rows = db.prepare(`
-        SELECT mbid, title, length_ms, disambiguation, isrcs, is_video, artist_mbid
-        FROM Recordings WHERE mbid IN ${SQL_JSON_LIST}
-      `).all(jsonList(allRecordingLookupMbids)) as StoredRecordingRow[];
-      for (const row of rows) storedRecordings.set(row.mbid, row);
+      const readRecordings = (where: string, values: string[]) => {
+        const rows = db.prepare(`
+          SELECT mbid, title, length_ms, disambiguation, isrcs, is_video, artist_mbid
+          FROM Recordings WHERE ${where}
+        `).all(jsonList(values)) as StoredRecordingRow[];
+        for (const row of rows) storedRecordings.set(row.mbid, row);
+      };
+      readRecordings(
+        `id IN (SELECT recording_id FROM Tracks WHERE release_mbid IN ${SQL_JSON_LIST})`,
+        releases.map((release) => release.Id),
+      );
+      const others = allRecordingLookupMbids.filter((mbid) => !storedRecordings.has(mbid));
+      if (others.length > 0) readRecordings(`mbid IN ${SQL_JSON_LIST}`, others);
     }
     const existingRedirectOldMbids = new Set<string>();
     for (const oldMbid of allRecordingRedirects.keys()) {
