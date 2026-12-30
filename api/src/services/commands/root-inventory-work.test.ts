@@ -251,6 +251,18 @@ test("symlinks outside a root are not traversed", async t => {
     } finally { fs.rmSync(outside, { recursive: true, force: true }); }
 });
 
+test("working copies of a rewrite that was killed go after a day; a running one and the user's own hidden files stay", async () => {
+    const album = path.join(root, "Artist", "Album");
+    const id = "4963f6d7-9953-4332-a945-1c5af43560e2";
+    const old = [`.discogenius-tags-${id}.flac`, `.discogenius-rewrite-${id}.jpg`, `.discogenius-tag-undo-${id}.bin`, ".discogenius-tags-mine.flac", ".hidden.flac"];
+    for (const name of [...old, `.discogenius-rewrite-${id}.flac`]) wav(path.join(album, name));
+    const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60_000);
+    for (const name of old) fs.utimesSync(path.join(album, name), twoDaysAgo, twoDaysAgo);
+    await finish();
+    assert.deepEqual(fs.readdirSync(album).sort(),
+        [".discogenius-rewrite-" + id + ".flac", ".discogenius-tag-undo-" + id + ".bin", ".discogenius-tags-mine.flac", ".hidden.flac"]);
+});
+
 test("an empty media file is a leftover to clean up, not a file to review", async () => {
     const empty = path.join(root, "Artist", "11 - Rattler.flac");
     fs.mkdirSync(path.dirname(empty)); fs.writeFileSync(empty, "");

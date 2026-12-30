@@ -7,6 +7,7 @@ import { withMediaFileLock } from "./media-file-lock.js";
 
 /** Long enough for a multi-hour recording at low priority; only a hung encoder reaches it. */
 export const TRANSCODE_TIMEOUT_MS = 60 * 60_000;
+const ABANDONED_REWRITE_AGE_MS = 24 * 60 * 60_000;
 
 export function mediaRewritePath(originalPath: string, kind: "tags" | "rewrite" = "rewrite"): string {
   return path.join(path.dirname(originalPath), `.discogenius-${kind}-${randomUUID()}${path.extname(originalPath)}`);
@@ -18,14 +19,25 @@ export function isMediaRewriteTemporaryName(name: string): boolean {
     || /^\.discogenius-tag-undo-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:bin|json)$/i.test(name);
 }
 
+function isRewriteWorkingCopy(name: string): boolean {
+  return /^\.discogenius-(?:tags|rewrite)-/.test(name) && isMediaRewriteTemporaryName(name);
+}
+
+/** Delete a working copy in the library that no rewrite can still be using. */
+export function removeAbandonedRewrite(filePath: string): boolean {
+  if (!isRewriteWorkingCopy(path.basename(filePath))) return false;
+  if (Date.now() - fs.lstatSync(filePath).mtimeMs < ABANDONED_REWRITE_AGE_MS) return false;
+  fs.rmSync(filePath, { force: true });
+  return true;
+}
+
 /**
  * Delete tag and rewrite copies that a killed process left behind. Only for a
  * folder that a single job owns, where no other rewrite can be running.
  */
 export function removeInterruptedRewrites(directory: string): number {
   const leftovers = fs.readdirSync(directory, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && /^\.discogenius-(?:tags|rewrite)-/.test(entry.name)
-      && isMediaRewriteTemporaryName(entry.name));
+    .filter((entry) => entry.isFile() && isRewriteWorkingCopy(entry.name));
   for (const entry of leftovers) fs.rmSync(path.join(entry.parentPath, entry.name), { force: true });
   return leftovers.length;
 }
