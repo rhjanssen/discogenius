@@ -13,10 +13,12 @@ import { getDiscogeniusUserAgent } from "../config/user-agent.js";
 import pLimit from "p-limit";
 import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
+import { moveEditionToAlbum } from "../catalog/catalog-edition-move.js";
 import { isDeferredEditionWrite, reconcileRecordingRedirects } from "../catalog/catalog-recording-reconciliation.js";
 import {reconcilePendingVideoMediaCoverFolders} from "./media-cover-cache-retirement.js";
 import { collectCatalogRedirects, followTrackRecordings, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
 import { CATALOG_DETAIL_BATCH_SIZE, type CatalogTrackArtistCredit } from "../catalog/catalog-provider.js";
+import { selectRelationshipBundle, type RelationshipBundle } from "../catalog/relationship-credit-model.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 
 /** Servarr metadata-server rating (≈ Lidarr's RatingResource). */
@@ -234,15 +236,23 @@ export function computeContentHash(payload: unknown): string {
   return createHash("sha1").update(JSON.stringify(payload)).digest("hex");
 }
 
-/** An album's facts and its artist credits apart, so that a changed credit does not rewrite every track. */
-function albumContentHashes(detail: LidarrReleaseGroupDetail): { facts: string; credits: string } {
+/**
+ * An album's editions with their tracks, its artist credits and its own details
+ * apart: a new rating or web link comes by every few days, and must not cost a
+ * comparison of every track.
+ */
+function albumContentHashes(detail: LidarrReleaseGroupDetail): { editions: string; credits: string; album: string } {
   const credits: unknown[] = [];
-  const facts = JSON.stringify(detail, (key, value) => {
+  const withoutCredits = (key: string, value: unknown) => {
+    // The links of an edition are read when a service is matched, never stored.
+    if (key === "ExternalUrls") return undefined;
     if (key !== "ArtistCredits" && key !== "RecordingArtistCredits") return value;
     credits.push(value);
     return undefined;
-  });
-  return { facts: createHash("sha1").update(facts).digest("hex"), credits: computeContentHash(credits) };
+  };
+  const hash = (value: unknown) => createHash("sha1").update(JSON.stringify(value, withoutCredits)).digest("hex");
+  const { Releases: editions = [], ...album } = detail;
+  return { editions: hash(editions), album: hash(album), credits: computeContentHash(credits) };
 }
 
 /**
@@ -866,7 +876,7 @@ export class ServarrMetadataService {
     const detail = await catalogProviderRegistry.getActive().getReleaseGroup(releaseGroupMbid);
     // reconcileReleaseGroupDetail takes the write gate itself, at the smallest
     // atomic boundary (header transaction, then per-chunk tracks).
-    await this.reconcileReleaseGroupDetail(releaseGroupMbid, artistMbid, detail);
+    await this.reconcileReleaseGroupDetail(releaseGroupMbid, artistMbid, detail, await this.loadRelationshipCredits([detail]));
   }
 
   /**
@@ -890,11 +900,12 @@ export class ServarrMetadataService {
       const batch = mbids.slice(offset, offset + CATALOG_DETAIL_BATCH_SIZE);
       if (typeof provider.getReleaseGroupDetails === "function") {
         const details = await provider.getReleaseGroupDetails(batch);
+        const credits = await this.loadRelationshipCredits(details.map((entry) => entry.detail));
         // Each release group is independently consistent, and reconcile takes the
         // gate itself per header transaction and per track chunk, so a prolific
         // artist's catalogue never serialises behind one long acquisition.
         for (const entry of details) {
-          await this.reconcileReleaseGroupDetail(entry.releaseGroupMbid, artistMbid, entry.detail);
+          await this.reconcileReleaseGroupDetail(entry.releaseGroupMbid, artistMbid, entry.detail, credits);
         }
       } else {
         // Hosted Servarr exposes one album-detail endpoint per release group, as
@@ -911,7 +922,7 @@ export class ServarrMetadataService {
           }),
         }))));
         for (const entry of details) {
-          if (entry.detail) await this.reconcileReleaseGroupDetail(entry.mbid, artistMbid, entry.detail);
+          if (entry.detail) await this.reconcileReleaseGroupDetail(entry.mbid, artistMbid, entry.detail, null);
         }
       }
     }
@@ -919,7 +930,7 @@ export class ServarrMetadataService {
     const isStored = db.prepare("SELECT 1 FROM Albums WHERE mbid = ? AND content_hash IS NOT NULL");
     for (const mbid of unanswered) {
       try {
-        await this.reconcileReleaseGroupDetail(mbid, artistMbid, await provider.getReleaseGroup(mbid));
+        await this.reconcileReleaseGroupDetail(mbid, artistMbid, await provider.getReleaseGroup(mbid), null);
       } catch (error) {
         if (!isTemporaryFailure(error) || !isStored.get(mbid)) throw error;
         console.warn(`[ServarrMetadata] No answer for album ${mbid}; it keeps what is stored until the next refresh`);
@@ -932,7 +943,12 @@ export class ServarrMetadataService {
    * tracks + recordings). Shared by the single and bulk sync paths so the write
    * behaviour is identical regardless of how the detail was fetched.
    */
-  private async reconcileReleaseGroupDetail(releaseGroupMbid: string, artistMbid: string, detail: LidarrReleaseGroupDetail): Promise<void> {
+  private async reconcileReleaseGroupDetail(
+    releaseGroupMbid: string,
+    artistMbid: string,
+    detail: LidarrReleaseGroupDetail,
+    relationshipCredits: RelationshipBundle | null,
+  ): Promise<void> {
     const ownerArtistMbid = String(detail.artistid || detail.artistId || artistMbid).trim();
     const ownerArtistName = detail.artists?.find((artist) => artist.id === ownerArtistMbid)?.artistname
       || detail.ArtistCredits?.find((credit) => credit.artistId === ownerArtistMbid)?.artistName;
@@ -954,7 +970,7 @@ export class ServarrMetadataService {
     // releases are actually present locally — so a hash match never suppresses
     // re-hydration of a release group whose child rows were pruned/never written.
     const hashes = albumContentHashes(detail);
-    const contentHash = `${hashes.facts}:${hashes.credits}`;
+    const contentHash = `${hashes.editions}:${hashes.credits}:${hashes.album}`;
     const existing = db.prepare(`
       SELECT
         rg.id,
@@ -965,44 +981,6 @@ export class ServarrMetadataService {
       FROM Albums rg
       WHERE rg.mbid = ?
     `).get(ownerArtistMbid, releaseGroupMbid) as { id: number; contentHash?: string | null; creditsHash: string | null; hasReleases?: number; ownerUnnamed?: number } | undefined;
-    if (existing?.contentHash && existing.contentHash.split(":")[0] === hashes.facts && existing.hasReleases && !existing.ownerUnnamed) {
-      // Older completion markers may precede an interrupted track chunk. Check
-      // exact catalogue track identities, using the indexed edition boundary,
-      // so a matching hash cannot suppress repair of absent/pruned children.
-      const editionExists = db.prepare("SELECT 1 FROM AlbumEditions WHERE mbid = ?");
-      const preloadedTracks = new Map<string, { id: number; recording_id: number | null }>();
-      type StoredTrack = { id: number; mbid: string; release_mbid: string; recording_id: number | null; recording_mbid: string; medium_position: number; position: number };
-      const storedByEdition = new Map<string, Map<string, StoredTrack>>();
-      // By our own ids: the editions of an album and their tracks lie together
-      // on disk, while each MBID is a seek of its own.
-      for (const row of db.prepare(`
-        SELECT id, mbid, release_mbid, recording_id, recording_mbid, medium_position, position
-        FROM Tracks WHERE album_edition_id IN (SELECT id FROM AlbumEditions WHERE release_group_id = ?)
-      `).iterate(existing.id) as Iterable<StoredTrack>) {
-        preloadedTracks.set(row.mbid, { id: row.id, recording_id: row.recording_id });
-        const stored = storedByEdition.get(row.release_mbid) ?? new Map<string, StoredTrack>();
-        stored.set(row.mbid, row);
-        storedByEdition.set(row.release_mbid, stored);
-      }
-      const complete = releases.every(release => {
-        const stored = storedByEdition.get(release.Id);
-        if (!stored) return release.Tracks.length === 0 && Boolean(editionExists.get(release.Id));
-        return stored.size === release.Tracks.length && release.Tracks.every(track => {
-          const row = stored.get(track.Id);
-          return row?.recording_mbid === track.RecordingId && row.medium_position === track.MediumNumber && row.position === track.TrackPosition;
-        });
-      });
-      if (complete) {
-        if (existing.contentHash !== contentHash) {
-          await this.writeArtistCredits(releaseGroupMbid, detail, releases, preloadedTracks);
-          await withSqliteWriteGate(() => db.prepare("UPDATE Albums SET content_hash = ? WHERE mbid = ?")
-            .run(contentHash, releaseGroupMbid), "servarr:release-group-credits-complete");
-        }
-        await this.refreshRelationshipCredits(releaseGroupMbid, releases, existing.creditsHash);
-        return;
-      }
-    }
-
     const insertRg = db.prepare(`
       INSERT INTO Albums (
         mbid, artist_mbid, title, primary_type, secondary_types, first_release_date,
@@ -1026,6 +1004,74 @@ export class ServarrMetadataService {
         content_hash = excluded.content_hash,
         updated_at = CURRENT_TIMESTAMP
     `);
+
+    const albumImages = mapServarrMetadataImages(detail.images || detail.Images);
+    const rawDetail = detail as Record<string, any>;
+    const storeAlbum = (overview: string | null) => {
+      MusicBrainzArtistCreditService.ensureArtist(ownerArtistMbid, ownerArtistName);
+      insertRg.run(
+        releaseGroupMbid,
+        ownerArtistMbid,
+        detail.title || "",
+        detail.type || null,
+        JSON.stringify(detail.secondarytypes || []),
+        detail.releasedate || rawDetail.ReleaseDate || null,
+        detail.disambiguation || null,
+        overview,
+        JSON.stringify(albumImages),
+        JSON.stringify(detail.links ?? rawDetail.links ?? []),
+        JSON.stringify(detail.genres ?? rawDetail.genres ?? []),
+        JSON.stringify(detail.rating ?? rawDetail.rating ?? rawDetail.Rating ?? null),
+        JSON.stringify(detail.aliases ?? rawDetail.aliases ?? []),
+        JSON.stringify(rawDetail.oldids ?? rawDetail.oldIds ?? []),
+        null, // Completion is committed only after every track chunk and credit succeeds.
+      );
+      MusicBrainzArtistCreditService.ensurePrimaryScope(releaseGroupMbid, ownerArtistMbid, ownerArtistName);
+    };
+
+    const [storedEditionsHash, storedCreditsHash, storedAlbumHash] = existing?.contentHash?.split(":") ?? [];
+    if (existing && storedEditionsHash === hashes.editions && existing.hasReleases && !existing.ownerUnnamed) {
+      // Older completion markers may precede an interrupted track chunk. Check
+      // exact catalogue track identities, using the indexed edition boundary,
+      // so a matching hash cannot suppress repair of absent/pruned children.
+      const editionExists = db.prepare("SELECT 1 FROM AlbumEditions WHERE mbid = ? AND release_group_id = ?");
+      const preloadedTracks = new Map<string, { id: number; recording_id: number | null }>();
+      type StoredTrack = { id: number; mbid: string; release_mbid: string; recording_id: number | null; recording_mbid: string; medium_position: number; position: number };
+      const storedByEdition = new Map<string, Map<string, StoredTrack>>();
+      // By our own ids: the editions of an album and their tracks lie together
+      // on disk, while each MBID is a seek of its own.
+      for (const row of db.prepare(`
+        SELECT id, mbid, release_mbid, recording_id, recording_mbid, medium_position, position
+        FROM Tracks WHERE album_edition_id IN (SELECT id FROM AlbumEditions WHERE release_group_id = ?)
+      `).iterate(existing.id) as Iterable<StoredTrack>) {
+        preloadedTracks.set(row.mbid, { id: row.id, recording_id: row.recording_id });
+        const stored = storedByEdition.get(row.release_mbid) ?? new Map<string, StoredTrack>();
+        stored.set(row.mbid, row);
+        storedByEdition.set(row.release_mbid, stored);
+      }
+      const complete = releases.every(release => {
+        const stored = storedByEdition.get(release.Id);
+        if (!stored) return release.Tracks.length === 0 && Boolean(editionExists.get(release.Id, existing.id));
+        return stored.size === release.Tracks.length && release.Tracks.every(track => {
+          const row = stored.get(track.Id);
+          return row?.recording_mbid === track.RecordingId && row.medium_position === track.MediumNumber && row.position === track.TrackPosition;
+        });
+      });
+      if (complete) {
+        if (existing.contentHash !== contentHash) {
+          if (storedAlbumHash !== hashes.album) {
+            await withSqliteWriteGate(() => storeAlbum(catalogOverview(rawDetail)), "servarr:release-group");
+          }
+          if (storedCreditsHash !== hashes.credits) {
+            await this.writeArtistCredits(releaseGroupMbid, detail, releases, preloadedTracks);
+          }
+          await withSqliteWriteGate(() => db.prepare("UPDATE Albums SET content_hash = ? WHERE mbid = ?")
+            .run(contentHash, releaseGroupMbid), "servarr:release-group-credits-complete");
+        }
+        await this.refreshRelationshipCredits(releaseGroupMbid, releases, relationshipCredits, existing.creditsHash);
+        return;
+      }
+    }
 
     const insertRelease = db.prepare(`
       INSERT INTO AlbumEditions (
@@ -1152,8 +1198,6 @@ export class ServarrMetadataService {
         AND ProviderTrackMatches.recording_id != track.recording_id
     `);
 
-    const albumImages = mapServarrMetadataImages(detail.images || detail.Images);
-    const rawDetail = detail as Record<string, any>;
     let overview = catalogOverview(rawDetail);
     if (!overview && getConfigSection("catalog").source === "musicbrainz") {
       try {
@@ -1187,6 +1231,7 @@ export class ServarrMetadataService {
       asin: string | null;
       script: string | null;
       language: string | null;
+      release_group_mbid: string;
     };
     const releaseMbids = Array.from(new Set(releases.map((release) => release.Id))).sort(compareBinary);
     const storedEditions = new Map<string, StoredEditionRow>();
@@ -1194,11 +1239,12 @@ export class ServarrMetadataService {
       const rows = db.prepare(`
         SELECT mbid, title, status, country, date, barcode, disambiguation,
           media_count, track_count, label, media, old_foreign_ids,
-          catalog_numbers, asin, script, language
+          catalog_numbers, asin, script, language, release_group_mbid
         FROM AlbumEditions WHERE mbid IN ${SQL_JSON_LIST}
       `).all(jsonList(releaseMbids)) as StoredEditionRow[];
       for (const row of rows) storedEditions.set(row.mbid, row);
     }
+    const movedEditions = [...storedEditions.values()].filter((edition) => edition.release_group_mbid !== releaseGroupMbid);
     const editionsToWrite: Array<{
       id: string;
       title: string;
@@ -1287,6 +1333,7 @@ export class ServarrMetadataService {
         asin: stored ? resolveCarriedValue(asin, stored.asin) : asin,
         script: stored ? resolveCarriedValue(script, stored.script) : script,
         language: stored ? resolveCarriedValue(language, stored.language) : language,
+        release_group_mbid: stored?.release_group_mbid ?? releaseGroupMbid,
       });
     }
 
@@ -1295,26 +1342,8 @@ export class ServarrMetadataService {
     // row that was never written is not a state any reader should observe.
     await withSqliteWriteGate(() => {
       db.transaction(() => {
-        MusicBrainzArtistCreditService.ensureArtist(ownerArtistMbid, ownerArtistName);
-
-        insertRg.run(
-          releaseGroupMbid,
-          ownerArtistMbid,
-          detail.title || "",
-          detail.type || null,
-          JSON.stringify(detail.secondarytypes || []),
-          detail.releasedate || rawDetail.ReleaseDate || null,
-          detail.disambiguation || null,
-          overview,
-          JSON.stringify(albumImages),
-          JSON.stringify(detail.links ?? rawDetail.links ?? []),
-          JSON.stringify(detail.genres ?? rawDetail.genres ?? []),
-          JSON.stringify(detail.rating ?? rawDetail.rating ?? rawDetail.Rating ?? null),
-          JSON.stringify(detail.aliases ?? rawDetail.aliases ?? []),
-          JSON.stringify(rawDetail.oldids ?? rawDetail.oldIds ?? []),
-          null, // Completion is committed only after every track chunk and credit succeeds.
-        );
-        MusicBrainzArtistCreditService.ensurePrimaryScope(releaseGroupMbid, ownerArtistMbid, ownerArtistName);
+        storeAlbum(overview);
+        for (const edition of movedEditions) moveEditionToAlbum(db, edition.mbid, releaseGroupMbid, ownerArtistMbid);
 
         for (const edition of editionsToWrite) {
           insertRelease.run(
@@ -1785,7 +1814,7 @@ export class ServarrMetadataService {
         }
       })();
     }, "servarr:release-group-complete");
-    await this.refreshRelationshipCredits(releaseGroupMbid, releases, null);
+    await this.refreshRelationshipCredits(releaseGroupMbid, releases, relationshipCredits, null);
   }
 
   /**
@@ -2113,24 +2142,39 @@ export class ServarrMetadataService {
    * Mirror providers supply relationship credits. A WS provider does not, and
    * that absence must not delete credits already stored. A mirror error is
    * logged and skipped so one relationship read cannot fail the artist.
-   * `appliedHash` names the credits already stored for an unchanged tracklist.
    */
+  private async loadRelationshipCredits(details: LidarrReleaseGroupDetail[]): Promise<RelationshipBundle | null> {
+    const { catalogProviderRegistry } = await import("../catalog/index.js");
+    const provider = catalogProviderRegistry.getActive();
+    const editions = details.flatMap((detail) => detail.Releases ?? []);
+    if (editions.length === 0 || typeof provider.getRelationshipBundle !== "function") return null;
+    try {
+      return await provider.getRelationshipBundle(
+        editions.flatMap((edition) => (edition.Tracks ?? []).map((track) => track.RecordingId)),
+        editions.map((edition) => edition.Id),
+      );
+    } catch (error) {
+      console.warn(`[Catalog] Relationship credits were not read: ${error instanceof Error ? error.message : error}`);
+      return null;
+    }
+  }
+
+  /** `appliedHash` names the credits already stored for an unchanged tracklist. */
   private async refreshRelationshipCredits(
     releaseGroupMbid: string,
     editions: Array<{ Id: string; Tracks: Array<{ RecordingId: string }> }>,
+    supplied: RelationshipBundle | null,
     appliedHash: string | null,
   ): Promise<void> {
-    if (editions.length === 0) return;
-    const { catalogProviderRegistry } = await import("../catalog/index.js");
-    const provider = catalogProviderRegistry.getActive();
-    if (typeof provider.getRelationshipBundle !== "function") return;
+    if (!supplied || editions.length === 0) return;
     try {
-      const bundle = await provider.getRelationshipBundle(
+      const bundle = selectRelationshipBundle(
+        supplied,
         editions.flatMap((edition) => edition.Tracks.map((track) => track.RecordingId)),
         editions.map((edition) => edition.Id),
       );
-      const hash = bundle && computeContentHash(bundle);
-      if (!hash || hash === appliedHash) return;
+      const hash = computeContentHash(bundle);
+      if (hash === appliedHash) return;
       const { applyRelationshipRefreshAsync } = await import("./relationship-credit-store.js");
       await applyRelationshipRefreshAsync(bundle);
       await withSqliteWriteGate(() => db.prepare("UPDATE Albums SET relationship_credits_hash = ? WHERE mbid = ?")

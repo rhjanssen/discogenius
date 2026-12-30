@@ -2867,7 +2867,10 @@ export class DownloadProcessor {
         const controller = entry.abortController;
         const signal = controller.signal;
         const metadataConfig = getConfigSection("metadata");
-        const rankedAlternates = this.listFallbackOffersForJob(type, workingPayload, activeProviderItemId);
+        const nextOffer = () => this.nextDownloadOffer(
+            this.listFallbackOffersForJob(type, payload, primaryProviderItemId),
+            triedOffers,
+        );
 
         const checkCancelInterval = setInterval(() => {
             if (entry.cancelRequested) {
@@ -2887,7 +2890,7 @@ export class DownloadProcessor {
                 }
 
                 if (String(activeProviderItemId).startsWith("acquisition-plan:")) {
-                    const next = this.nextDownloadOffer(rankedAlternates, triedOffers);
+                    const next = nextOffer();
                     if (!next) {
                         throw new Error(`Acquisition plan ${activeProviderItemId} has no downloadable track offers or fallback offers available`);
                     }
@@ -2902,7 +2905,7 @@ export class DownloadProcessor {
 
                 const backend = downloadBackendRegistry.resolve(activeProvider, capability);
                 if (!backend) {
-                    const next = this.nextDownloadOffer(rankedAlternates, triedOffers);
+                    const next = nextOffer();
                     if (!next) {
                         throw new Error(`No download backend found for provider ${activeProvider} with capability ${capability}`);
                     }
@@ -3059,7 +3062,7 @@ export class DownloadProcessor {
                             providerId: error instanceof ProviderUnavailableError ? error.providerId : activeProviderItemId,
                         }, error);
                     }
-                    const next = this.nextDownloadOffer(rankedAlternates, triedOffers);
+                    const next = nextOffer();
                     if (!next) {
                         // The error is the last provider's; without this the
                         // failed job names only the provider it started on.
@@ -3313,6 +3316,19 @@ export class DownloadProcessor {
             });
         };
 
+        // The next offer stays on this provider, preserving exact same-provider
+        // fallback provenance for the subsequent importer. A whole-album fallback
+        // switches the command provider and remaps every offer; a per-track offer
+        // cannot change provider alone.
+        const nextTrackOffer = (offer: DownloadTrackOffer, tried: ReadonlySet<string>) => this.nextDownloadOffer(
+            listRankedTrackOffers({
+                trackMbid: offer.canonicalTrackMbid,
+                recordingMbid: offer.canonicalRecordingMbid,
+                librarySlot: slot,
+            }).filter((candidate) => candidate.provider === defaultProvider),
+            tried,
+        );
+
         const checkCancelInterval = setInterval(() => {
             if (entry.cancelRequested) {
                 console.log(`[DOWNLOAD-PROCESSOR] Job #${commandId} cancelled, aborting track-offer download...\n`);
@@ -3338,11 +3354,6 @@ export class DownloadProcessor {
                 if (finishedOffers.has(offers[index].providerTrackId)) continue;
                 let offer = { ...offers[index] };
                 const tried = new Set<string>();
-                const ranked = listRankedTrackOffers({
-                    trackMbid: offer.canonicalTrackMbid,
-                    recordingMbid: offer.canonicalRecordingMbid,
-                    librarySlot: slot,
-                }).filter((candidate) => candidate.provider === defaultProvider);
                 while (true) {
                     const provider = offer.provider || defaultProvider;
                     tried.add(makeOfferAttemptKey(provider, offer.providerTrackId));
@@ -3380,7 +3391,7 @@ export class DownloadProcessor {
                                 });
                             }
                         }
-                        const next = this.nextDownloadOffer(ranked, tried);
+                        const next = nextTrackOffer(offer, tried);
                         if (!next) {
                             if (isUnavailable) {
                                 const reason = error instanceof Error ? error.message : String(error);
@@ -3425,15 +3436,6 @@ export class DownloadProcessor {
                 const tried = new Set<string>([
                     makeOfferAttemptKey(primaryOfferProvider, offer.providerTrackId),
                 ]);
-                // Same-offer retries stay on this provider. The next offer must too,
-                // preserving exact same-provider fallback provenance for the subsequent
-                // importer. A whole-album fallback switches the command provider and
-                // remaps every offer; a per-track offer cannot change provider alone.
-                const ranked = listRankedTrackOffers({
-                    trackMbid: offer.canonicalTrackMbid,
-                    recordingMbid: offer.canonicalRecordingMbid,
-                    librarySlot: slot,
-                }).filter((candidate) => candidate.provider === defaultProvider);
 
                 const trackIndex = resolveDownloadTrackOfferIndex(tracks, offer);
                 if (trackIndex < 0) {
@@ -3445,7 +3447,7 @@ export class DownloadProcessor {
                     const providerId = offer.provider || defaultProvider;
                     const backend = downloadBackendRegistry.resolve(providerId, capability);
                     if (!backend) {
-                        const next = this.nextDownloadOffer(ranked, tried);
+                        const next = nextTrackOffer(offer, tried);
                         if (!next) {
                             throw new Error(`No download backend found for provider ${providerId} with capability ${capability}`);
                         }
@@ -3595,7 +3597,7 @@ export class DownloadProcessor {
                                 isUnavailable = true;
                             }
                         }
-                        const next = this.nextDownloadOffer(ranked, tried);
+                        const next = nextTrackOffer(offer, tried);
                         if (!next) {
                             if (isUnavailable) {
                                 const reason = error instanceof Error ? error.message : String(error);

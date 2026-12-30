@@ -277,3 +277,19 @@ test("video refresh policy ignores unrelated videos and parses SQLite UTC timest
   );
 });
 
+
+test("each stored album is asked for once in sixty days, spread over the refreshes of its artist", () => {
+  const { isStoredAlbumDue } = refreshPolicyModule;
+  const day = 24 * 60 * 60 * 1000;
+  const start = Date.UTC(2026, 11, 30, 12);
+  const at = (days: number) => new Date(start + days * day).toISOString();
+  const asked = Array.from({ length: 60 }, () => 0);
+  for (let refresh = 0; refresh < 30; refresh++) {
+    const due = asked.map((_, id) => id).filter((id) => isStoredAlbumDue({ id, releaseDate: "1987-03-09" }, at(refresh * 2 - 2), start + refresh * 2 * day));
+    assert.equal(due.length, 2, "two of the sixty albums for every two days");
+    for (const id of due) asked[id]++;
+  }
+  assert.deepEqual(asked, asked.map(() => 1));
+  assert.equal(isStoredAlbumDue({ id: 1, releaseDate: "1987-03-09" }, null, start), true);
+  assert.equal(isStoredAlbumDue({ id: 1, releaseDate: "2026-12-20" }, at(-1), start), true);
+});

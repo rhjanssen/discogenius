@@ -19,6 +19,7 @@ const useStyles = makeStyles({
         ":last-child": { borderBottom: "none" },
     },
     toggleRow: { flexWrap: "nowrap" },
+    icon: { display: "flex", flexShrink: 0 },
     text: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalXXS, flex: "1 1 240px", minWidth: 0 },
     label: { cursor: "pointer" },
     description: { color: tokens.colorNeutralForeground2, maxWidth: "72ch" },
@@ -93,7 +94,8 @@ export function SettingsRow({ title, description, htmlFor, children }: { title: 
     );
 }
 
-export function SettingsToggle({ title, description, checked, onChange }: {
+export function SettingsToggle({ icon, title, description, checked, onChange }: {
+    icon?: ReactNode;
     title: string;
     description?: ReactNode;
     checked: boolean;
@@ -103,6 +105,7 @@ export function SettingsToggle({ title, description, checked, onChange }: {
     const id = useId("settings-toggle-");
     return (
         <div className={`${styles.row} ${styles.toggleRow}`}>
+            {icon ? <span className={styles.icon}>{icon}</span> : null}
             <RowText title={title} description={description} htmlFor={id} />
             <Switch id={id} checked={checked} onChange={(_, data) => onChange(data.checked)} />
         </div>

@@ -30,6 +30,7 @@ import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLabelWithHelp } from "@/components/settings/SettingsHelpPopover";
 import { SettingsFields, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
+import { ProviderMark } from "@/components/ui/ProviderMark";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ErrorState } from "@/components/ui/ContentState";
 import { useToast } from "@/hooks/useToast";
@@ -428,6 +429,7 @@ function MediaServerCard({ definition, config, onSave }: {
     return (
         <SettingsCard>
             <SettingsToggle
+                icon={<ProviderMark provider={server} size={28} />}
                 title={`Update ${name}`}
                 description={`Notifies ${name} within a minute about changed folders and syncs followed playlists via its API.`}
                 checked={enabled}
