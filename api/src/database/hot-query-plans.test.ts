@@ -45,6 +45,8 @@ const { listMissingEditions } = await import("../services/music/missing-editions
 const { recordProviderAuthFailure, recordProviderAuthOk } = await import("../services/providers/provider-auth-state.js");
 const { ArtworkMutationJournal } = await import("../services/metadata/artwork-mutation-journal.js");
 const { getLyricsForProviderMedia } = await import("../services/extras/lyrics/lyric-service.js");
+const { getExistingLibraryFiles } = await import("../services/download/download-recovery.js");
+const { classifyUnmonitoredFiles } = await import("../services/mediafiles/unmonitored-file-policy.js");
 
 seedCanonicalAlbum(db, {
   artistMbid: "plan-artist", artistName: "Plan Artist", releaseGroupMbid: "plan-rg-unmonitored", releaseMbid: "plan-release-unmonitored",
@@ -254,7 +256,9 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
   } },
   { path: "album import", run: () => {
     countReleaseTracks("tidal", ["1", "2"]);
+    for (const type of ["album", "track", "video"] as const) getExistingLibraryFiles(type, "1", "tidal", libraryId);
   } },
+  { path: "clean-up of unmonitored files", run: () => classifyUnmonitoredFiles(db, [1], { mode: "coverage", recordingIds: [1] }) },
   { path: "system status", run: () => {
     collectHealthDiagnosticsSnapshot();
   } },
