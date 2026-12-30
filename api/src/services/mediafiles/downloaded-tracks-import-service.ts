@@ -1,8 +1,7 @@
 import { removesUnmonitoredFiles, settleImportedFiles } from "./unmonitored-file-settlement.js";
 import fs from "fs";
 import path from "path";
-import pLimit from "p-limit";
-import { maxFilePassWorkers } from "./file-pass-pool.js";
+import { mapStagedFiles } from "./file-pass-pool.js";
 import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
 import { OrganizerService, type OrganizeResult } from "./organizer.js";
 import {
@@ -658,15 +657,6 @@ async function verifyVideoWorkspace(
     }
 }
 
-/** Checking a file is mostly waiting for the disk. On hard disks more than four at a time is no faster. */
-const MAX_PREPARED_AT_ONCE = 4;
-
-/** Like `Promise.all`, but nothing still works on the files once it throws. */
-async function settleAll<T>(work: Array<Promise<T>>): Promise<T[]> {
-    await Promise.allSettled(work);
-    return Promise.all(work);
-}
-
 async function prepareWorkspaceForLibraryProfile(
     downloadPath: string,
     libraryId: number,
@@ -680,16 +670,15 @@ async function prepareWorkspaceForLibraryProfile(
     const profile = new QualityProfileRepository(db).get(library.quality_profile_id);
     const profileAllowsSpatial = profile.allowedQualities.has("spatial");
     const outcomes = new Map<string, PreparedImportQuality>();
-    const inParallel = pLimit(Math.min(MAX_PREPARED_AT_ONCE, maxFilePassWorkers()));
 
     const files = listWorkspaceFiles(downloadPath, AUDIO_IMPORT_EXTENSIONS);
     const assessed: Array<{ filePath: string; decision: ImportQualityDecision }> = [];
     let damaged: string | null = null;
     let spatialRejected: string | null = null;
-    const checked = await settleAll(files.map((filePath) => inParallel(async () => {
+    const checked = await mapStagedFiles(files, async (filePath) => {
         if (isCancelled?.()) throw new ImportDownloadCancelledError("quality-profile conversion");
         return { filePath, metrics: await parseAudioFile(filePath), damage: await ensurePlayableAudio(filePath) };
-    })));
+    });
     for (const { filePath, metrics, damage } of checked) {
         if (damage) {
             // The rest of the album goes on; this track counts as not delivered.
@@ -747,7 +736,7 @@ async function prepareWorkspaceForLibraryProfile(
         );
     }
     let started = 0;
-    await settleAll(assessed.map(({ filePath, decision }) => inParallel(async () => {
+    await mapStagedFiles(assessed, async ({ filePath, decision }) => {
         if (isCancelled?.()) throw new ImportDownloadCancelledError("quality-profile conversion");
         started += 1;
         onFile?.(started, assessed.length);
@@ -774,7 +763,7 @@ async function prepareWorkspaceForLibraryProfile(
             replayGain: repacked?.replayGain ?? null,
             repackedToFlac: repacked !== null,
         });
-    })));
+    });
     return outcomes;
 }
 

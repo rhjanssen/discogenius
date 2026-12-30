@@ -15,8 +15,8 @@ All notable changes to this project are documented in this file.
   releases. It took up to a minute each on a busy hard disk.
 - System status names a YouTube bot check in one plain sentence, and no longer says that
   a part of YouTube Music is missing when the server is only slow.
-- An album is checked and converted with up to four files at a time before it goes into
-  the library, instead of one by one. On hard disks that takes about a third of the time.
+- An album is checked, converted and tagged with up to four files at a time before it goes
+  into the library, instead of one by one. On hard disks that takes about a third of the time.
   The setting for file workers can lower it.
 - Removing the lesser copies that a new album replaces is now part of "Enrich imported
   files". It ran inside the import, where it stopped all downloads for half a minute.
