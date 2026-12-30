@@ -6,6 +6,7 @@ import {
   type ProviderArtistCreditFacts,
   type ProviderAudioVariantInput,
   type ProviderItemFacts,
+  resolveAudioVariantRow,
 } from "./provider-catalog-repository.js";
 import {
   ProviderMatchRepository,
@@ -27,7 +28,6 @@ import { PROVIDER_TRACK_MATCHER_VERSION } from "../music/provider-track-matcher.
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { imitatesEdition } from "../metadata/derivative-release.js";
 import { providerTrackComparableTitle } from "../mediafiles/import-matching-utils.js";
-import { expectedFactsForProviderTier } from "../providers/audio-facts.js";
 import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
 
 const MIN_AMBIGUITY_MARGIN = 0.1;
@@ -347,26 +347,8 @@ function providerAudioVariantsDiffer(
   const capabilities = getProviderSessionCapabilities(context?.provider);
   for (const variant of variants) {
     wantedKeys.add(variant.variantKey);
-    const expectedFacts = expectedFactsForProviderTier(context?.provider, variant.variantKey, capabilities);
-    const desired = [
-      variant.variantKey,
-      variant.qualityClass,
-      nullableText(variant.codec) || expectedFacts?.codec || null,
-      nullableText(variant.container) || expectedFacts?.container || null,
-      variant.lossless == null
-        ? (expectedFacts?.lossless == null ? null : Number(expectedFacts.lossless))
-        : Number(variant.lossless),
-      variant.bitDepth ?? expectedFacts?.bitDepth ?? null,
-      variant.sampleRate ?? expectedFacts?.sampleRateHz ?? null,
-      variant.bitrate ?? expectedFacts?.bitrateKbps ?? null,
-      variant.channelCount ?? expectedFacts?.channelCount ?? null,
-      nullableText(variant.channelLayout) || expectedFacts?.channelLayout || null,
-      nullableText(variant.spatialFormat) || expectedFacts?.immersiveFormat || null,
-      nullableText(variant.providerQualityLabel),
-      nullableText(variant.availability) || "unknown",
-      nullableText(variant.availabilityReason),
-      nullableText(variant.verifiedAt),
-    ];
+    // In the order of the columns that loadStoredVariantsByItem reads.
+    const desired = Object.values(resolveAudioVariantRow(variant, context?.provider, capabilities));
     const stored = storedByKey.get(variant.variantKey);
     if (!stored) return true;
     for (let i = 0; i < desired.length; i += 1) {

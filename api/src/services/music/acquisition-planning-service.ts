@@ -3,6 +3,7 @@ import { isOfferAvailabilityUsable, isYouTubeCookiesConfigured } from "../downlo
 import type Database from "better-sqlite3";
 import { getConfigSection } from "../config/config.js";
 import { streamingProviderManager } from "../providers/index.js";
+import { expectedFactsForOffer } from "../providers/audio-facts.js";
 import { createCurationPhaseTimer } from "./curation-profile.js";
 import {
   enumerateAcquisitionPlans,
@@ -117,6 +118,31 @@ function dropSharedItemCandidates(rows: readonly CandidateRow[]): CandidateRow[]
   return rows.filter((row) => row.decision_source === "manual" || !blocked.has(row.provider_item_id));
 }
 
+type StoredCandidateRow = Omit<CandidateRow, `${"track" | "release"}_${"codec" | "bitrate"}`>
+  & { track_label: string | null; release_label: string | null };
+
+/**
+ * What each offer is expected to deliver, from its service and quality. Rows stored
+ * before the app kept those facts lack them, and an offer must not win from an equal
+ * one because it was stored later.
+ */
+function withExpectedFacts({ track_label, release_label, ...row }: StoredCandidateRow): CandidateRow {
+  const expected = (quality: string | null, label: string | null) => quality == null ? null : expectedFactsForOffer(
+    row.provider,
+    quality === "spatial" ? "spatial:atmos" : `stereo:${quality}`,
+    label,
+  );
+  const track = expected(row.track_quality, track_label);
+  const release = expected(row.release_quality, release_label);
+  return {
+    ...row,
+    track_codec: track?.codec ?? null,
+    track_bitrate: track?.bitrateKbps ?? null,
+    release_codec: release?.codec ?? null,
+    release_bitrate: release?.bitrateKbps ?? null,
+  };
+}
+
 interface CandidateRow {
   provider: string;
   provider_edition_match_id: number;
@@ -134,15 +160,11 @@ interface CandidateRow {
   track_quality: string | null;
   track_codec: string | null;
   track_bitrate: number | null;
-  track_bit_depth: number | null;
-  track_sample_rate: number | null;
   track_availability: string | null;
   release_variant_id: number | null;
   release_quality: string | null;
   release_codec: string | null;
   release_bitrate: number | null;
-  release_bit_depth: number | null;
-  release_sample_rate: number | null;
   release_availability: string | null;
   matched_edition_id: number;
   replay_gain: number | null;
@@ -187,12 +209,14 @@ function loadAcquisitionCandidateRows(
   db: Database.Database, editionId: number, options: { fillHoles?: boolean } = {},
 ): CandidateRow[] {
   const ytCookies = isYouTubeCookiesConfigured() ? 1 : 0;
-  const rows = db.prepare(EDITION_CANDIDATE_SQL).all(editionId, editionId, ytCookies, ytCookies) as CandidateRow[];
+  const rows = (db.prepare(EDITION_CANDIDATE_SQL).all(editionId, editionId, ytCookies, ytCookies) as StoredCandidateRow[])
+    .map(withExpectedFacts);
   if (rows.length === 0 || options.fillHoles === false) return rows;
   const pairs = equalRecordingSources(db, editionId, new Set(rows.map((row) => row.track_id)));
   if (pairs.length === 0) return rows;
   const usedItems = new Set(rows.map((row) => row.provider_item_id));
-  const equal = db.prepare(EQUAL_RECORDING_CANDIDATE_SQL).all(JSON.stringify(pairs), ytCookies, ytCookies) as CandidateRow[];
+  const equal = (db.prepare(EQUAL_RECORDING_CANDIDATE_SQL).all(JSON.stringify(pairs), ytCookies, ytCookies) as StoredCandidateRow[])
+    .map(withExpectedFacts);
   return [...rows, ...equal.filter((row) => !usedItems.has(row.provider_item_id))];
 }
 
@@ -264,17 +288,11 @@ const CANDIDATE_ROW_SQL = `
         member_item.explicit AS track_explicit,
         track_variant.id AS track_variant_id,
         COALESCE(track_variant.delivered_quality_class, track_variant.quality_class) AS track_quality,
-        track_variant.codec AS track_codec,
-        track_variant.bitrate AS track_bitrate,
-        track_variant.bit_depth AS track_bit_depth,
-        track_variant.sample_rate AS track_sample_rate,
+        track_variant.provider_quality_label AS track_label,
         track_variant.availability AS track_availability,
         release_variant.id AS release_variant_id,
         COALESCE(release_variant.delivered_quality_class, release_variant.quality_class) AS release_quality,
-        release_variant.codec AS release_codec,
-        release_variant.bitrate AS release_bitrate,
-        release_variant.bit_depth AS release_bit_depth,
-        release_variant.sample_rate AS release_sample_rate,
+        release_variant.provider_quality_label AS release_label,
         release_variant.availability AS release_availability,
         release_match.edition_id AS matched_edition_id,
         member_item.replay_gain,
@@ -459,9 +477,9 @@ function digestCandidateRows(rows: readonly CandidateRow[]): string {
       row.provider_track_match_id, row.matcher_version, row.decision_source,
       row.track_id, row.track_explicit,
       row.track_variant_id, row.track_quality, row.track_codec, row.track_bitrate,
-      row.track_bit_depth, row.track_sample_rate, row.track_availability,
+      row.track_availability,
       row.release_variant_id, row.release_quality, row.release_codec, row.release_bitrate,
-      row.release_bit_depth, row.release_sample_rate, row.release_availability,
+      row.release_availability,
     ].join(""));
     candidateDigest.update("");
   }
@@ -835,8 +853,6 @@ export class AcquisitionPlanningService {
           available: isAvailable(row.track_availability),
           codec: row.track_codec,
           bitrateKbps: row.track_bitrate,
-          bitDepth: row.track_bit_depth,
-          sampleRateHz: row.track_sample_rate,
         }
         : releaseQuality && row.release_variant_id != null
           ? {
@@ -845,8 +861,6 @@ export class AcquisitionPlanningService {
             available: isAvailable(row.release_availability),
             codec: row.release_codec,
             bitrateKbps: row.release_bitrate,
-            bitDepth: row.release_bit_depth,
-            sampleRateHz: row.release_sample_rate,
           }
           : null;
       if (

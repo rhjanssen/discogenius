@@ -222,6 +222,13 @@ test("curation asks Deezer once what it really has, and then takes a compressed 
     assert.deepEqual(chosen(), { 201: "tidal", 202: "deezer", 203: "deezer" });
     assert.deepEqual(asked.sort(), ["album-201", "album-202", "album-203"]);
 
+    updateConfig("streaming", { provider_priority: ["tidal", "deezer"] });
+    await CurationService.processAll(ARTIST_MBID);
+    assert.deepEqual(
+      chosen(), { 201: "tidal", 202: "tidal", 203: "tidal" },
+      "an offer that was stored with more detail does not win from an equal one of a preferred service",
+    );
+
     await CurationService.processAll(ARTIST_MBID);
     assert.equal(asked.length, 3, "an answered album is not asked again");
   } finally {

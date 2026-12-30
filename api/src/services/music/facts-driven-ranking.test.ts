@@ -87,14 +87,6 @@ test("a codec advantage decides when bitrates match", () => {
   assert.equal(best.provider, "opus-provider");
 });
 
-test("within lossless, bit depth decides before sample rate", () => {
-  const best = winner([
-    source("cd", [variant({ quality: "lossless", codec: "flac", bitDepth: 16, sampleRateHz: 44100 })]),
-    source("hires", [variant({ quality: "lossless", codec: "flac", bitDepth: 24, sampleRateHz: 44100 })]),
-  ]);
-  assert.equal(best.provider, "hires");
-});
-
 test("an offer with no delivered properties is not penalised for being unmeasured", () => {
   // It should lose to nothing merely because its variant row is sparse; the
   // class comparison and the existing tie-breaks still decide.
@@ -124,7 +116,7 @@ test("a lossy-preferring profile still acquires a lossless-only source", () => {
     orderedTrackIds: [1],
     profile: normal,
     sources: [source("flac-only", [
-      variant({ quality: "lossless", codec: "flac", bitDepth: 16, sampleRateHz: 44100 }),
+      variant({ quality: "lossless", codec: "flac" }),
     ])],
     providerPriority: [],
     preferredProviderEditionMatchId: null,
