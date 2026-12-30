@@ -99,7 +99,7 @@ const RULES: Rule[] = [
     test: new RegExp(YOUTUBE_COOKIES_EXPIRED_MESSAGE, "u"),
     category: "account",
     summary: () => "Your YouTube cookies have expired",
-    hint: () => "Export new cookies from a private window and close that window at once, then retry.",
+    hint: () => "Copy new cookies from a private window of Firefox and close that window at once, then retry.",
     action: signInAction,
   },
   {

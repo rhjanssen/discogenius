@@ -870,7 +870,13 @@ test("a YouTube bot check holds the provider until new cookies or a few hours ha
   }
   assert.equal(providerNeedsReauth("youtube-music"), false);
 
-  await recordProviderAuthFailure("youtube-music", "Sign in to confirm you're not a bot");
+  await recordProviderAuthFailure("youtube-music", "The YouTube cookies are no longer valid. Sign in to confirm you're not a bot");
+  Date.now = () => realNow() + 2 * YOUTUBE_BOT_CHECK_RETRY_MS;
+  try {
+    assert.equal(await releaseYouTubeBotCheckHold(), false, "waiting does not bring back a session that YouTube ended");
+  } finally {
+    Date.now = realNow;
+  }
   clearYouTubeMusicCredentials();
   const connect = async (page: string) => {
     const realFetch = globalThis.fetch;

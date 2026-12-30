@@ -383,7 +383,7 @@ export async function verifyYouTubeMusicLogin(login: YouTubeMusicLogin, fetchImp
   }
   if (signedIn === "true") return;
   throw new Error(signedIn === "false"
-    ? "YouTube no longer accepts these cookies. Sign in again in a private window, copy them, and close that window at once."
+    ? "YouTube no longer accepts these cookies. Sign in again in a private window of Firefox, copy them, and close that window at once."
     : "YouTube Music did not say whether these cookies are signed in. Try again later.");
 }
 
