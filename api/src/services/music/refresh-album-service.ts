@@ -846,7 +846,7 @@ export class RefreshAlbumService {
     /**
      * Read a service's qualities of a track or album again after it refused the one it
      * listed, so that the next plan asks for what exists or picks another service.
-     * False when it still lists lossless: then the refusal has another cause.
+     * False when that changes nothing: then the refusal has another cause and counts as a failure.
      */
     static async refreshRefusedQuality(target: { provider: string; entityType: string; providerId: string }): Promise<boolean> {
         const provider = streamingProviderManager.getStreamingProvider(target.provider);
@@ -863,7 +863,7 @@ export class RefreshAlbumService {
             SELECT 1 FROM ProviderItemAudioVariants
             WHERE provider_item_id IN ${SQL_JSON_LIST} AND availability = 'available' AND lossless = 1
         `).get(jsonList(tracks.map((track) => track.id))));
-        if (!listsLossless()) return true;
+        if (!listsLossless()) return false;
 
         const findTrack = db.prepare(
             "SELECT id FROM ProviderItems WHERE provider = ? AND entity_type = 'track' AND provider_id = ?",
