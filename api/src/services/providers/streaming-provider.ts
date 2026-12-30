@@ -137,6 +137,12 @@ export interface StreamingProvider {
    * getAlbumTracks.
    */
   getAlbumTracksBulk?(ids: Array<string | number>): Promise<Map<string, ProviderTrack[]>>;
+  /**
+   * For a service whose catalogue does not say in which quality a track exists,
+   * so that getAlbumTracks may have to assume one: track id → what it really
+   * has. Null when the service cannot tell now.
+   */
+  getAlbumTrackQualities?(id: string | number): Promise<Map<string, string> | null>;
   getTrack(id: string | number): Promise<ProviderTrack>;
   getVideo?(id: string | number): Promise<ProviderVideo>;
   getPlaybackInfo?(id: string | number, preferredQuality?: string): Promise<ProviderPlaybackInfo | null>;
@@ -377,6 +383,8 @@ export interface ProviderTrack {
   popularity?: number | null;
   quality?: string | null;
   qualityTags?: string[];
+  /** Set when the service named the quality of this very track. See getAlbumTrackQualities. */
+  qualityConfirmed?: boolean;
   /**
    * Track-level explicitness. Acquisition planning derives a plan's
    * explicitContent from these, so leaving it unset makes every plan look clean

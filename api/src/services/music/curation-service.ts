@@ -13,6 +13,7 @@ import {
 import { LibraryCurationService, type CurationPass } from "./library-curation-service.js";
 import { refreshTrackLibraryPopularity } from "./track-library-index-service.js";
 import { curateArtistVideosAsync } from "./video-curation-service.js";
+import { RefreshAlbumService } from "./refresh-album-service.js";
 
 interface ArtistCurationIdentity {
   canonicalArtistId: number | null;
@@ -128,6 +129,7 @@ export class CurationService {
       JOIN LibraryArtists artist ON artist.id = scope.library_artist_id
       WHERE artist.artist_metadata_id = ?
     `).get(identity.canonicalArtistId) as { count: number }).count);
+    if (libraries.length > 0) await RefreshAlbumService.confirmTrackQualities(identity.canonicalArtistId);
     for (const library of libraries) {
       // Curate this artist, not the whole library. The optimiser has always run
       // per LibraryArtist, so the decisions are identical either way — but an

@@ -115,6 +115,7 @@ export function providerTrackToTrackMetadataRow(providerTrack: ProviderTrack): a
         qualityTags: Array.isArray(providerTrack.qualityTags)
             ? providerTrack.qualityTags
             : (Array.isArray(rawRow.qualityTags) ? rawRow.qualityTags : undefined),
+        qualityConfirmed: providerTrack.qualityConfirmed === true,
         copyright: providerTrack.copyright || null,
         replay_gain: providerTrack.replayGain ?? rawRow.replay_gain ?? rawRow.replayGain ?? null,
         peak: providerTrack.peak ?? rawRow.peak ?? null,
@@ -844,6 +845,66 @@ export class RefreshAlbumService {
     }
 
     /**
+     * Ask a service that assumes a quality in its catalogue what it really has of this
+     * artist's matched albums, so that a plan never counts on a quality that does not
+     * exist. Every album is asked once: what was answered stays confirmed.
+     */
+    static async confirmTrackQualities(artistMetadataId: number): Promise<void> {
+        for (const provider of streamingProviderManager.getAllStreamingProviders()) {
+            if (!provider.getAlbumTrackQualities || !provider.isAuthenticated?.()) continue;
+            const albums = db.prepare(`
+                SELECT DISTINCT item.id, item.provider_id
+                FROM Albums album
+                JOIN AlbumEditions edition ON edition.release_group_id = album.id
+                JOIN ProviderEditionMatches match
+                  ON match.edition_id = edition.id AND match.match_state = 'accepted'
+                JOIN ProviderItems item
+                  ON item.id = match.provider_edition_item_id AND item.provider = ?
+                WHERE album.artist_metadata_id = ?
+                  AND EXISTS (
+                    SELECT 1
+                    FROM ProviderEditionMembers member
+                    JOIN ProviderItemAudioVariants variant ON variant.provider_item_id = member.member_item_id
+                    WHERE member.provider_edition_item_id = item.id
+                      AND variant.availability = 'available'
+                      AND variant.verified_at IS NULL
+                  )
+            `).all(provider.id, artistMetadataId) as Array<{ id: number; provider_id: string }>;
+            const listTracks = db.prepare(`
+                SELECT DISTINCT track.id, track.provider_id
+                FROM ProviderEditionMembers member
+                JOIN ProviderItems track ON track.id = member.member_item_id AND track.entity_type = 'track'
+                WHERE member.provider_edition_item_id = ?
+            `);
+            const confirm = db.prepare(`
+                UPDATE ProviderItemAudioVariants SET verified_at = ?
+                WHERE provider_item_id = ? AND availability = 'available'
+            `);
+            const chunkSize = 5;
+            for (let index = 0; index < albums.length; index += chunkSize) {
+                const answers = await Promise.all(albums.slice(index, index + chunkSize).map(async (album) => ({
+                    tracks: listTracks.all(album.id) as Array<{ id: number; provider_id: string }>,
+                    qualities: await provider.getAlbumTrackQualities!(album.provider_id),
+                })));
+                const answered = answers.filter((answer) => answer.qualities);
+                // The service is away. The albums keep what they have and are asked at the next curation.
+                if (answered.length === 0) break;
+                const verifiedAt = new Date().toISOString();
+                await withSqliteWriteGate(() => db.transaction(() => {
+                    const catalog = new ProviderCatalogRepository(db);
+                    for (const { tracks, qualities } of answered) {
+                        for (const track of tracks) {
+                            const variants = providerAudioVariants(provider.id, [qualities!.get(track.provider_id)]);
+                            if (variants.length > 0) catalog.replaceAudioVariants(track.id, variants, { provider: provider.id });
+                            confirm.run(verifiedAt, track.id);
+                        }
+                    }
+                })(), "refresh-album:confirm-qualities");
+            }
+        }
+    }
+
+    /**
      * Read a service's qualities of a track or album again after it refused the one it
      * listed, so that the next plan asks for what exists or picks another service.
      * False when it still lists lossless: then the refusal has another cause and counts as a failure.
@@ -1252,7 +1313,10 @@ export class RefreshAlbumService {
                     credits: providerCredits(currentTrack.artists),
                     audioVariants: currentTrack.is_video
                         ? undefined
-                        : providerAudioVariants(providerId, qualityTags),
+                        : providerAudioVariants(providerId, qualityTags).map((variant) => ({
+                            ...variant,
+                            verifiedAt: currentTrack.qualityConfirmed ? new Date().toISOString() : null,
+                        })),
                 };
             });
         if (members.length === 0) {

@@ -337,7 +337,9 @@ export class DeezerProvider implements StreamingProvider {
     return tracks.map((track, index) => {
       const mapped = mapTrack(track, album);
       const delivered = delivery?.get(mapped.providerId);
-      if (delivered?.format) Object.assign(mapped, { quality: delivered.format, qualityTags: [delivered.format] });
+      if (delivered?.format) {
+        Object.assign(mapped, { quality: delivered.format, qualityTags: [delivered.format], qualityConfirmed: true });
+      }
       if (track.readable === false && delivered && !delivered.hasReplacement) mapped.playable = false;
       // Deezer's live album payload omits track_position even though the
       // ordered `tracks.data` array is authoritative. Preserve that order as
@@ -347,7 +349,12 @@ export class DeezerProvider implements StreamingProvider {
     });
   }
 
-  /** Null when Deezer cannot tell now. The tracks then count as FLAC, and a download finds out. */
+  async getAlbumTrackQualities(id: string | number): Promise<Map<string, string> | null> {
+    const delivery = await this.loadAlbumDelivery(String(id));
+    return delivery && new Map([...delivery].flatMap(([trackId, { format }]) => format ? [[trackId, format]] : []));
+  }
+
+  /** Null when Deezer cannot tell now. The tracks then count as FLAC until curation can ask again. */
   private async loadAlbumDelivery(albumId: string): Promise<Map<string, DeezerTrackDelivery> | null> {
     if (!this.isAuthenticated()) return null;
     try {

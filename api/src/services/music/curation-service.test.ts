@@ -162,3 +162,70 @@ test("replaceAutomaticCuration and applyCuration perform 0 writes when monitored
     db.pragma("query_only = OFF");
   }
 });
+
+test("curation asks Deezer once what it really has, and then takes a compressed album from a lower ranked service", async () => {
+  const { streamingProviderManager } = await import("../providers/index.js");
+  const { ProviderCatalogRepository } = await import("../providers/provider-catalog-repository.js");
+  const { providerAudioVariants } = await import("./refresh-album-service.js");
+  const { updateConfig } = await import("../config/config.js");
+  updateConfig("streaming", { provider_priority: ["deezer", "tidal"] });
+  const catalog = new ProviderCatalogRepository(db);
+
+  // Every edition is on TIDAL (the seeded rows) and on Deezer, whose catalogue assumes FLAC.
+  for (const editionId of EDITIONS) {
+    const item = db.prepare(`
+      INSERT INTO ProviderItems (provider, entity_type, provider_id, availability)
+      VALUES ('deezer', ?, ?, 'available') RETURNING id
+    `).pluck();
+    const album = item.get("release", `album-${editionId}`) as number;
+    const track = item.get("track", `song-${editionId}`) as number;
+    const member = db.prepare(`
+      INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position)
+      VALUES (?, ?, 1, 1) RETURNING id
+    `).pluck().get(album, track) as number;
+    const match = db.prepare(`
+      INSERT INTO ProviderEditionMatches (
+        provider_edition_item_id, edition_id, relation, match_state, decision_source, confidence,
+        method, matcher_version, matched_track_count, source_track_count, target_track_count,
+        source_coverage, target_coverage
+      ) VALUES (?, ?, 'exact', 'accepted', 'automatic', 1, 'fixture', 1, 1, 1, 1, 1, 1) RETURNING id
+    `).pluck().get(album, editionId) as number;
+    db.prepare(`
+      INSERT INTO ProviderTrackMatches (
+        provider_track_item_id, provider_edition_member_id, provider_edition_match_id, track_id,
+        recording_id, match_state, decision_source, confidence, method, matcher_version
+      ) SELECT ?, ?, ?, track_id, recording_id, match_state, decision_source, confidence, method, matcher_version
+        FROM ProviderTrackMatches WHERE track_id = ?
+    `).run(track, member, match, editionId);
+    catalog.replaceAudioVariants(track, providerAudioVariants("deezer", ["FLAC", "MP3_320"]), { provider: "deezer" });
+  }
+
+  const deezer = streamingProviderManager.getStreamingProvider("deezer");
+  const original = { ask: deezer.getAlbumTrackQualities, signedIn: deezer.isAuthenticated };
+  const asked: string[] = [];
+  let away = true;
+  deezer.isAuthenticated = () => true;
+  deezer.getAlbumTrackQualities = async (id) => {
+    if (away) return null;
+    asked.push(String(id));
+    return new Map(id === "album-201" ? [["song-201", "MP3_128"]] : id === "album-202" ? [["song-202", "FLAC"]] : []);
+  };
+  const chosen = () => Object.fromEntries(db.prepare(`
+    SELECT edition_id, provider FROM SelectedAcquisitionPlans ORDER BY edition_id
+  `).raw().all() as Array<[number, string]>);
+  try {
+    await CurationService.processAll(ARTIST_MBID);
+    assert.deepEqual(chosen(), { 201: "deezer", 202: "deezer", 203: "deezer" }, "while Deezer is away its catalogue counts");
+
+    away = false;
+    await CurationService.processAll(ARTIST_MBID);
+    assert.deepEqual(chosen(), { 201: "tidal", 202: "deezer", 203: "deezer" });
+    assert.deepEqual(asked.sort(), ["album-201", "album-202", "album-203"]);
+
+    await CurationService.processAll(ARTIST_MBID);
+    assert.equal(asked.length, 3, "an answered album is not asked again");
+  } finally {
+    deezer.getAlbumTrackQualities = original.ask;
+    deezer.isAuthenticated = original.signedIn;
+  }
+});
