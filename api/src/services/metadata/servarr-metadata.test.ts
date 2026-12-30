@@ -976,6 +976,30 @@ function redirectFixture() {
   return { db, payload };
 }
 
+test("a merged recording that only another album has is merged with that album", async () => {
+  resetCatalog();
+  const { db } = dbModule;
+  const album = (id: string, track: string, recording: string, oldIds: string[] = []) => {
+    const release = DOOM_DAYS_PAYLOAD.Releases[0];
+    return { ...DOOM_DAYS_PAYLOAD, id, Releases: [{ ...release, Id: `edition-${id}`, TrackCount: 1,
+      Tracks: [{ ...release.Tracks[0], Id: track, RecordingId: recording, OldRecordingIds: oldIds }] }] };
+  };
+  const refresh = async (payload: ReturnType<typeof album>) => {
+    fetchReturning(payload);
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup(payload.id, "artist-mbid");
+  };
+  await refresh(album("rg-other", "trk-other", "merged-away"));
+  await refresh(album("rg-new", "trk-new", "merged-into", ["merged-away"]));
+  await refresh(album("rg-other", "trk-other", "merged-into", ["merged-away"]));
+
+  const recordings = db.prepare("SELECT mbid, recording_id FROM Tracks WHERE mbid IN ('trk-other', 'trk-new') ORDER BY mbid")
+    .all() as Array<{ mbid: string; recording_id: number }>;
+  assert.deepEqual(recordings.map((row) => row.mbid), ["trk-new", "trk-other"]);
+  assert.equal(recordings[0].recording_id, recordings[1].recording_id);
+  assert.equal(db.prepare("SELECT id FROM Recordings WHERE mbid = 'merged-away'").get(), undefined);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
 test("a preserved identity conflict leaves the release group incomplete instead of failing the refresh", async () => {
   resetCatalog();
   const { db, payload } = redirectFixture();
@@ -2112,7 +2136,8 @@ test("reconcileReleaseGroupDetail looks up only recordings without a stored trac
   );
   assert.deepEqual(
     recordingLookupArgs[0],
-    ["hoist-rec-a", "hoist-rec-old-y"],
+    ["hoist-rec-a"],
+    "a merged id that no track here has is not worth a disk seek",
   );
   assert.equal(db.prepare("SELECT id FROM Recordings WHERE mbid = 'hoist-rec-old-b'").get(), undefined);
   const newRecA = db.prepare("SELECT id FROM Recordings WHERE mbid = 'hoist-rec-a'").get() as { id: number };
