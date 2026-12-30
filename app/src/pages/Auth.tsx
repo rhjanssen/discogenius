@@ -50,6 +50,9 @@ const WeatherSunny24 = bundleIcon(WeatherSunny24Filled, WeatherSunny24Regular);
 const DesktopMac24 = bundleIcon(DesktopMac24Filled, DesktopMac24Regular);
 const logo = "/assets/images/logo.png";
 
+/** Room for the logo and the panel next to each other. In a smaller window the whole page scrolls. */
+const twoPanes = '@media (min-width: 981px) and (min-height: 560px)';
+
 const useStyles = makeStyles({
   container: {
     // The app shell clips its content area, so this page scrolls by itself.
@@ -68,7 +71,7 @@ const useStyles = makeStyles({
     position: 'relative',
     zIndex: 1,
     // Two panes: the panel scrolls by itself and the logo stays in view.
-    '@media (min-width: 981px)': {
+    [twoPanes]: {
       alignItems: 'stretch',
       overflowY: 'hidden',
       // Clear of the theme buttons.
@@ -138,7 +141,7 @@ const useStyles = makeStyles({
     gridTemplateColumns: 'minmax(0, 1fr) minmax(360px, 520px)',
     gap: `clamp(${tokens.spacingHorizontalXXL}, 7vw, 120px)`,
     alignItems: 'center',
-    '@media (min-width: 981px)': {
+    [twoPanes]: {
       height: '100%',
       gridTemplateRows: 'minmax(0, 1fr)',
     },
@@ -190,7 +193,7 @@ const useStyles = makeStyles({
     display: 'flex',
     justifyContent: 'center',
     padding: `${tokens.spacingVerticalL} 0`,
-    '@media (min-width: 981px)': {
+    [twoPanes]: {
       height: '100%',
       boxSizing: 'border-box',
       alignItems: 'safe center',
