@@ -124,16 +124,14 @@ test('verified complete acquisition retires its exact waiting row with completed
     }>;
     assert.equal(history.length, 1);
     assert.equal(history[0].status, 'completed');
-    assert.equal(JSON.parse(history[0].payload).downloadState.statusMessage, 'Already imported; files verified');
+    assert.equal(JSON.parse(history[0].payload).downloadState.statusMessage, 'Everything on offer is already imported; files verified');
 });
-test('verified partial offer cannot retire a whole-edition request', async () => {
+test('an album leaves the queue when every track on offer is imported, also when the offer lacks one', async () => {
     db.exec('UPDATE AcquisitionPlans SET target_track_count=2');
     const wait = DownloadWaitQueue.enqueue({ refKey: 'partial-request', mediaKind: 'album', commandName: 'DownloadAlbum', planId: 1, provider: 'tidal', payload: { libraryId: library, releaseMbid: 'release', provider: 'tidal' } });
     await withVerifiedAcquisitionFiles(db, 1, [], async (verified) => { assert.equal(DownloadWaitQueue.claim(wait.id, verified), null); });
-    assert.equal(DownloadWaitQueue.get(wait.id)?.payload.acquisitionWaitReason, 'missing_assignments');
-    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM commands').get() as {
-        n: number;
-    }).n, 0);
+    assert.equal(DownloadWaitQueue.get(wait.id), null);
+    assert.deepEqual(db.prepare('SELECT status FROM commands').all(), [{ status: 'completed' }]);
 });
 test('missing physical file is claimed for download rather than retired', async () => {
     await fs.unlink(filePath);

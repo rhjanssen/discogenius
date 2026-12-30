@@ -23,9 +23,6 @@ interface PlanHeader {
   release_group_mbid: string;
   album_title: string;
   artist_name: string;
-  coverage: number;
-  target_track_count: number;
-  canonical_track_count: number;
 }
 
 interface PlanSource {
@@ -158,14 +155,11 @@ export function evaluateAcquisitionDownload(
       plan.provider,
       plan.composition,
       plan.download_mode,
-      plan.coverage,
-      plan.target_track_count,
       library.id AS library_id,
       library.name AS library_name,
       library.root_path,
       quality_profile.allowed_source_formats,
       release.id AS edition_id,
-      (SELECT COUNT(*) FROM Tracks target WHERE target.album_edition_id=release.id) AS canonical_track_count,
       release.mbid AS release_mbid,
       release_group.mbid AS release_group_mbid,
       release_group.title AS album_title,
@@ -258,10 +252,6 @@ export function evaluateAcquisitionDownload(
   // Only the filesystem verifier may authorize skipping imported rows.
   for (const track of tracks) track.complete = Number(options.verifiedTrackIds?.has(track.track_id) ?? false);
   const satisfied = tracks.every(track => track.complete);
-  if (satisfied && requestedTrackIds.size === 0 && (header.coverage < header.target_track_count
-      || tracks.length !== header.target_track_count || header.target_track_count !== header.canonical_track_count)) {
-    return { status: "blocked", reason: "missing_assignments" };
-  }
 
   const missingTracks = tracks.filter((track) => !track.complete);
   const offeredProviderTracks = new Set<string>();

@@ -9,8 +9,8 @@ All notable changes to this project are documented in this file.
 - A song list has one quality column: the quality of your file, or what the service offers
   while there is no file. The info button of a song shows both.
 - The review of an album and the biography of an artist moved from the header to an About
-  section at the bottom of the page, in two columns on a wide window. The title now lines up with the top of the artwork and
-  the buttons with its bottom.
+  section at the bottom of the page, in two columns on a wide window. The title now lines up
+  with the top of the artwork and the buttons with its bottom.
 - The full player is calmer: no 10 and 30 second buttons and no second volume slider, a
   smaller cover, and the quality on a line of its own.
 - The background made from artwork is livelier. The largest colour of a cover fills more than
@@ -28,6 +28,8 @@ All notable changes to this project are documented in this file.
   page are read in three parts at once, and offers are left out for songs that have a file.
 - A list waits 45 seconds for a slow disk before it says that it failed. It gave up after 15
   while the server was still reading.
+- An album leaves the queue when every track that the service offers is imported. It stayed there
+  for good with "Offer needs refreshed track information" when the service lacked a track.
 - YouTube Music keeps the cookies that YouTube renews during a download, as a browser does.
   Every request used the ones of the moment you connected.
 - The player, the player bar and Up next name every credited artist, not only the first.
