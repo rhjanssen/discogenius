@@ -8,6 +8,10 @@ All notable changes to this project are documented in this file.
 
 - When MusicBrainz moved a song of an album in your library to another recording, or added a song, the update
   of that edition failed and it kept its old data. The next refresh of the artist now updates it.
+- An album put together from several releases kept labels of those other releases in its files: a year, a
+  disc name, a review or a sort name of another album. Downloads now drop what the catalogue does not fill.
+- When an album got another cover, files that were already in the library kept the old one, also after
+  "Retag library". A retag now sees that the cover changed. The first retag opens every file once.
 
 ## [2.71.1] - 2026-12-30
 

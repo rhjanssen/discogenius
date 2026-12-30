@@ -446,6 +446,13 @@ test("RetagFiles shrinks oversized embedded covers in one pass, skips pass 2, an
     assert.equal(pass2.skipped, 5);
     assert.equal(createdTempDirs.length, encodesAfterPass1, "pass 2 must not run ffmpeg");
 
+    // Another cover for the album makes the files that carry the old one work again.
+    dbModule.db.prepare(`
+      INSERT INTO ArtworkSources (cover_entity, entity_id, cover_type, source_url, preference, fulfilled_by, content_hash)
+      VALUES ('Album', ?, 'cover', 'http://127.0.0.1:9/new.jpg', 'provider', 'provider', ?)
+    `).run(albumGroup, sha256(Buffer.from("another cover")));
+    assert.equal(tags.AudioTagService.getRetagWorkIds({ albumId: albumGroup }).length, 5);
+
     // Changing album_cover_resolution invalidates retagFingerprint immediately.
     configModule.updateConfig("metadata", {
       ...configModule.getConfigSection("metadata"),
