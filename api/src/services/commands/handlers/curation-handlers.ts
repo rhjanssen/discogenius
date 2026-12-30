@@ -26,10 +26,10 @@ export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, 
         .sort((left, right) => (String(left.id) < String(right.id) ? -1 : 1));
     const curatedThrough = job.payload.curatedThrough ?? "";
 
-    let curated = artists.filter((artist) => String(artist.id) <= curatedThrough).length;
+    const failures: NonNullable<ApplyCurationCommand["curationFailures"]> = curatedThrough ? [...job.payload.curationFailures ?? []] : [];
+    let curated = artists.filter((artist) => String(artist.id) <= curatedThrough).length - failures.length;
     let waiting = 0;
     const pendingStatsArtistIds: string[] = [];
-    const failures: NonNullable<ApplyCurationCommand["curationFailures"]> = curatedThrough ? [...job.payload.curationFailures ?? []] : [];
 
     for (let i = 0; i < artists.length; i++) {
         if (CommandQueueManager.stopRequested(job.id)) {

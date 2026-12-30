@@ -314,6 +314,15 @@ test("an import never puts a compressed file in the place of a better one", asyn
     assert.deepEqual(kept.trackGaps?.map((gap) => gap.cause), ["Not an upgrade: the library keeps the better 04 Radar Love.flac"]);
     assert.deepEqual(fs.readFileSync(libraryPath), original);
 
+    const target = { trackId: trackRowId("track-box-radar"), librarySlot: "stereo" as const, newFilePath: libraryPath };
+    const alias = path.join(tempDir, "other-spelling");
+    fs.symlinkSync(musicRoot, alias);
+    const rename = dbModule.db.prepare("UPDATE TrackFiles SET file_path = ? WHERE id = ?");
+    rename.run(path.join(alias, path.relative(musicRoot, libraryPath)), fileId);
+    assert.ok(await replacementModule.findBetterReleaseTrackFile(target, (await import("../providers/audio-facts.js"))
+      .observedFactsFromFile({ codec: "opus", bitrate: 128 })), "the file at the new path, stored under another spelling");
+    rename.run(libraryPath, fileId);
+
     fs.writeFileSync(libraryPath, original.subarray(0, Math.floor(original.length / 2)));
     const replaced = await importCompressed();
     assert.deepEqual(replaced.processedTrackIds, [SHARED_PROVIDER_TRACK], "a damaged file is replaced");

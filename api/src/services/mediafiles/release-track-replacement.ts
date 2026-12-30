@@ -181,12 +181,11 @@ export function listPreviousReleaseTrackFiles(target: ReleaseTrackReplacement): 
 
 /**
  * The file an import would replace although it is the right song, plays, and
- * sounds better than the new one. `newFilePath` counts too: a file there would
+ * sounds better than the new one. The file at the new path counts too: it would
  * be overwritten.
  */
 export async function findBetterReleaseTrackFile(
-  previous: readonly RetiredLibraryFile[],
-  newFilePath: string,
+  target: ReleaseTrackReplacement,
   delivered: AudioFacts,
 ): Promise<string | null> {
   const rows = db.prepare(`
@@ -202,8 +201,9 @@ export async function findBetterReleaseTrackFile(
     LEFT JOIN Tracks track ON track.id = file.track_id
     LEFT JOIN Recordings recording ON recording.id = file.recording_id
     LEFT JOIN ProviderItems source ON source.id = file.provider_item_id
-    WHERE file.file_type = 'track' AND (file.id IN ${SQL_JSON_LIST} OR file.file_path = ?)
-  `).all(jsonList(previous.map((file) => file.id)), newFilePath) as Array<{
+    WHERE file.file_type = 'track' AND file.library_slot = ?
+      AND (file.track_id = ? OR file.canonical_track_mbid = (SELECT mbid FROM Tracks WHERE id = ?))
+  `).all(target.librarySlot, target.trackId, target.trackId) as Array<{
     file_path: string; library_root: string | null; codec: string | null; bit_depth: number | null; sample_rate: number | null;
     bitrate: number | null; duration: number | null; track_length: number | null; source_length: number | null; source_accepted: number;
   }>;
