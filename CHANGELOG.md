@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.65.2] - 2026-12-30
+
+The changes of 2.65.1, for which no Docker image was published: a test of the release
+build failed on its own timing.
+
 ## [2.65.1] - 2026-12-30
 
 ### Fixed
