@@ -1326,6 +1326,29 @@ test("an edition that MusicBrainz put under another album takes its choice, file
   }
 });
 
+test("a postponed edition without tracks moves to its new album at the next refresh", async () => {
+  resetCatalog(); const { db } = dbModule;
+  const [edition] = DOOM_DAYS_PAYLOAD.Releases;
+  const empty = { ...edition, Id: "rel-empty", TrackCount: 0, Tracks: [] };
+  const sync = async (id: string, Releases: unknown[]) => {
+    fetchReturning({ ...DOOM_DAYS_PAYLOAD, id, title: id, Releases });
+    await servarrMetadataModule.servarrMetadata.syncReleaseGroup(id, "artist-mbid");
+  };
+  const album = () => db.prepare("SELECT release_group_mbid FROM AlbumEditions WHERE mbid='rel-empty'").pluck().get();
+  await sync("rg-old", [empty]);
+  const running = db.prepare("INSERT INTO commands(name,payload,status) VALUES('DownloadAlbum',?,'started')")
+    .run(JSON.stringify({ releaseMbid: "rel-empty" })).lastInsertRowid;
+  try {
+    await sync("rg-new", [edition, empty]);
+    assert.equal(album(), "rg-old");
+    db.prepare("UPDATE commands SET status='completed' WHERE id=?").run(running);
+    await sync("rg-new", [edition, empty]);
+    assert.equal(album(), "rg-new");
+  } finally {
+    db.prepare("DELETE FROM commands").run();
+  }
+});
+
 test("catalog reconciliation prunes unreferenced removed tracks even without a position collision", async () => {
   resetCatalog(); const { db } = dbModule; const payload = twoTrackPayload(); fetchReturning(payload);
   await servarrMetadataModule.servarrMetadata.syncReleaseGroup("rg-skip", "artist-mbid");

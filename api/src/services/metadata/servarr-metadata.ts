@@ -1034,7 +1034,7 @@ export class ServarrMetadataService {
       // Older completion markers may precede an interrupted track chunk. Check
       // exact catalogue track identities, using the indexed edition boundary,
       // so a matching hash cannot suppress repair of absent/pruned children.
-      const editionExists = db.prepare("SELECT 1 FROM AlbumEditions WHERE mbid = ?");
+      const editionExists = db.prepare("SELECT 1 FROM AlbumEditions WHERE mbid = ? AND release_group_id = ?");
       const preloadedTracks = new Map<string, { id: number; recording_id: number | null }>();
       type StoredTrack = { id: number; mbid: string; release_mbid: string; recording_id: number | null; recording_mbid: string; medium_position: number; position: number };
       const storedByEdition = new Map<string, Map<string, StoredTrack>>();
@@ -1051,7 +1051,7 @@ export class ServarrMetadataService {
       }
       const complete = releases.every(release => {
         const stored = storedByEdition.get(release.Id);
-        if (!stored) return release.Tracks.length === 0 && Boolean(editionExists.get(release.Id));
+        if (!stored) return release.Tracks.length === 0 && Boolean(editionExists.get(release.Id, existing.id));
         return stored.size === release.Tracks.length && release.Tracks.every(track => {
           const row = stored.get(track.Id);
           return row?.recording_mbid === track.RecordingId && row.medium_position === track.MediumNumber && row.position === track.TrackPosition;
