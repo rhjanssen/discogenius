@@ -158,7 +158,6 @@ test("post-import catalog helpers bind multi-file id lists as one JSON parameter
   // statement, failing every multi-track import with "Too many parameter values".
   const ids = Array.from({ length: 40 }, (_, index) => index + 1);
   await assert.doesNotReject(() => importModule.ensureAlbumCatalogGenresForFileIds(ids));
-  await assert.doesNotReject(() => importModule.ensureDestAlbumArtworkForFileIds(ids));
 });
 
 test("hybrid import names each offered track the organizer did not place", async () => {

@@ -351,6 +351,54 @@ test("same-dev import writes each album once with zero cross-dev copies, zero po
   assert.equal(afterTouch.file_hash, touchedRow.file_hash);
 });
 
+test("an album import fetches the full cover once, before the tags are written", async (t) => {
+  const fixture = seedAlbum("onecover", "One Cover Album", 3);
+  const cover = coversModule.getMediaCoverPath(fixture.releaseGroupMbid, "Album", "cover", ".jpg");
+  const original = fs.readFileSync(cover);
+  fs.rmSync(path.dirname(cover), { recursive: true });
+  dbModule.db.prepare("UPDATE Albums SET images = ? WHERE mbid = ?").run(
+    JSON.stringify([{ CoverType: "Cover", Url: "https://covers.example.test/onecover.jpg" }]),
+    fixture.releaseGroupMbid,
+  );
+  let fetched = 0;
+  const { setArtworkHttpFetcher } = await import("../metadata/media-cover-image.js");
+  t.after(() => setArtworkHttpFetcher(null));
+  setArtworkHttpFetcher(async (url) => {
+    fetched += 1;
+    return { url: new URL(url), response: new Response(new Uint8Array(original)) };
+  });
+  await coversModule.resolveAlbumArtwork({ albumMbid: fixture.releaseGroupMbid });
+  assert.equal(fetched, 1, "the interface showed this cover before");
+  fetched = 0;
+
+  const stagingDir = path.join(
+    routingModule.getDownloadWorkspacePath("album", fixture.providerId, "tidal", { targetLibraryRoot: musicRoot }),
+    "job_502",
+  );
+  generateFlacFiles(stagingDir, fixture.tracks);
+  const jobId = queueModule.CommandQueueManager.push("ImportDownload", {
+    type: "album",
+    provider: "tidal",
+    providerId: fixture.providerId,
+    releaseGroupMbid: fixture.releaseGroupMbid,
+    releaseMbid: fixture.releaseMbid,
+    slot: "stereo",
+    path: stagingDir,
+  });
+  await importModule.DownloadedTracksImportService.process(queueModule.CommandQueueManager.get(jobId) as any, {
+    updateState: () => {},
+  });
+
+  assert.equal(fetched, 1);
+  const files = dbModule.db.prepare(
+    "SELECT id, file_path FROM TrackFiles WHERE file_type = 'track' AND canonical_release_mbid = ?",
+  ).all(fixture.releaseMbid) as Array<{ id: number; file_path: string }>;
+  assert.equal(files.length, 3);
+  assert.deepEqual(fs.readFileSync(path.join(path.dirname(files[0].file_path), "cover.jpg")), original);
+  const retag = await audioTagModule.AudioTagService.apply(files.map((file) => file.id));
+  assert.equal(retag.retagged, 0, "every file already has its cover");
+});
+
 test("staging cleanup preserves active & recent (<24h) staging dirs and deletes finished & >24h orphans", () => {
   const stagingRoot = path.join(musicRoot, routingModule.LIBRARY_STAGING_DIR_NAME);
   const nowMs = Date.now();

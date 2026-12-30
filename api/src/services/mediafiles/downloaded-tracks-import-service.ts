@@ -2,7 +2,7 @@ import { removesUnmonitoredFiles, settleImportedFiles } from "./unmonitored-file
 import fs from "fs";
 import path from "path";
 import { mapStagedFiles } from "./file-pass-pool.js";
-import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
+import { db, withSqliteWriteGate } from "../../database.js";
 import { OrganizerService, type OrganizeResult } from "./organizer.js";
 import {
     AudioTagService,
@@ -13,7 +13,7 @@ import { removeInterruptedRewrites } from "./media-file-rewrite.js";
 import { VideoTagService } from "./video-tag-service.js";
 import { getDownloadWorkspacePath, validateDownloadWorkspacePath } from "../download/download-routing.js";
 import { getExistingLibraryFiles } from "../download/download-recovery.js";
-import { clearOfferBugsForImportedMedia } from "../download/offer-availability.js";
+import { clearOfferBugs, offerBugsResolvedByImport } from "../download/offer-availability.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import {type CommandModelOf} from "../commands/command-model.js";
 import type { DownloadTrackOffer, EnrichImportedFilesCommand } from "../commands/command-bodies.js";
@@ -39,7 +39,6 @@ import { deriveQuality, parseAudioFile } from "./audioUtils.js";
 import { transcodeForQualityProfile } from "./quality-profile-transcoder.js";
 import { losslessStorageEnabled, repackStagedLosslessAsFlac, type CarriedReplayGain } from "./lossless-flac-encoder.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
-import { recordArtworkMaterializeFollowUp } from "../metadata/artwork-materialize-followup.js";
 
 type ImportDownloadJob = CommandModelOf<typeof CommandNames.ImportDownload>;
 
@@ -345,146 +344,6 @@ export function assertImportedAudioTagsApplied(
         firstError ? `first error: ${firstError}` : "",
     ].filter(Boolean).join(", ");
     throw new Error(`[ImportDownload] Canonical audio tags were not applied for ${context}: ${details}`);
-}
-
-/**
- * The destination edition's artwork must be in MediaCover before tag write.
- * Organizer and embed both read that cache; if it is empty they leave the
- * downloader's cover (Apple 540px covr, tiddl album art) on the library copy.
- * Fetch/store via the same resolver the UI uses, then rewrite dest cover.jpg
- * from that cache so folder sidecar and embed agree.
- */
-export async function ensureDestAlbumArtworkForFileIds(
-    fileIds: readonly number[],
-    onFileStart?: (index: number, total: number) => void,
-): Promise<void> {
-    const ids = Array.from(new Set(
-        fileIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0),
-    ));
-    if (ids.length === 0) return;
-
-    const rows = db.prepare(`
-        SELECT canonical_release_mbid AS release_mbid, album_edition_id, library_id,
-               file_path, library_root, relative_path
-        FROM TrackFiles
-        WHERE id IN ${SQL_JSON_LIST}
-          AND file_type = 'track'
-    `).all(jsonList(ids)) as Array<{
-        release_mbid: string | null;
-        album_edition_id: number | null;
-        library_id: number | null;
-        file_path: string;
-        library_root: string | null;
-        relative_path: string | null;
-    }>;
-
-    const {
-        albumMbidForEdition,
-        discardEditionCoverIfDuplicateOfAlbum,
-        releaseGroupHasMultipleMonitoredEditions,
-        resolveAlbumArtwork,
-        resolveEditionArtwork,
-    } = await import("../metadata/media-cover-service.js");
-    const { materializeMediaCoverToFile } = await import("../metadata/media-cover-materialization.js");
-    const { resolveStoredLibraryPath } = await import("./library-paths.js");
-    const { getConfigSection } = await import("../config/config.js");
-    const metadataConfig = getConfigSection("metadata");
-    const coverName = metadataConfig.album_cover_name || "cover.jpg";
-
-    const editions = new Map<string, { releaseMbid: string; libraryId: number | null }>();
-    const sidecars: Array<{ releaseMbid: string; outputPath: string }> = [];
-    for (const row of rows) {
-        const releaseMbid = String(row.release_mbid || "").trim();
-        if (!releaseMbid) continue;
-        editions.set(`${row.library_id ?? ""}:${row.album_edition_id ?? releaseMbid}`, {
-            releaseMbid,
-            libraryId: row.library_id,
-        });
-        const resolved = resolveStoredLibraryPath({
-            filePath: row.file_path,
-            libraryRoot: row.library_root,
-            relativePath: row.relative_path,
-        });
-        if (!resolved) continue;
-        if (metadataConfig.save_album_cover) {
-            sidecars.push({ releaseMbid, outputPath: path.join(path.dirname(resolved), coverName) });
-        }
-    }
-
-    const resolvedCovers = new Set<string>();
-    const failures: string[] = [];
-    const stepTotal = Math.max(1, editions.size + sidecars.length);
-    let step = 0;
-    const tick = (): void => {
-        step += 1;
-        onFileStart?.(step, stepTotal);
-    };
-    for (const { releaseMbid, libraryId } of editions.values()) {
-        tick();
-        try {
-            const albumMbid = albumMbidForEdition(releaseMbid);
-            if (albumMbid) {
-                const albumUrl = await resolveAlbumArtwork({ albumMbid });
-                if (albumUrl) resolvedCovers.add(releaseMbid);
-            }
-            if (albumMbid && releaseGroupHasMultipleMonitoredEditions(albumMbid)) {
-                const editionUrl = await resolveEditionArtwork({ releaseMbid, libraryId });
-                if (editionUrl) {
-                    discardEditionCoverIfDuplicateOfAlbum(releaseMbid, albumMbid);
-                    resolvedCovers.add(releaseMbid);
-                }
-            }
-        } catch (error) {
-            failures.push(`edition ${releaseMbid}: ${error instanceof Error ? error.message : String(error)}`);
-        }
-    }
-
-    for (const { releaseMbid, outputPath } of sidecars) {
-        tick();
-        try {
-            let result = await materializeMediaCoverToFile({
-                entityId: releaseMbid,
-                coverEntity: "Edition",
-                coverTypes: "cover",
-                outputPath,
-            });
-            if (result === "missing") {
-                const albumMbid = albumMbidForEdition(releaseMbid);
-                if (albumMbid) {
-                    result = await materializeMediaCoverToFile({
-                        entityId: albumMbid,
-                        coverEntity: "Album",
-                        coverTypes: "cover",
-                        outputPath,
-                    });
-                }
-            }
-            // A locked database records its own follow-up and must not fail the import.
-            if (result === "deferred") continue;
-            if (resolvedCovers.has(releaseMbid) && result === "missing") {
-                failures.push(`edition ${releaseMbid}: resolved artwork was not present in the media-cover cache`);
-            }
-        } catch (error) {
-            if (isSqliteBusyError(error)) {
-                recordArtworkMaterializeFollowUp({
-                    entityId: releaseMbid,
-                    coverEntity: "Edition",
-                    coverTypes: ["cover"],
-                    outputPath,
-                    reason: "database is locked",
-                });
-                continue;
-            }
-            failures.push(`${outputPath}: ${error instanceof Error ? error.message : String(error)}`);
-        }
-    }
-
-    // Artwork is decoration on imported media. The audio is already in place
-    // and tracked, so a cover problem is reported and left to the metadata
-    // backfill instead of failing (and later re-downloading) the whole album.
-    for (const failure of failures) {
-        console.warn(`[ImportDownload] Album artwork not materialized; import kept: ${failure}`);
-    }
 }
 
 /**
@@ -1703,14 +1562,6 @@ export class DownloadedTracksImportService {
             };
             const metadataConfig = Config.getMetadataConfig();
             const qualityConfig = Config.getQualityConfig();
-            if (metadataConfig.save_album_cover || qualityConfig.embed_cover) {
-                options.updateState({ progress: 90, statusMessage: "Caching artwork", state: "importing" });
-                cancellationCheckpoint("before caching dest album artwork");
-                await ensureDestAlbumArtworkForFileIds(importedFileIds, (index, total) => {
-                    reportFile(index, total, 90, "Caching artwork");
-                });
-            }
-
             options.updateState({
                 progress: 94,
                 currentFileNum: organizeResult.processedTrackIds.length,
@@ -1795,17 +1646,15 @@ export class DownloadedTracksImportService {
                 const editionIds = [...new Set(
                     importedRows.map((row) => row.album_edition_id).filter((id): id is number => id != null),
                 )];
-                const clearedBugs = await withSqliteWriteGate(
-                    () => clearOfferBugsForImportedMedia(db, {
-                        trackIds,
-                        recordingIds,
-                        editionIds,
-                        libraryId: job.payload.libraryId ?? null,
-                    }),
-                    "import:clear-offer-bugs",
-                );
-                if (clearedBugs > 0) {
-                    console.log(`[ImportDownload] Cleared ${clearedBugs} resolved offer bug warning(s) after importing ${type} ${providerId}`);
+                const resolvedBugs = offerBugsResolvedByImport(db, {
+                    trackIds,
+                    recordingIds,
+                    editionIds,
+                    libraryId: job.payload.libraryId ?? null,
+                });
+                if (resolvedBugs.length > 0) {
+                    await withSqliteWriteGate(() => clearOfferBugs(db, resolvedBugs), "import:clear-offer-bugs");
+                    console.log(`[ImportDownload] Cleared ${resolvedBugs.length} resolved offer bug warning(s) after importing ${type} ${providerId}`);
                 }
             }
         } catch (settleError) {

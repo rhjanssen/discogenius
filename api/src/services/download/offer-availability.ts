@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { withSqliteWriteGate } from "../../database.js";
 import { readIntEnv } from "../../utils/env.js";
+import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { presentFailure } from "../commands/failure-presentation.js";
 import { markAcquisitionPlanningStale } from "../music/acquisition-planning-control.js";
 import { getYouTubeMusicCredentialState } from "../providers/youtube-music/youtube-music-auth.js";
@@ -546,11 +547,11 @@ function editionHasMissingAudioTracks(
 }
 
 /**
- * Clear `download.offer_bug.*` warnings resolved by an import, across ALL
+ * Keys of the `download.offer_bug.*` warnings an import resolved, across ALL
  * providers (e.g. a Deezer `_NoMediaUrl` warning clears once TIDAL delivers the
  * same track or recording in the same audio slot).
  */
-export function clearOfferBugsForImportedMedia(
+export function offerBugsResolvedByImport(
   database: Database.Database,
   input: {
     trackIds?: readonly number[];
@@ -558,17 +559,17 @@ export function clearOfferBugsForImportedMedia(
     editionIds?: readonly number[];
     libraryId?: number | null;
   },
-): number {
+): string[] {
   const bugRows = database.prepare(`
     SELECT key, value FROM config
     WHERE key >= ? AND key < ?
   `).all(DOWNLOAD_BUG_KEY_PREFIX, OFFER_BUG_RANGE_END) as Array<{ key: string; value: string }>;
-  if (bugRows.length === 0) return 0;
+  if (bugRows.length === 0) return [];
 
   const trackIdSet = new Set((input.trackIds ?? []).filter((id) => Number.isInteger(id) && id > 0));
   const recordingIdSet = new Set((input.recordingIds ?? []).filter((id) => Number.isInteger(id) && id > 0));
   const editionIdSet = new Set((input.editionIds ?? []).filter((id) => Number.isInteger(id) && id > 0));
-  if (trackIdSet.size === 0 && recordingIdSet.size === 0 && editionIdSet.size === 0) return 0;
+  if (trackIdSet.size === 0 && recordingIdSet.size === 0 && editionIdSet.size === 0) return [];
 
   const importedSlot = input.libraryId != null
     ? loadAudioLibrarySlots(database).get(Number(input.libraryId))
@@ -591,7 +592,7 @@ export function clearOfferBugsForImportedMedia(
     WHERE provider_edition_item_id = ? AND match_state = 'accepted'
   `);
 
-  const keysToDelete: string[] = [];
+  const resolved: string[] = [];
   for (const row of bugRows) {
     const target = parseOfferBugRow(row.key, row.value);
     if (!target) continue;
@@ -600,34 +601,32 @@ export function clearOfferBugsForImportedMedia(
 
     if (target.entityType === "track") {
       if (trackIdSet.size === 0 && recordingIdSet.size === 0) continue;
-      if (!isSlotCompatibleWithOffer(importedSlot, variantCompatibility(database, item.id))) continue;
       const matches = findTrackMatches.all(item.id) as Array<{ track_id: number | null; recording_id: number }>;
-      if (matches.some((match) => (match.track_id != null && trackIdSet.has(match.track_id)) || recordingIdSet.has(match.recording_id))) {
-        keysToDelete.push(row.key);
+      if (matches.some((match) => (match.track_id != null && trackIdSet.has(match.track_id)) || recordingIdSet.has(match.recording_id))
+        && isSlotCompatibleWithOffer(importedSlot, variantCompatibility(database, item.id))) {
+        resolved.push(row.key);
       }
     } else if (target.entityType === "video") {
       if (recordingIdSet.size === 0) continue;
       const matches = findVideoMatches.all(item.id) as Array<{ recording_id: number }>;
       if (matches.some((match) => recordingIdSet.has(match.recording_id))) {
-        keysToDelete.push(row.key);
+        resolved.push(row.key);
       }
     } else if (target.entityType === "release") {
       if (editionIdSet.size === 0 || input.libraryId == null) continue;
-      if (!isSlotCompatibleWithOffer(importedSlot, variantCompatibility(database, item.id))) continue;
       const matches = findEditionMatches.all(item.id) as Array<{ edition_id: number }>;
-      if (matches.some((match) => editionIdSet.has(match.edition_id) && !editionHasMissingAudioTracks(database, match.edition_id, Number(input.libraryId)))) {
-        keysToDelete.push(row.key);
+      if (matches.some((match) => editionIdSet.has(match.edition_id) && !editionHasMissingAudioTracks(database, match.edition_id, Number(input.libraryId)))
+        && isSlotCompatibleWithOffer(importedSlot, variantCompatibility(database, item.id))) {
+        resolved.push(row.key);
       }
     }
   }
 
-  if (keysToDelete.length === 0) return 0;
-  const deleteStmt = database.prepare("DELETE FROM config WHERE key = ?");
-  let deleted = 0;
-  for (const key of keysToDelete) {
-    deleted += deleteStmt.run(key).changes;
-  }
-  return deleted;
+  return resolved;
+}
+
+export function clearOfferBugs(database: Database.Database, keys: readonly string[]): void {
+  database.prepare(`DELETE FROM config WHERE key IN ${SQL_JSON_LIST}`).run(jsonList(keys));
 }
 
 function collectActiveOfferReferences(database: Database.Database): Set<string> {
