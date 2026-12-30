@@ -25,9 +25,9 @@ const services = [
 const onChoose = vi.fn();
 const onClose = vi.fn();
 
-function renderDialog(serviceId: string | null) {
+function renderDialog(serviceId: string | null, client = new QueryClient()) {
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <FluentProvider theme={webLightTheme}>
         <ConnectServiceDialog services={services} serviceId={serviceId} onChoose={onChoose} onClose={onClose} />
       </FluentProvider>
@@ -81,6 +81,22 @@ describe("ConnectServiceDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce(), { timeout: 3000 });
     expect(toast).toHaveBeenCalledOnce();
+  });
+
+  it("reads the services again after Cancel: one of the two logins of Apple may have been saved", async () => {
+    const client = new QueryClient();
+    client.setQueryData(["streamingProviders"], []);
+    vi.spyOn(api, "saveProviderCredentials").mockResolvedValue({ success: true } as never);
+    vi.spyOn(api, "runAppleWrapperLogin").mockRejectedValue(new Error("The sign-in program does not answer."));
+    renderDialog("apple-music", client);
+    fireEvent.change(screen.getByLabelText(/token/iu), { target: { value: "saved-token" } });
+    fireEvent.change(screen.getByLabelText("Apple ID"), { target: { value: "me@example.com" } });
+    fireEvent.change(screen.getByLabelText(/password/iu), { target: { value: "test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("The sign-in program does not answer.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(client.getQueryState(["streamingProviders"])?.isInvalidated).toBe(true);
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("asks for the code of Apple before it says that lossless music works", async () => {

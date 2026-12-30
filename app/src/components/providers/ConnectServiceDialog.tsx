@@ -349,23 +349,27 @@ export function ConnectServiceDialog({ services, serviceId, onChoose, onClose }:
   if (serviceId !== null && serviceId !== shownId) setShownId(serviceId);
   const service = services.find(({ id }) => id === shownId);
 
-  const connected = (message?: string | null) => {
+  // Also after Cancel: the first of the two logins of Apple Music may have been saved.
+  const close = () => {
     for (const queryKey of [["streamingProviders"], ["providerAuthStatus"], ["provider-auth-health"]]) {
       void queryClient.invalidateQueries({ queryKey });
     }
-    toast({ title: `${service?.name} connected`, description: message ?? undefined });
     onClose();
+  };
+  const connected = (message?: string | null) => {
+    toast({ title: `${service?.name} connected`, description: message ?? undefined });
+    close();
   };
 
   return (
     <Dialog
       open={serviceId !== null}
       // A click beside it comes easily when you return from copying a login, and would lose what you pasted.
-      onOpenChange={(_, data) => { if (!data.open && data.type !== "backdropClick") onClose(); }}
+      onOpenChange={(_, data) => { if (!data.open && data.type !== "backdropClick") close(); }}
     >
       <DialogSurface>
         {service ? (
-          <ServiceLogin key={service.id} service={service} onCancel={onClose} onConnected={connected} />
+          <ServiceLogin key={service.id} service={service} onCancel={close} onConnected={connected} />
         ) : (
           <DialogBody>
             <DialogTitle>Connect a streaming service</DialogTitle>
@@ -378,7 +382,7 @@ export function ConnectServiceDialog({ services, serviceId, onChoose, onClose }:
               ))}
             </DialogContent>
             <DialogActions>
-              <Button appearance="secondary" onClick={onClose}>Cancel</Button>
+              <Button appearance="secondary" onClick={close}>Cancel</Button>
             </DialogActions>
           </DialogBody>
         )}
