@@ -16,6 +16,9 @@ All notable changes to this project are documented in this file.
   MP3 only. Such albums were chosen for Deezer and then arrived half empty. Stored
   albums follow with their next track list refresh. Where 128 kbps is the only
   source and the quality profile allows it, it is downloaded instead of refused.
+- Curating an artist read every monitored album to find the ones you chose yourself,
+  and queueing an album went through the whole download queue. Both now go straight
+  to the rows they need.
 - An import and an artist refresh hold up other changes for less long. The app kept
   six indexes up to date that nothing reads; the database maintenance removes them.
   The popularity and video updates now let other changes in between.

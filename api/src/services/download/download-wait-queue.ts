@@ -327,7 +327,7 @@ export class DownloadWaitQueue {
       LIMIT 1
     `).get(plan.library_id, plan.edition_id) ?? db.prepare(`
       SELECT queue.* FROM AcquisitionPlans plan
-      JOIN DownloadQueue queue ON queue.plan_id = plan.id
+      CROSS JOIN DownloadQueue queue ON queue.plan_id = plan.id
       WHERE plan.library_id = ? AND plan.edition_id = ?
         AND queue.media_kind = 'album' AND queue.track_ids IS NULL AND queue.edition_id IS NULL
       ORDER BY (queue.command_id IS NOT NULL) DESC, queue.queue_order, queue.id

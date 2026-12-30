@@ -587,6 +587,10 @@ function ensureLibraryLookupIndexes(): void {
       ON LibraryArtists(path COLLATE NOCASE, library_id);
     CREATE INDEX IF NOT EXISTS idx_library_albums_release_group
       ON LibraryAlbums(release_group_id);
+    CREATE INDEX IF NOT EXISTS idx_library_albums_user_decisions
+      ON LibraryAlbums(library_id, release_group_id, locked) WHERE (locked = 1 OR decision = 'user');
+    CREATE INDEX IF NOT EXISTS idx_library_editions_manual
+      ON LibraryEditions(library_id, edition_id, representative) WHERE selection_mode = 'manual';
     CREATE INDEX IF NOT EXISTS idx_acquisition_sources_match
       ON AcquisitionPlanSources(provider_edition_match_id);
     CREATE INDEX IF NOT EXISTS idx_acquisition_tracks_variant
