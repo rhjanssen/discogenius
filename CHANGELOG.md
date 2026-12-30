@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- When MusicBrainz moved a song of an album in your library to another recording, or added a song, the update
+  of that edition failed and it kept its old data. The next refresh of the artist now updates it.
+
 ## [2.71.1] - 2026-12-30
 
 ### Fixed
