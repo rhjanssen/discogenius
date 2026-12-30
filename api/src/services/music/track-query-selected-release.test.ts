@@ -10,11 +10,13 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
 let trackQueryModule: typeof import("./track-query-service.js");
+let lists: typeof import("../../test-support/library-lists.js");
 
 before(async () => {
   dbModule = await import("../../database.js");
   dbModule.initDatabase();
   trackQueryModule = await import("./track-query-service.js");
+  lists = await import("../../test-support/library-lists.js");
 });
 
 beforeEach(() => {
@@ -120,7 +122,7 @@ test("a selected release's canonical tracks are listed before any plan or file e
   assert.equal((db.prepare("SELECT COUNT(*) c FROM AcquisitionPlanTracks").get() as { c: number }).c, 0);
   assert.equal((db.prepare("SELECT COUNT(*) c FROM TrackFiles").get() as { c: number }).c, 0);
 
-  const result = trackQueryModule.listTracks({
+  const result = lists.listTracks({
     monitored: true,
     libraryFilter: "all",
     limit: 100,
@@ -146,7 +148,7 @@ test("tracks of an unmonitored release group stay out of the monitored listing",
   db.prepare("DELETE FROM LibraryEditions").run();
   db.prepare("DELETE FROM LibraryAlbums").run();
 
-  const result = trackQueryModule.listTracks({
+  const result = lists.listTracks({
     monitored: true,
     libraryFilter: "all",
     limit: 100,
@@ -162,7 +164,7 @@ test("unmonitored catalog tracks of a stored artist are listed when the filter a
   db.prepare("DELETE FROM LibraryEditions").run();
   db.prepare("DELETE FROM LibraryAlbums").run();
 
-  const hidden = trackQueryModule.listTracks({
+  const hidden = lists.listTracks({
     monitored: true,
     libraryFilter: "all",
     limit: 100,
@@ -170,7 +172,7 @@ test("unmonitored catalog tracks of a stored artist are listed when the filter a
   } as any);
   assert.equal(hidden.items.length, 0);
 
-  const visible = trackQueryModule.listTracks({
+  const visible = lists.listTracks({
     monitored: false,
     libraryFilter: "all",
     limit: 100,
@@ -185,8 +187,7 @@ test("unmonitored catalog tracks of a stored artist are listed when the filter a
 
 test("searching the library finds a track by its title, its album and its artist", () => {
   seedSelectedReleaseWithoutPlanOrFiles();
-  const titles = (search: string) => trackQueryModule
-    .listTracks({ monitored: true, search, limit: 100, offset: 0 } as any)
+  const titles = (search: string) => lists.listTracks({ monitored: true, search, limit: 100, offset: 0 } as any)
     .items.map((item: any) => item.title).sort();
   const both = ["Pompeii", "Things We Lost in the Fire"];
 
@@ -221,7 +222,7 @@ test("track list and detail prefer canonical TrackArtistCredits and RecordingArt
     VALUES (?, ?, 0, 'Bastille', ' & '), (?, ?, 1, 'Marshmello', '')
   `).run(rec2.id, bastille.id, rec2.id, marshmello.id);
 
-  const listResult = trackQueryModule.listTracks({ monitored: true, libraryFilter: "all", limit: 10, offset: 0 } as any);
+  const listResult = lists.listTracks({ monitored: true, libraryFilter: "all", limit: 10, offset: 0 } as any);
   const byTitle = new Map(listResult.items.map((item) => [item.title, item.artist_credits]));
 
   assert.deepEqual(byTitle.get("Pompeii"), [
@@ -294,7 +295,7 @@ test("track list and detail do not fall back to provider duration_ms when canoni
     VALUES (?, ?, ?, ?, ?, '{"quality":"LOSSLESS"}')
   `).run(plan.id, trackId, source.id, trackMatch.id, variant.id);
 
-  const listed = trackQueryModule.listTracks({ monitored: true, libraryFilter: "all", limit: 10, offset: 0 });
+  const listed = lists.listTracks({ monitored: true, libraryFilter: "all", limit: 10, offset: 0 });
   const item = listed.items.find((row) => row.id === "trk-rec-pompeii");
   assert.equal(item?.duration, 0);
   assert.equal(trackQueryModule.getTrackDetail("trk-rec-pompeii")?.duration, 0);
@@ -326,15 +327,15 @@ test("track downloaded and library-slot filters follow TrackFiles audio completi
     stereoLib.root_path,
   );
 
-  const downloaded = trackQueryModule.listTracks({ monitored: true, downloaded: true, libraryFilter: "stereo", limit: 10, offset: 0 });
+  const downloaded = lists.listTracks({ monitored: true, downloaded: true, libraryFilter: "stereo", limit: 10, offset: 0 });
   assert.deepEqual(downloaded.items.map((row) => row.id), ["trk-rec-pompeii"]);
   assert.equal(downloaded.items[0]?.is_downloaded, true);
 
-  const missing = trackQueryModule.listTracks({ monitored: true, downloaded: false, limit: 10, offset: 0 });
+  const missing = lists.listTracks({ monitored: true, downloaded: false, limit: 10, offset: 0 });
   assert.deepEqual(missing.items.map((row) => row.id), ["trk-rec-things"]);
   assert.equal(missing.items[0]?.is_downloaded, false);
 
-  const spatial = trackQueryModule.listTracks({ monitored: true, libraryFilter: "spatial", limit: 10, offset: 0 });
+  const spatial = lists.listTracks({ monitored: true, libraryFilter: "spatial", limit: 10, offset: 0 });
   assert.deepEqual(spatial.items, []);
 
   assert.equal(trackQueryModule.getTrackDetail("trk-rec-pompeii")?.is_downloaded, true);

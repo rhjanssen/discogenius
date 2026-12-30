@@ -24,3 +24,12 @@ it("fills in what an album page knows and its tracks do not", () => {
   expect(plain).toMatchObject({ artist_name: "Bastille", album_title: "Bad Blood", cover_url: "/cover.jpg" });
   expect(guest).toMatchObject({ artist_name: "Bastille & Ella", cover_url: "/own.jpg" });
 });
+
+it("names everybody credited for a song", () => {
+  const [song] = buildPlayQueue([track("pac-man", {
+    is_downloaded: true,
+    artist_name: "Gorillaz",
+    artist_credits: [{ id: "g", name: "Gorillaz", join_phrase: " feat. " }, { id: "s", name: "ScHoolboy Q", join_phrase: "" }],
+  })], "pac-man");
+  expect(song.artist_name).toBe("Gorillaz feat. ScHoolboy Q");
+});

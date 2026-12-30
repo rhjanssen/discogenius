@@ -17,7 +17,6 @@ export function queueHistoryFeedQueryKey(filters: QueueHistoryFilters = defaultQ
 }
 
 const QUEUE_HISTORY_PAGE_SIZE = 10;
-const QUEUE_HISTORY_FEED_TIMEOUT_MS = 45_000;
 
 type UseQueueHistoryFeedOptions = {
     enabled?: boolean;
@@ -31,7 +30,6 @@ export function useQueueHistoryFeed({
     const query = useInfiniteFeed<QueueItemContract>({
         queryKey: queueHistoryFeedQueryKey(filters),
         pageSize: QUEUE_HISTORY_PAGE_SIZE,
-        timeoutMs: QUEUE_HISTORY_FEED_TIMEOUT_MS,
         refreshErrorFallbackMessage: "Failed to refresh queue history.",
         fetchPage: ({ limit, offset, timeoutMs }) => api.getQueueHistory({
             limit,

@@ -763,8 +763,8 @@ export type TcpPortLookup = (
 ) => void;
 
 const appleWrapperProcessStartedAt = Date.now();
-/** A deploy's sidecar is still binding while Discogenius is already serving. */
-export const APPLE_WRAPPER_STARTUP_GRACE_MS = 20_000;
+/** A deploy's sidecar is still binding while Discogenius is already serving: a minute on a busy hard disk. */
+export const APPLE_WRAPPER_STARTUP_GRACE_MS = 90_000;
 
 export function isAppleWrapperStartupGrace(now = Date.now()): boolean {
   return now >= appleWrapperProcessStartedAt

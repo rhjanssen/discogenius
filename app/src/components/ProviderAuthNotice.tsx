@@ -78,7 +78,7 @@ export function ProviderAuthNotice() {
       return;
     }
     if (payload.status === "ok") {
-      toast({ title: `${label} reconnected`, description: "Waiting albums will resume.", variant: "warning" });
+      toast({ title: `${label} reconnected`, description: "Waiting albums will resume.", variant: "info" });
     }
   }, [lastEvent, queryClient, toast]);
 
@@ -98,7 +98,7 @@ export function ProviderAuthNotice() {
       .then((result) => {
         toast({
           title: result.requeued === 1 ? "1 album returned to queue" : `${result.requeued} albums returned to queue`,
-          variant: "warning",
+          variant: "info",
         });
         void queryClient.invalidateQueries({ queryKey: QUERY_KEY });
       })

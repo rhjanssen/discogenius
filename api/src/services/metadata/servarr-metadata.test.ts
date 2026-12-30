@@ -1829,7 +1829,7 @@ test("servarr:release-group-credits chunks writes at <= 25 and pre-checks onlyFi
   }
 });
 
-test("reconcileReleaseGroupDetail queries Recordings once per RG with sorted combined MBIDs and preserves redirects", async () => {
+test("reconcileReleaseGroupDetail looks up only recordings without a stored track by MBID, once per album, and preserves redirects", async () => {
   const Database = (await import("better-sqlite3")).default;
   const { db } = dbModule;
   const artistMbid = "9809ccde-6395-4b25-858c-678bbb73896d";
@@ -1990,7 +1990,7 @@ test("reconcileReleaseGroupDetail queries Recordings once per RG with sorted com
   );
   assert.deepEqual(
     recordingLookupArgs[0],
-    ["hoist-rec-a", "hoist-rec-m", "hoist-rec-old-b", "hoist-rec-old-y", "hoist-rec-z"],
+    ["hoist-rec-a", "hoist-rec-old-y"],
   );
   assert.equal(db.prepare("SELECT id FROM Recordings WHERE mbid = 'hoist-rec-old-b'").get(), undefined);
   const newRecA = db.prepare("SELECT id FROM Recordings WHERE mbid = 'hoist-rec-a'").get() as { id: number };

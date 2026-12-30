@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import {
+  Badge,
   Button,
   FluentProvider,
   Link,
@@ -17,14 +18,12 @@ import {
   ChevronDown24Regular,
   Dismiss24Regular,
   MusicNote224Regular,
-  SkipBack1032Filled,
-  SkipForward3032Filled,
 } from "@fluentui/react-icons";
 import { useNavigate } from "react-router-dom";
 import { AppTooltip } from "@/components/ui/AppTooltip";
+import { ArtistCredits } from "@/components/ui/ArtistCredits";
 import { CoverThumb } from "@/components/ui/CoverThumb";
-import { NextButton, PlayPauseButton, PlayerTime, PreviousButton, VolumeControl } from "@/components/ui/PlayerControls";
-import { largeIcon } from "@/components/ui/largeIcon";
+import { NextButton, PlayPauseButton, PlayerTime, PreviousButton } from "@/components/ui/PlayerControls";
 import { SeekBar, type SeekBarProps } from "@/components/ui/SeekBar";
 import type { AudioPlayback } from "@/hooks/useAudioPlayback";
 import { EXPANDED_MIN_WIDTH, MEDIUM_MIN_WIDTH } from "@/hooks/useBreakpoint";
@@ -32,6 +31,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useTheme } from "@/providers/themeContext";
 import { artworkThemes } from "@/theme/theme";
 import type { TrackListItem } from "@/types/track-list";
+import { contentLayerStyles } from "@/theme/materials";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
 import { useUltraBlur } from "@/ultrablur/useUltraBlur";
@@ -41,9 +41,6 @@ import { LyricsPanel, UpNextPanel } from "./PlayerPanels";
 import { Lyrics, UpNext } from "./playerIcons";
 
 export type PlayerView = "cover" | "lyrics" | "next";
-
-const BACK_SECONDS = 10;
-const FORWARD_SECONDS = 30;
 
 /** Everything beside each other, as on a desktop. */
 const sideBySide = `(min-width: ${EXPANDED_MIN_WIDTH}px) and (min-height: 600px)`;
@@ -60,13 +57,16 @@ const useStaticStyles = makeStaticStyles({
 });
 
 /** Between the groups: roomy, and the first to give way on a low screen. */
-const groupGap = "clamp(8px, 3vh, 28px)";
+const groupGap = "clamp(8px, 2.5vh, 24px)";
+
+const COVER_MAX = "440px";
 
 const useStyles = makeStyles({
   drawer: { width: "100%", height: "100%", maxHeight: "100%", overflow: "hidden" },
   root: { width: "100%", height: "100%", position: "relative", backgroundColor: "transparent" },
+  // The colours of a page: the same layer over the same base.
+  layer: { ...contentLayerStyles, position: "relative", height: "100%" },
   layout: {
-    position: "relative",
     height: "100%",
     boxSizing: "border-box",
     display: "grid",
@@ -89,9 +89,11 @@ const useStyles = makeStyles({
       rowGap: 0,
     },
     [sideBySideMedia]: {
-      maxWidth: "1600px",
+      maxWidth: "1400px",
       gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
-      gridTemplateAreas: '"top top" "stage side" "controls side"',
+      // The empty rows keep the cover and its controls together in the middle.
+      gridTemplateRows: `auto 1fr minmax(0, ${COVER_MAX}) auto 1fr`,
+      gridTemplateAreas: '"top top" ". side" "stage side" "controls side" ". side"',
       paddingLeft: tokens.spacingHorizontalXXXL,
       paddingRight: tokens.spacingHorizontalXXXL,
     },
@@ -99,7 +101,7 @@ const useStyles = makeStyles({
   top: { gridArea: "top", display: "flex", justifyContent: "space-between" },
   stage: { gridArea: "stage", minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", containerType: "size" },
   cover: {
-    width: "min(100cqw, 100cqh)",
+    width: `min(100cqw, 100cqh, ${COVER_MAX})`,
     aspectRatio: "1",
     objectFit: "cover",
     borderRadius: tokens.borderRadiusXLarge,
@@ -115,12 +117,10 @@ const useStyles = makeStyles({
     [lowMedia]: { alignSelf: "center" },
   },
   row: { display: "flex", alignItems: "center", justifyContent: "center", width: "100%", columnGap: tokens.spacingHorizontalS },
-  transport: { maxWidth: "360px", justifyContent: "space-between" },
+  transport: { columnGap: tokens.spacingHorizontalXXL },
   names: { display: "flex", flexDirection: "column", alignItems: "center", rowGap: tokens.spacingVerticalXS, maxWidth: "100%", textAlign: "center" },
   title: { overflowWrap: "anywhere" },
-  artist: { color: tokens.colorNeutralForeground1 },
   quiet: { color: tokens.colorNeutralForeground2 },
-  step: { minWidth: "48px", height: "48px", color: tokens.colorNeutralForeground1, ...largeIcon },
   panels: { color: tokens.colorNeutralForeground2 },
   side: { gridArea: "side", minHeight: 0, display: "flex", flexDirection: "column", rowGap: tokens.spacingVerticalM },
   panel: {
@@ -184,68 +184,63 @@ export function FullPlayer({
   return (
     <FluentProvider theme={theme} className={styles.root}>
       <UltraBlurBackground layers={layers} />
-      <div className={styles.layout}>
-        <div className={styles.top}>
-          <Button appearance="subtle" size="large" icon={<ChevronDown24Regular />} aria-label="Minimise player" onClick={onMinimise} />
-          <Button appearance="subtle" size="large" icon={<Dismiss24Regular />} aria-label="Stop playing" onClick={onStop} />
-        </div>
-        <div className={styles.stage}>
-          {view === "cover" || besidePanel ? (
-            <CoverThumb
-              src={coverUrl}
-              className={styles.cover}
-              fallback={<div className={mergeClasses(styles.cover, styles.coverFallback)}><MusicNote224Regular /></div>}
-            />
-          ) : panel(view)}
-        </div>
-        <div className={styles.controls}>
-          <div className={styles.row}>
-            <PlayerTime seconds={currentTime} />
-            <SeekBar {...seekBar} playback={playback} size="large" />
-            <PlayerTime seconds={Math.max(0, duration - currentTime)} remaining />
+      <div className={styles.layer}>
+        <div className={styles.layout}>
+          <div className={styles.top}>
+            <Button appearance="subtle" size="large" icon={<ChevronDown24Regular />} aria-label="Minimise player" onClick={onMinimise} />
+            <Button appearance="subtle" size="large" icon={<Dismiss24Regular />} aria-label="Stop playing" onClick={onStop} />
           </div>
-          <div className={styles.names}>
-            {track.artist_name ? (
-              <Link as="button" appearance="subtle" disabled={!track.artist_id} onClick={() => navigate(`/artist/${track.artist_id}`)}>
-                <Text size={400} className={styles.artist}>{track.artist_name}</Text>
-              </Link>
-            ) : null}
-            <Text as="h2" size={400} weight="bold" className={styles.title}>{track.title}</Text>
-            {albumTitle ? (
-              <Link as="button" appearance="subtle" disabled={!albumId} onClick={() => albumId && navigateToAlbumTrack(navigate, albumId, track.id)}>
-                <Text size={400} className={styles.quiet}>{albumTitle}</Text>
-              </Link>
-            ) : null}
-            {quality ? <Text size={200} className={styles.quiet}>{quality}</Text> : null}
+          <div className={styles.stage}>
+            {view === "cover" || besidePanel ? (
+              <CoverThumb
+                src={coverUrl}
+                className={styles.cover}
+                fallback={<div className={mergeClasses(styles.cover, styles.coverFallback)}><MusicNote224Regular /></div>}
+              />
+            ) : panel(view)}
           </div>
-          <div className={mergeClasses(styles.row, styles.transport)}>
-            <Button appearance="subtle" className={styles.step} icon={<SkipBack1032Filled />} aria-label="Back 10 seconds" onClick={() => seek(currentTime - BACK_SECONDS)} />
-            <PreviousButton large onClick={onPrevious} />
-            <PlayPauseButton large playback={playback} />
-            <NextButton large onClick={onNext} />
-            <Button appearance="subtle" className={styles.step} icon={<SkipForward3032Filled />} aria-label="Forward 30 seconds" onClick={() => seek(currentTime + FORWARD_SECONDS)} />
-          </div>
-          <VolumeControl playback={playback} className={mergeClasses(styles.row, styles.transport)} />
-          {besidePanel ? null : (
-            <div className={mergeClasses(styles.row, styles.transport, styles.panels)}>
-              <AppTooltip content="Lyrics" relationship="label">
-                <ToggleButton appearance="subtle" size="large" icon={<Lyrics />} checked={view === "lyrics"} onClick={() => toggleView("lyrics")} aria-label="Lyrics" />
-              </AppTooltip>
-              <AppTooltip content="Up next" relationship="label">
-                <ToggleButton appearance="subtle" size="large" icon={<UpNext />} checked={view === "next"} onClick={() => toggleView("next")} aria-label="Up next" />
-              </AppTooltip>
+          <div className={styles.controls}>
+            <div className={styles.row}>
+              <PlayerTime seconds={currentTime} />
+              <SeekBar {...seekBar} playback={playback} size="large" />
+              <PlayerTime seconds={Math.max(0, duration - currentTime)} remaining />
             </div>
-          )}
-        </div>
-        {besidePanel ? (
-          <div className={styles.side}>
-            <TabList selectedValue={sideView} onTabSelect={(_, data) => onView(data.value as PlayerView)}>
-              <Tab value="next">Up next</Tab>
-              <Tab value="lyrics">Lyrics</Tab>
-            </TabList>
-            {panel(sideView)}
+            <div className={styles.names}>
+              <Text as="h2" size={500} weight="semibold" className={styles.title}>{track.title}</Text>
+              {track.artist_name ? <Text size={400}><ArtistCredits track={track} /></Text> : null}
+              {albumTitle ? (
+                <Link as="button" appearance="subtle" disabled={!albumId} onClick={() => albumId && navigateToAlbumTrack(navigate, albumId, track.id)}>
+                  <Text className={styles.quiet}>{albumTitle}</Text>
+                </Link>
+              ) : null}
+            </div>
+            <div className={mergeClasses(styles.row, styles.transport)}>
+              <PreviousButton large onClick={onPrevious} />
+              <PlayPauseButton large playback={playback} />
+              <NextButton large onClick={onNext} />
+            </div>
+            {quality ? <Badge appearance="outline" color="informative" size="large">{quality}</Badge> : null}
+            {besidePanel ? null : (
+              <div className={mergeClasses(styles.row, styles.transport, styles.panels)}>
+                <AppTooltip content="Lyrics" relationship="label">
+                  <ToggleButton appearance="subtle" size="large" icon={<Lyrics />} checked={view === "lyrics"} onClick={() => toggleView("lyrics")} aria-label="Lyrics" />
+                </AppTooltip>
+                <AppTooltip content="Up next" relationship="label">
+                  <ToggleButton appearance="subtle" size="large" icon={<UpNext />} checked={view === "next"} onClick={() => toggleView("next")} aria-label="Up next" />
+                </AppTooltip>
+              </div>
+            )}
           </div>
-        ) : null}
+          {besidePanel ? (
+            <div className={styles.side}>
+              <TabList selectedValue={sideView} onTabSelect={(_, data) => onView(data.value as PlayerView)}>
+                <Tab value="next">Up next</Tab>
+                <Tab value="lyrics">Lyrics</Tab>
+              </TabList>
+              {panel(sideView)}
+            </div>
+          ) : null}
+        </div>
       </div>
     </FluentProvider>
   );

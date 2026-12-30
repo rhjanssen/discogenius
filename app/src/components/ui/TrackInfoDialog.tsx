@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
     Dialog,
     DialogSurface,
@@ -18,6 +19,7 @@ import {
   bundleIcon
 } from "@fluentui/react-icons";
 import { formatDurationSeconds, formatFileSize } from "@/utils/format";
+import { ProviderQualityRow, type ProviderQualityOffer } from "@/components/ui/ProviderQualityPill";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { AudioPlayer } from "@/components/ui/AudioPlayer";
 import { api } from "@/services/api";
@@ -69,7 +71,8 @@ interface TrackInfoDialogProps {
     albumTitle?: string;
     trackNumber?: number;
     duration?: number;
-    audioQuality?: string | null;
+    /** What the streaming services offer for this track. */
+    offers?: ProviderQualityOffer[];
     files?: TrackFileInfo[];
     dialogTitle?: string;
     detailsTitle?: string;
@@ -150,6 +153,7 @@ const useStyles = makeStyles({
         color: tokens.colorNeutralForeground2,
         lineHeight: tokens.lineHeightBase300,
     },
+    missing: { color: tokens.colorNeutralForeground3 },
     loadingRow: {
         display: "flex",
         alignItems: "center",
@@ -338,6 +342,19 @@ function renderBasicFileRows(
     );
 }
 
+function TextFileContent({ path }: { path: string }) {
+    const styles = useStyles();
+    const { data, isPending } = useQuery({
+        queryKey: ["fileContent", path],
+        queryFn: () => api.getFileContent(path),
+        retry: false,
+    });
+    if (isPending) return <div className={styles.loadingRow}><Spinner size="small" /></div>;
+    return data
+        ? <div className={styles.textContainer}><Text className={styles.textContent}>{data}</Text></div>
+        : <Text size={200} className={styles.missing}>Could not load this file.</Text>;
+}
+
 export const TrackInfoDialog: React.FC<TrackInfoDialogProps> = ({
     open,
     onClose,
@@ -346,7 +363,7 @@ export const TrackInfoDialog: React.FC<TrackInfoDialogProps> = ({
     albumTitle,
     trackNumber,
     duration,
-    audioQuality,
+    offers = [],
     files = [],
     dialogTitle = "Track Info",
     detailsTitle = "Details",
@@ -355,8 +372,6 @@ export const TrackInfoDialog: React.FC<TrackInfoDialogProps> = ({
 }) => {
     const styles = useStyles();
     const { toast } = useToast();
-    const [textContent, setTextContent] = useState<Record<number, string | null>>({});
-    const [loadingTextIds, setLoadingTextIds] = useState<Set<number>>(new Set());
     const [imageMetadata, setImageMetadata] = useState<Record<number, ImageMetadata>>({});
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
     const [deleteApplying, setDeleteApplying] = useState(false);
@@ -391,74 +406,6 @@ export const TrackInfoDialog: React.FC<TrackInfoDialogProps> = ({
             setDeleteApplying(false);
         }
     };
-
-    useEffect(() => {
-        if (!open || textFiles.length === 0) {
-            setTextContent({});
-            setLoadingTextIds(new Set());
-            return;
-        }
-
-        let cancelled = false;
-        const nextLoadingIds = new Set(textFiles.map((file) => file.id));
-        setLoadingTextIds(nextLoadingIds);
-
-        void Promise.all(textFiles.map(async (file) => {
-            try {
-                const content = await api.getFileContent(file.file_path);
-                if (!cancelled) {
-                    setTextContent((current) => ({ ...current, [file.id]: content }));
-                }
-            } catch (error) {
-                console.error("Failed to load text file:", error);
-                if (!cancelled) {
-                    setTextContent((current) => ({ ...current, [file.id]: null }));
-                }
-            } finally {
-                if (!cancelled) {
-                    setLoadingTextIds((current) => {
-                        const next = new Set(current);
-                        next.delete(file.id);
-                        return next;
-                    });
-                }
-            }
-        })).catch(() => {
-            // Individual failures are handled above.
-        });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [open, textFiles]);
-
-    useEffect(() => {
-        if (!open || imageFiles.length === 0) {
-            setImageMetadata({});
-            return;
-        }
-
-        let cancelled = false;
-        imageFiles.forEach((file) => {
-            const image = new window.Image();
-            image.onload = () => {
-                if (!cancelled) {
-                    setImageMetadata((current) => ({
-                        ...current,
-                        [file.id]: {
-                            width: image.naturalWidth,
-                            height: image.naturalHeight,
-                        },
-                    }));
-                }
-            };
-            image.src = api.getStreamUrl(file.id);
-        });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [open, imageFiles]);
 
     return (
         <>
@@ -509,10 +456,10 @@ export const TrackInfoDialog: React.FC<TrackInfoDialogProps> = ({
                                     <Text className={styles.value}>{formatDurationSeconds(duration)}</Text>
                                 </div>
                             )}
-                            {audioQuality && (
+                            {offers.length > 0 && (
                                 <div className={styles.row}>
-                                    <Text className={styles.label}>Quality</Text>
-                                    <QualityBadge quality={audioQuality as string} size="small" />
+                                    <Text className={styles.label}>Available from</Text>
+                                    <ProviderQualityRow size="small" offers={offers} />
                                 </div>
                             )}
                         </div>
@@ -556,6 +503,8 @@ export const TrackInfoDialog: React.FC<TrackInfoDialogProps> = ({
                                                 src={api.getStreamUrl(file.id)}
                                                 alt={trackTitle}
                                                 className={styles.imagePreview}
+                                                onLoad={({ currentTarget: { naturalWidth: width, naturalHeight: height } }) =>
+                                                    setImageMetadata((current) => ({ ...current, [file.id]: { width, height } }))}
                                             />
                                         </div>
                                     )}
@@ -571,19 +520,7 @@ export const TrackInfoDialog: React.FC<TrackInfoDialogProps> = ({
                                 <div className={styles.section}>
                                     <Text className={styles.sectionTitle}>{formatFileTypeLabel(file.file_type)}</Text>
                                     {renderBasicFileRows(styles, file)}
-                                    {loadingTextIds.has(file.id) ? (
-                                        <div className={styles.loadingRow}>
-                                            <Spinner size="small" />
-                                        </div>
-                                    ) : textContent[file.id] ? (
-                                        <div className={styles.textContainer}>
-                                            <Text className={styles.textContent}>{textContent[file.id]}</Text>
-                                        </div>
-                                    ) : (
-                                        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                                            Could not load this file.
-                                        </Text>
-                                    )}
+                                    <TextFileContent path={file.file_path} />
                                 </div>
                             </React.Fragment>
                         ))}

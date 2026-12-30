@@ -26,7 +26,6 @@ describe("CreditedAlbumsSetting", () => {
 
     it("says how many albums leave, and changes nothing until that is confirmed", async () => {
         show("release_and_track_credit");
-        await screen.findByText(/You have 1[.,]200 albums because of this/);
         fireEvent.click(screen.getByRole("radio", { name: /Only their own albums/ }));
         expect(await screen.findByText(/1[.,]230 albums with 9[.,]300 files .* Their files are removed/)).toBeInTheDocument();
         fireEvent.click(await screen.findByRole("button", { name: "Cancel", hidden: true }));
@@ -35,7 +34,6 @@ describe("CreditedAlbumsSetting", () => {
 
     it("counts only the albums the new choice leaves out", async () => {
         show("release_and_track_credit");
-        await screen.findByText(/You have 1[.,]200 albums because of this/);
         fireEvent.click(screen.getByRole("radio", { name: /Also albums they share/ }));
         expect(await screen.findByText(/1[.,]200 albums with 9[.,]000 files/)).toBeInTheDocument();
         fireEvent.click(await screen.findByRole("button", { name: "Keep fewer", hidden: true }));
@@ -48,11 +46,15 @@ describe("CreditedAlbumsSetting", () => {
         expect(onChange).toHaveBeenCalledWith("release_and_track_credit");
     });
 
-    it("counts again for each question, because curation goes on while the page is open", async () => {
+    it("counts for each question, and only then: curation goes on, and it takes the server long", async () => {
         const none = { albums: 0, files: 0, bytes: 0 };
         vi.spyOn(api, "getCreditedAlbums").mockResolvedValueOnce({ shared: none, appearsOn: none });
         show("release_and_track_credit");
-        await waitFor(() => expect(api.getCreditedAlbums).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(api.getMonitoringStatus).toHaveBeenCalled());
+        expect(api.getCreditedAlbums).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("radio", { name: /Also albums they share/ }));
+        expect(await screen.findByText("No album leaves now.")).toBeInTheDocument();
+        fireEvent.click(await screen.findByRole("button", { name: "Cancel", hidden: true }));
         fireEvent.click(screen.getByRole("radio", { name: /Also albums they share/ }));
         expect(await screen.findByText(/1[.,]200 albums with 9[.,]000 files/)).toBeInTheDocument();
         expect(onChange).not.toHaveBeenCalled();

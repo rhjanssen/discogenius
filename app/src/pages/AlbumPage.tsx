@@ -1,3 +1,4 @@
+import { PAGE_TIMEOUT_MS } from "@/utils/pageTimeout";
 import { Fragment, useState, useCallback, useMemo, useLayoutEffect, useRef, useEffect } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
@@ -51,7 +52,6 @@ import {
 import { ArtistPersona } from "@/components/ui/ArtistPersona";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { PageLoading } from "@/components/loading/PageLoading";
-import { ExpandableMetadataBlock } from "@/components/ui/ExpandableMetadataBlock";
 import { TrackInfoDialog, type TrackFileInfo } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
 import { useGridStyles } from "@/components/cards/cardStyles";
@@ -82,6 +82,7 @@ import type { OverflowAction } from "@/components/overflow/ActionOverflowMenu";
 import { usePlayer } from "@/providers/PlayerContext";
 import { buildPlayQueue, isInLibrary } from "@/utils/playQueue";
 import { DetailActions, type DetailAction } from "@/components/media/DetailActions";
+import { AboutSection } from "@/components/media/AboutSection";
 import { DetailArtwork, DetailHeader } from "@/components/media/DetailHeader";
 import { getAlbumMonitorActionPresentation } from "@/pages/album/albumMonitorAction";
 import { useFileActions } from "@/components/mediafiles/useFileActions";
@@ -323,7 +324,6 @@ const AlbumPage = () => {
 
   const { downloadingAlbums, downloadAlbum } = useAlbumDownload();
   const downloadingAlbum = albumId !== undefined && downloadingAlbums.has(albumId);
-  const [reviewExpanded, setReviewExpanded] = useState(false);
   const [coverInfoOpen, setCoverInfoOpen] = useState(false);
   const [coverImageFailed, setCoverImageFailed] = useState(false);
   // Same carousel/grid preference as the artist page video list.
@@ -381,7 +381,7 @@ const AlbumPage = () => {
   const editionTracksQuery = useQuery({
     queryKey: ['albumPage', albumId, 'editionTracks', activeTabEditionId],
     queryFn: ({ signal }) => albumId && activeTabEditionId != null
-      ? api.getAlbumEditionTracks(albumId, activeTabEditionId, { signal, timeoutMs: 15_000 })
+      ? api.getAlbumEditionTracks(albumId, activeTabEditionId, { signal, timeoutMs: PAGE_TIMEOUT_MS })
       : Promise.resolve(EMPTY_ALBUM_TRACKS),
     enabled: Boolean(albumId) && activeTabEditionId != null && activeTabEditionId !== initialTrackListEditionId,
     refetchOnWindowFocus: false,
@@ -1131,7 +1131,7 @@ const AlbumPage = () => {
     );
   }
 
-
+  const review = (album as any).review ?? (album as any).review_text ?? null;
 
   return (
     <div className={styles.container}>
@@ -1286,26 +1286,6 @@ const AlbumPage = () => {
             decisionLabel={album.decision_label}
           />
 
-          {/* Album Review Section */}
-          {(() => {
-            const reviewText = (album as any).review ?? (album as any).review_text ?? null;
-            const reviewAttribution = formatMetadataAttribution(
-              (album as any).review_source,
-              (album as any).review_last_updated
-            );
-            if (!reviewText) return null;
-
-            return (
-              <ExpandableMetadataBlock
-                content={parseWimpLinks(reviewText, navigate)}
-                attribution={reviewAttribution}
-                expanded={reviewExpanded}
-                onToggle={() => setReviewExpanded(!reviewExpanded)}
-                preserveWhitespace
-              />
-            );
-          })()}
-
           <DetailActions actions={actions} menuActions={menuActions} />
         </DetailHeader>
 
@@ -1361,8 +1341,6 @@ const AlbumPage = () => {
           <TrackList
             tracks={tracksWithAssociatedVideos}
             showArtist={showTrackArtists}
-            showQuality={true}
-            showLocalQuality
             showVolumeHeaders
             contextArtistName={album.artist_name}
             contextAlbumTitle={album.title}
@@ -1415,6 +1393,15 @@ const AlbumPage = () => {
               })}
             </div>
           </div>
+        ) : null}
+
+        {review ? (
+          <AboutSection
+            key={albumId}
+            attribution={formatMetadataAttribution((album as any).review_source, (album as any).review_last_updated)}
+          >
+            {parseWimpLinks(review, navigate)}
+          </AboutSection>
         ) : null}
 
         {/* Cover Info Dialog */}

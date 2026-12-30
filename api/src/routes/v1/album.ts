@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { runRead } from "../../services/database/read-workers.js";
+import { readInParts, runRead } from "../../services/database/read-workers.js";
 import { ensureAlbumInCatalog, fetchMissingAlbumReview } from "../../services/metadata/album-hydration.js";
 import { AlbumQueryService } from "../../services/music/album-query-service.js";
 import { AlbumCommandService } from "../../services/music/album-command-service.js";
@@ -108,7 +108,7 @@ router.get("/", async (req, res) => {
     const downloadedFilter = parseOptionalQueryBoolean(req.query.downloaded);
     const lockedFilter = parseOptionalQueryBoolean(req.query.locked);
 
-    res.json(await runRead("albums", {
+    const input = {
       limit: parseBoundedQueryInteger(req.query.limit, 50, { min: 1, max: 200 }),
       offset: parseBoundedQueryInteger(req.query.offset, 0),
       search: req.query.search as string | undefined,
@@ -120,7 +120,10 @@ router.get("/", async (req, res) => {
       qualityTier: req.query.quality_tier as string | undefined,
       sort: req.query.sort as string | undefined,
       dir: req.query.dir as string | undefined,
-    }));
+    };
+    const { ids, hasMore } = await runRead("selectAlbums", input);
+    const items = await readInParts(ids, (ids) => runRead("readAlbums", ids, input.libraryFilter));
+    res.json({ items, limit: input.limit, offset: input.offset, hasMore });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

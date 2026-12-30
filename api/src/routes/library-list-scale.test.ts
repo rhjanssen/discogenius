@@ -11,7 +11,7 @@ process.env.SQLITE_WRITE_HOLD_BUDGET_MULTIPLIER ??= "20";
 const { db, dbModule } = await openActiveSchemaDb();
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
-const { listTracks } = await import("../services/music/track-query-service.js");
+const { listTracks } = await import("../test-support/library-lists.js");
 
 const SORTS = ["popularity", "releaseDate", "name", "scannedAt"] as const;
 const DEEP_OFFSET = 120_000;

@@ -1,3 +1,4 @@
+import { PAGE_TIMEOUT_MS } from "@/utils/pageTimeout";
 import { useQuery } from "@tanstack/react-query";
 import { api, retryOnceUnlessNotFound } from "@/services/api";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
@@ -29,7 +30,7 @@ export function useArtistPage(artistId: string | undefined) {
             return api.getArtistPage(artistId, {
                 section: "identity",
                 signal,
-                timeoutMs: 15_000,
+                timeoutMs: PAGE_TIMEOUT_MS,
             });
         },
         enabled: Boolean(artistId),
@@ -43,7 +44,7 @@ export function useArtistPage(artistId: string | undefined) {
         queryFn: async ({ signal }) => api.getArtistPage(artistId!, {
             section: "albums",
             signal,
-            timeoutMs: 20_000,
+            timeoutMs: PAGE_TIMEOUT_MS,
         }),
         enabled: Boolean(artistId) && summaryQuery.isSuccess,
         refetchOnWindowFocus: false,
@@ -60,7 +61,7 @@ export function useArtistPage(artistId: string | undefined) {
         queryFn: async ({ signal }) => api.getArtistPage(artistId!, {
             section: "tracks",
             signal,
-            timeoutMs: 20_000,
+            timeoutMs: PAGE_TIMEOUT_MS,
         }),
         enabled: Boolean(artistId) && summaryQuery.isSuccess,
         refetchOnWindowFocus: false,
@@ -73,7 +74,7 @@ export function useArtistPage(artistId: string | undefined) {
         queryFn: async ({ signal }) => api.getArtistPage(artistId!, {
             section: "videos",
             signal,
-            timeoutMs: 20_000,
+            timeoutMs: PAGE_TIMEOUT_MS,
         }),
         enabled: Boolean(artistId) && summaryQuery.isSuccess,
         refetchOnWindowFocus: false,
@@ -89,10 +90,12 @@ export function useArtistPage(artistId: string | undefined) {
                 ...summaryQuery.data.artist,
                 ...(albumsQuery.data?.artist || {}),
             },
+            // In the order of the page. A section waits for the ones above it, or
+            // it would be pushed down while somebody is reading it.
             rows: [
-                ...(tracksQuery.data?.rows || []),
                 ...(albumsQuery.data?.rows || []),
-                ...(videosQuery.data?.rows || []),
+                ...(!albumsQuery.isLoading && tracksQuery.data?.rows || []),
+                ...(!albumsQuery.isLoading && !tracksQuery.isLoading && videosQuery.data?.rows || []),
             ],
         }
         : undefined;

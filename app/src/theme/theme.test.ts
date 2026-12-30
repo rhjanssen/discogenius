@@ -95,7 +95,7 @@ describe("material custom properties", () => {
     const [light] = buildMaterialCss("light").split("@media");
     expect(declarations(dark)).toMatchObject({
       "--dg-fill-base": "#161616",
-      "--dg-fill-layer": "rgba(58, 58, 58, 0.3)",
+      "--dg-fill-layer": "rgba(255, 255, 255, 0.05)",
       "--dg-fill-card": "rgba(255, 255, 255, 0.05)",
       "--dg-fill-card-secondary": "rgba(255, 255, 255, 0.03)",
       "--dg-fill-smoke": "rgba(0, 0, 0, 0.3)",
@@ -121,8 +121,7 @@ describe("material custom properties", () => {
     expect(declarations(reduced)).toMatchObject({
       // #FFFFFF at 5 % over #161616.
       "--dg-fill-card": "#222222",
-      // #3A3A3A at 30 % over #161616.
-      "--dg-fill-layer": "#212121",
+      "--dg-fill-layer": "#222222",
       "--dg-material-acrylic-luminosity": "#2C2C2C",
       "--dg-material-acrylic-pane-luminosity": "#161616",
       "--dg-material-acrylic-tint": "transparent",

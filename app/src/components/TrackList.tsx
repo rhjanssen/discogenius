@@ -1,11 +1,11 @@
 import { Fragment, useCallback, useMemo, useState, type MouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
   Text,
   makeStyles,
   mergeClasses,
   tokens,
-  createFocusOutlineStyle,
   typographyStyles,
 } from "@fluentui/react-components";
 import {
@@ -17,7 +17,9 @@ import {
 } from "@fluentui/react-icons";
 import { api } from "@/services/api";
 import { DataGrid, useDataGridCellStyles, type DataGridColumn } from "@/components/DataGrid";
+import { ArtistCredits } from "@/components/ui/ArtistCredits";
 import { ExplicitBadge } from "@/components/ui/ExplicitBadge";
+import { BADGE_HEIGHT_PX } from "@/components/ui/badgeSizes";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow, type ProviderQualityOffer } from "@/components/ui/ProviderQualityPill";
 import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
@@ -57,8 +59,8 @@ interface TrackListProps<T extends TrackListItem = TrackListItem> {
   showCover?: boolean;
   showArtist?: boolean;
   showAlbum?: boolean;
+  /** The quality of the file, or what the service offers while there is none. */
   showQuality?: boolean;
-  showLocalQuality?: boolean;
   showVolumeHeaders?: boolean;
   showDownloadedColumn?: boolean;
   /** Disable the sticky table header — set false for a virtualized full-page scroll container (e.g. Library). */
@@ -165,9 +167,6 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalXXS,
     minWidth: 0,
   },
-  emptyValue: {
-    color: tokens.colorNeutralForeground3,
-  },
 
   durationText: {
     color: tokens.colorNeutralForeground2,
@@ -189,30 +188,6 @@ const useStyles = makeStyles({
     width: "100%",
     justifyContent: "flex-end",
   },
-  artistContainer: {
-    color: tokens.colorNeutralForeground3,
-    fontSize: "inherit",
-  },
-  artistCreditButton: {
-    padding: 0,
-    border: 0,
-    backgroundColor: "transparent",
-    color: "inherit",
-    font: "inherit",
-    fontSize: "inherit",
-    lineHeight: "inherit",
-    cursor: "pointer",
-    borderRadius: tokens.borderRadiusSmall,
-    ...createFocusOutlineStyle(),
-    "&:hover": {
-      opacity: 0.8,
-    },
-  },
-  artistJoinPhrase: {
-    color: tokens.colorNeutralForeground3,
-    marginRight: tokens.spacingHorizontalXXS,
-    marginLeft: tokens.spacingHorizontalXXS,
-  },
 });
 
 const getAlbumTitle = (track: TrackListItem, fallback?: string | null) =>
@@ -222,11 +197,11 @@ const getAlbumArtworkUrl = (track: TrackListItem) =>
 const getDisplayTitle = (track: TrackListItem) =>
   track.title;
 /**
- * Provider column = acquisition-plan sources only.
+ * What the services offer: acquisition-plan sources only.
  *
  * Manual imports and plan holes (file on disk, no provider track) must render
  * nothing here — never a hollow provider mark + quality chip invented from
- * local file tags. File quality belongs in the Local Files column.
+ * local file tags.
  */
 const getRemoteProviderQualityOffers = (track: TrackListItem): ProviderQualityOffer[] => {
   const bySlot = new Map<string, ProviderQualityOffer>();
@@ -369,18 +344,19 @@ function FileQualities({ files, tags }: { files: TrackFiles; tags: string[] }) {
         key={quality}
         style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
       >
+        {file?.source_provider && isProviderMarkSupported(file.source_provider) ? (
+          <AppTooltip content={`Source: ${sourceLabel}`} relationship="label">
+            <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: BADGE_HEIGHT_PX.small }}>
+              <ProviderMark provider={file.source_provider} size={14} />
+            </span>
+          </AppTooltip>
+        ) : null}
         <QualityBadge
           quality={quality}
           size="small"
           tooltip={localFileQualityTooltip(file)}
         />
-        {file?.source_provider && isProviderMarkSupported(file.source_provider) ? (
-          <AppTooltip content={`Source: ${sourceLabel}`} relationship="label">
-            <span style={{ display: "inline-flex", alignItems: "center" }}>
-              <ProviderMark provider={file.source_provider} size={14} />
-            </span>
-          </AppTooltip>
-        ) : sourceLabel && file?.source_provider === "external" ? (
+        {sourceLabel && file?.source_provider === "external" ? (
           <Text size={100} style={{ opacity: 0.75 }}>
             External
           </Text>
@@ -394,10 +370,9 @@ const TrackList = <T extends TrackListItem>({
   tracks,
   numbering = "track",
   showCover = false,
-  showArtist = false,
+  showArtist: wantsArtist = false,
   showAlbum = false,
   showQuality = true,
-  showLocalQuality = false,
   showVolumeHeaders = false,
   showDownloadedColumn = false,
   disableStickyHeader = true,
@@ -417,7 +392,19 @@ const TrackList = <T extends TrackListItem>({
   const dgCell = useDataGridCellStyles();
   const navigate = useNavigate();
   const { playingTrackId, toggle: togglePlayback } = usePlayer();
+  // On the page of an artist the column only tells something when others play too.
+  const showArtist = wantsArtist && (!contextArtistName || tracks.some((track) => (
+    track.artist_credits?.some((credit) => credit.name !== contextArtistName)
+      ?? Boolean(track.artist_name && track.artist_name !== contextArtistName)
+  )));
   const [infoTrack, setInfoTrack] = useState<T | null>(null);
+  // Library lists leave out what a service offers for a song that is already here.
+  const infoOffers = useQuery({
+    queryKey: ["track", infoTrack?.id],
+    queryFn: () => api.getTrack(infoTrack!.id) as Promise<TrackListItem>,
+    enabled: infoTrack != null && isDownloadedTrack(infoTrack) && !infoTrack.remoteOffers?.length,
+    retry: false,
+  }).data?.remoteOffers;
   const [trackFilesById, setTrackFilesById] = useState<Record<string, TrackFiles>>({});
   const [loadingTrackFileIds, setLoadingTrackFileIds] = useState<Set<string>>(new Set());
 
@@ -434,8 +421,20 @@ const TrackList = <T extends TrackListItem>({
   }, [trackFilesById]);
 
   // An empty column only takes room from the titles.
-  const showProviderColumn = showQuality && tracks.some((track) => getRemoteProviderQualityOffers(track).length > 0);
-  const showFilesColumn = showLocalQuality && tracks.some((track) => getFileQualityTags(getTrackFiles(track)).length > 0);
+  const showQualityColumn = showQuality && tracks.some((track) =>
+    getFileQualityTags(getTrackFiles(track)).length > 0 || getRemoteProviderQualityOffers(track).length > 0);
+
+  const renderQuality = useCallback((track: T, className: string) => {
+    const files = getTrackFiles(track);
+    const tags = getFileQualityTags(files);
+    if (tags.length > 0) {
+      return <div className={className} aria-label="Library file quality"><FileQualities files={files} tags={tags} /></div>;
+    }
+    const offers = getRemoteProviderQualityOffers(track);
+    return offers.length > 0
+      ? <div className={className} aria-label="Quality on the service"><ProviderQualityRow size="small" offers={offers} /></div>
+      : null;
+  }, [getTrackFiles]);
 
   const ensureTrackFiles = useCallback(async (track: T): Promise<TrackFiles> => {
     const existingFiles = getTrackFiles(track);
@@ -475,33 +474,6 @@ const TrackList = <T extends TrackListItem>({
     }
   }, [ensureTrackFiles, getTrackFiles]);
 
-  const handleArtistClick = useCallback(async (
-    artistId: string | null | undefined,
-    artistName: string,
-    event: MouseEvent,
-  ) => {
-    event.stopPropagation();
-    if (artistId) {
-      navigate(`/artist/${artistId}`);
-      return;
-    }
-
-    if (!artistName) {
-      return;
-    }
-
-    try {
-      const res = await api.search(artistName, ["artists"], 1);
-      if (res.success && res.results?.artists && res.results.artists.length > 0) {
-        navigate(`/artist/${res.results.artists[0].id}`);
-      } else {
-        navigate(`/search?q=${encodeURIComponent(artistName)}`);
-      }
-    } catch {
-      navigate(`/search?q=${encodeURIComponent(artistName)}`);
-    }
-  }, [navigate]);
-
   const handleAlbumClick = useCallback((event: MouseEvent, track: T) => {
     event.stopPropagation();
     const albumId = track.album_id ?? track.album?.id ?? null;
@@ -510,64 +482,15 @@ const TrackList = <T extends TrackListItem>({
     }
   }, [navigate]);
 
-  const renderArtistCredits = useCallback((track: T) => {
-    if (track.artist_credits && track.artist_credits.length > 0) {
-      return (
-        <span className={styles.artistContainer}>
-          {track.artist_credits.map((credit, idx) => (
-            <span key={`${credit.id}-${idx}`}>
-              <button
-                type="button"
-                className={styles.artistCreditButton}
-                onClick={(event) => {
-                  void handleArtistClick(credit.id, credit.name, event);
-                }}
-              >
-                {credit.name}
-              </button>
-              {credit.join_phrase ? (
-                <span className={styles.artistJoinPhrase}>{credit.join_phrase}</span>
-              ) : null}
-            </span>
-          ))}
-        </span>
-      );
-    }
-
-    if (track.artist_name) {
-      return (
-        <button
-          type="button"
-          className={styles.artistCreditButton}
-          onClick={(event) => {
-            void handleArtistClick(track.artist_id, track.artist_name!, event);
-          }}
-        >
-          {track.artist_name}
-        </button>
-      );
-    }
-
-    return null;
-  }, [
-    handleArtistClick,
-    styles.artistContainer,
-    styles.artistCreditButton,
-    styles.artistJoinPhrase,
-  ]);
-
   const renderTitle = useCallback((track: T) => {
     const displayAlbum = shouldShowAlbum(track, showAlbum, contextAlbumTitle)
       ? getAlbumTitle(track, contextAlbumTitle)
       : null;
-    const artistCredits = showArtist ? renderArtistCredits(track) : null;
+    const artistCredits = showArtist && (track.artist_name || track.artist_credits?.length) ? <ArtistCredits track={track} /> : null;
     const mobileMeta = [
       artistCredits,
       showAlbum ? displayAlbum : null,
     ].filter(Boolean);
-    const files = getTrackFiles(track);
-    const fileQualityTags = showLocalQuality ? getFileQualityTags(files) : [];
-    const mobileOffers = showQuality ? getRemoteProviderQualityOffers(track) : [];
     const associatedVideoId = String(track.associated_video_id || "").trim() || null;
 
     return (
@@ -606,26 +529,16 @@ const TrackList = <T extends TrackListItem>({
               ))}
             </div>
           ) : null}
-          {fileQualityTags.length > 0 ? (
-            <div className={styles.mobileQuality} aria-label="Library file quality">
-              <FileQualities files={files} tags={fileQualityTags} />
-            </div>
-          ) : mobileOffers.length > 0 ? (
-            <div className={styles.mobileQuality} aria-label="Quality on the service">
-              <ProviderQualityRow size="small" offers={mobileOffers} />
-            </div>
-          ) : null}
+          {showQuality ? renderQuality(track, styles.mobileQuality) : null}
         </div>
       </div>
     );
   }, [
     contextAlbumTitle,
-    getTrackFiles,
     onAssociatedVideoClick,
-    renderArtistCredits,
+    renderQuality,
     showAlbum,
     showArtist,
-    showLocalQuality,
     showQuality,
     styles.metaSeparator,
     styles.mobileMeta,
@@ -705,13 +618,19 @@ const TrackList = <T extends TrackListItem>({
         header: "Artist",
         width: "minmax(0, 2fr)",
         minWidth: 768,
-        render: (track) => (
-          <ArtistCell artistMbid={track.artist_credits?.[0]?.id ?? track.artist_id} name={track.artist_name}>
+        render: (track) => {
+          const credits = (
             <span className={mergeClasses(dgCell.subtitleText, styles.linkText)}>
-              {renderArtistCredits(track) || "Unknown Artist"}
+              {track.artist_name || track.artist_credits?.length ? <ArtistCredits track={track} /> : "Unknown Artist"}
             </span>
-          </ArtistCell>
-        ),
+          );
+          // On an artist or album page every row would show the same picture.
+          return contextArtistName ? credits : (
+            <ArtistCell artistMbid={track.artist_credits?.[0]?.id ?? track.artist_id} name={track.artist_name}>
+              {credits}
+            </ArtistCell>
+          );
+        },
       });
     }
 
@@ -741,48 +660,15 @@ const TrackList = <T extends TrackListItem>({
       });
     }
 
-    if (showProviderColumn) {
+    if (showQualityColumn) {
       trackColumns.push({
-        key: "availableQuality",
-        // Remote provider offers (what can be downloaded / previewed).
-        header: "Service",
+        key: "quality",
+        header: "Quality",
         width: "max-content",
         // On mobile, pills move under the title so this column can hide and
         // titles keep the horizontal room (Fluent compact list pattern).
         minWidth: 768,
-        render: (track) => {
-          const offers = getRemoteProviderQualityOffers(track);
-          if (offers.length === 0) {
-            // Manual import / plan hole: leave the cell blank (not a hollow pill).
-            return null;
-          }
-          return (
-            <div className={styles.qualityContent} aria-label="Quality on the service">
-              <ProviderQualityRow size="small" offers={offers} />
-            </div>
-          );
-        },
-      });
-    }
-
-    if (showFilesColumn) {
-      trackColumns.push({
-        key: "localQuality",
-        // On-disk library file quality (what is already imported).
-        header: "Local files",
-        width: "max-content",
-        minWidth: 768,
-        render: (track) => {
-          const trackFiles = getTrackFiles(track);
-          const fileQualityTags = getFileQualityTags(trackFiles);
-          return (
-            <div className={styles.qualityContent} aria-label="Library file quality">
-              {fileQualityTags.length > 0
-                ? <FileQualities files={trackFiles} tags={fileQualityTags} />
-                : <span className={styles.emptyValue}>—</span>}
-            </div>
-          );
-        },
+        render: (track) => renderQuality(track, styles.qualityContent),
       });
     }
 
@@ -859,6 +745,7 @@ const TrackList = <T extends TrackListItem>({
     return trackColumns;
   }, [
     contextAlbumTitle,
+    contextArtistName,
     dgCell.subtitleText,
     getTrackFiles,
     handleAlbumClick,
@@ -870,20 +757,18 @@ const TrackList = <T extends TrackListItem>({
     onToggleMonitor,
     openTrackInfo,
     playingTrackId,
-    renderArtistCredits,
+    renderQuality,
     renderTitle,
     showAlbum,
     showArtist,
     showCover,
     showDownloadedColumn,
-    showFilesColumn,
-    showProviderColumn,
+    showQualityColumn,
     showVolumeHeaders,
     styles.actionCellContent,
     styles.checkIcon,
     styles.durationText,
     styles.emptyCheck,
-    styles.emptyValue,
     styles.linkText,
     styles.qualityContent,
     playFrom,
@@ -935,7 +820,7 @@ const TrackList = <T extends TrackListItem>({
           albumTitle={getAlbumTitle(infoTrack, contextAlbumTitle) || undefined}
           trackNumber={infoTrack.track_number || undefined}
           duration={infoTrack.duration}
-          audioQuality={infoTrack.quality}
+          offers={getRemoteProviderQualityOffers(infoOffers ? { ...infoTrack, remoteOffers: infoOffers } : infoTrack)}
           files={infoTrack.files || []}
           onFilesDeleted={() => {
             setTrackFilesById((previous) => {

@@ -463,6 +463,53 @@ test("each yt-dlp download gets its own cookie file and leaves the stored one al
   assert.deepEqual(used.filter((cookiesPath) => fs.existsSync(path.dirname(cookiesPath))), []);
 });
 
+const ROLLING_LOGIN = "SID=session; SAPISID=key; LOGIN_INFO=account; SIDCC=old; PREF=mine";
+
+/** Runs one download in which YouTube answers with these cookies. */
+async function downloadWhile(change: (cookies: string) => string, meanwhile = () => {}): Promise<void> {
+  const backend = new YtDlpBackend({
+    spawnImpl: (_binary, args) => {
+      const child = new FakeYtDlpProcess();
+      const cookiesPath = args[args.indexOf("--cookies") + 1];
+      fs.writeFileSync(cookiesPath, change(fs.readFileSync(cookiesPath, "utf8")));
+      meanwhile();
+      setImmediate(() => child.emit("close", 0));
+      return child as unknown as YtDlpProcess;
+    },
+    mediaFileFinder: async () => [path.join(testConfigDir, `${TRACK_ID}.opus`)],
+  });
+  await backend.download(baseDownloadRequest(path.join(testConfigDir, "renewed-cookies")), { onProgress() {} });
+}
+
+test("cookies that YouTube renews during a download are used for the next request", async () => {
+  saveYouTubeMusicLogin(parseYouTubeMusicLogin(ROLLING_LOGIN));
+  await downloadWhile((cookies) => cookies.replace("SIDCC\told", "SIDCC\tnew").replace("PREF\tmine", "PREF\tyt-dlp"));
+
+  assert.equal(loadYouTubeMusicHeaders()?.Cookie, "SID=session; SAPISID=key; LOGIN_INFO=account; SIDCC=new; PREF=mine");
+  assert.match(fs.readFileSync(YOUTUBE_MUSIC_COOKIES_FILE, "utf8"), /\tSIDCC\tnew$/mu);
+  clearYouTubeMusicCredentials();
+});
+
+test("a download never overwrites a login pasted meanwhile, nor keeps the answer of a signed-out session", async () => {
+  saveYouTubeMusicLogin(parseYouTubeMusicLogin(ROLLING_LOGIN));
+  await downloadWhile((cookies) => cookies.replace(/^.*LOGIN_INFO.*\n/mu, "").replace("SIDCC\told", "SIDCC\tsigned-out"));
+  assert.match(loadYouTubeMusicHeaders()?.Cookie ?? "", /SIDCC=old/u);
+
+  await downloadWhile(
+    (cookies) => cookies.replace("SIDCC\told", "SIDCC\tnew"),
+    () => saveYouTubeMusicLogin(parseYouTubeMusicLogin("SID=other; SAPISID=key2; LOGIN_INFO=account2; SIDCC=fresh")),
+  );
+  assert.equal(loadYouTubeMusicHeaders()?.Cookie, "SID=other; SAPISID=key2; LOGIN_INFO=account2; SIDCC=fresh");
+
+  saveYouTubeMusicLogin(parseYouTubeMusicLogin(ROLLING_LOGIN));
+  await downloadWhile(
+    (cookies) => cookies.replace("SIDCC\told", "SIDCC\tnew"),
+    () => saveYouTubeMusicLogin(parseYouTubeMusicLogin(ROLLING_LOGIN.replace("SIDCC=old", "SIDCC=pasted"))),
+  );
+  assert.match(loadYouTubeMusicHeaders()?.Cookie ?? "", /SIDCC=pasted/u);
+  clearYouTubeMusicCredentials();
+});
+
 test("Netscape cookies reject exports without a youtube.com cookie", () => {
   const unrelated = [
     "# Netscape HTTP Cookie File",

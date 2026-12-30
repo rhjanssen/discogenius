@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { threadId } from "node:worker_threads";
 
 import { CONFIG_DIR } from "../../config/config.js";
 import { invalidateYouTubeSessionCapabilities } from "./youtube-premium-probe.js";
@@ -308,7 +309,7 @@ function findHeader(headers: Record<string, string>, name: string): string | und
 
 function atomicWrite(target: string, content: string): void {
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  const temporary = `${target}.${process.pid}.tmp`;
+  const temporary = `${target}.${process.pid}-${threadId}.tmp`;
   fs.writeFileSync(temporary, content, { encoding: "utf8", mode: 0o600 });
   fs.renameSync(temporary, target);
   try {
@@ -386,10 +387,47 @@ export function saveYouTubeMusicLogin(login: YouTubeMusicLogin): void {
   atomicWrite(YOUTUBE_MUSIC_COOKIES_FILE, login.cookies.netscape);
 }
 
+/** The .youtube.com cookies in a cookies.txt, by name. */
+function cookieValues(netscape: string): Map<string, string> {
+  return new Map(netscape.split(/\r?\n/u)
+    .map((line) => line.replace(HTTP_ONLY_PREFIX, "").split("\t"))
+    .filter((fields) => fields.length >= 7 && fields[0] === ".youtube.com")
+    .map((fields) => [fields[5]!, fields.slice(6).join("\t")]));
+}
+
+function keepRenewedCookies(storedPath: string, before: Map<string, string>, after: Map<string, string>): void {
+  // YouTube clears LOGIN_INFO when it signs a session out.
+  if (!after.has("LOGIN_INFO") || !fs.existsSync(storedPath)) return;
+  const stored = fs.readFileSync(storedPath, "utf8");
+  const current = cookieValues(stored);
+  const renewed = new Map([...after].filter(([name, value]) =>
+    // yt-dlp sets its own language and time zone in PREF.
+    name !== "PREF" && before.has(name) && before.get(name) !== value
+    // A newer value came from another run, or from a login pasted meanwhile.
+    && current.get(name) === before.get(name)));
+  if (renewed.size === 0) return;
+
+  atomicWrite(storedPath, stored.split("\n").map((line) => {
+    const fields = line.split("\t");
+    const value = renewed.get(fields[5] ?? "");
+    return value === undefined ? line : [...fields.slice(0, 6), value].join("\t");
+  }).join("\n"));
+
+  const headersPath = path.join(path.dirname(storedPath), path.basename(YOUTUBE_MUSIC_HEADERS_FILE));
+  const headers = loadYouTubeMusicHeaders(headersPath);
+  if (!headers?.Cookie) return;
+  const cookie = headers.Cookie.split(/;\s*/u).map((pair) => {
+    const name = pair.slice(0, pair.indexOf("="));
+    return renewed.has(name) ? `${name}=${renewed.get(name)}` : pair;
+  }).join("; ");
+  atomicWrite(headersPath, `${JSON.stringify({ ...headers, Cookie: cookie }, null, 2)}\n`);
+}
+
 /**
  * Run yt-dlp with its own copy of cookies.txt. yt-dlp writes the file back
  * when it exits, so two processes on the stored file can corrupt it. The copy
- * also applies host-only music.youtube.com cookies to .youtube.com.
+ * also applies host-only music.youtube.com cookies to .youtube.com. What
+ * YouTube renewed during the run is kept, as a browser would.
  */
 export async function withYouTubeMusicCookiesCopy<T>(
   work: (cookiesPath: string | null) => Promise<T>,
@@ -407,15 +445,19 @@ export async function withYouTubeMusicCookiesCopy<T>(
   try {
     const copy = path.join(directory, "cookies.txt");
     fs.writeFileSync(copy, cookies, { mode: 0o600 });
-    return await work(copy);
+    try {
+      return await work(copy);
+    } finally {
+      keepRenewedCookies(storedPath, cookieValues(cookies), cookieValues(fs.readFileSync(copy, "utf8")));
+    }
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 }
 
-export function loadYouTubeMusicHeaders(): Record<string, string> | null {
+export function loadYouTubeMusicHeaders(headersPath = YOUTUBE_MUSIC_HEADERS_FILE): Record<string, string> | null {
   try {
-    const parsed = JSON.parse(fs.readFileSync(YOUTUBE_MUSIC_HEADERS_FILE, "utf8")) as unknown;
+    const parsed = JSON.parse(fs.readFileSync(headersPath, "utf8")) as unknown;
     const headers = parseHeaders(parsed);
     return Object.keys(headers).length > 0 ? headers : null;
   } catch {

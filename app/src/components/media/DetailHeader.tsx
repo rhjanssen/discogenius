@@ -16,7 +16,7 @@ const useStyles = makeStyles({
     textAlign: "center",
     "@media (min-width: 768px)": {
       flexDirection: "row",
-      alignItems: "flex-end",
+      alignItems: "stretch",
       gap: tokens.spacingHorizontalXXL,
       textAlign: "left",
     },
@@ -32,6 +32,13 @@ const useStyles = makeStyles({
       flex: 1,
       alignItems: "flex-start",
     },
+  },
+  // The title starts at the top of the artwork and the actions end at its bottom.
+  spread: {
+    "@media (min-width: 768px)": { "& > :last-child": { marginTop: "auto" } },
+  },
+  centered: {
+    "@media (min-width: 768px)": { justifyContent: "center" },
   },
 });
 
@@ -108,12 +115,17 @@ export function DetailArtwork({ image, fallback, circle = false, onInfo, infoLab
 }
 
 /** Artwork beside the title, facts and actions of an artist or album. */
-export function DetailHeader({ artwork, children }: { artwork: ReactNode; children: ReactNode }) {
+export function DetailHeader({ artwork, centered = false, children }: {
+  artwork: ReactNode;
+  /** Beside the middle of the artwork, as suits a round portrait. */
+  centered?: boolean;
+  children: ReactNode;
+}) {
   const styles = useStyles();
   return (
     <div className={styles.root}>
       {artwork}
-      <div className={styles.info}>{children}</div>
+      <div className={mergeClasses(styles.info, centered ? styles.centered : styles.spread)}>{children}</div>
     </div>
   );
 }

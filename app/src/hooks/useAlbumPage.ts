@@ -1,3 +1,4 @@
+import { PAGE_TIMEOUT_MS } from "@/utils/pageTimeout";
 import { useQuery } from '@tanstack/react-query';
 import type { Album } from '@/hooks/useLibrary';
 import { api, retryOnceUnlessNotFound } from '@/services/api';
@@ -61,7 +62,7 @@ export function useAlbumPage(albumId: string | undefined) {
 
             const response = await api.getAlbumPage(albumId, {
                 signal,
-                timeoutMs: 15_000,
+                timeoutMs: PAGE_TIMEOUT_MS,
             });
 
             const artistImage = response.artistPicture ?? response.artistCoverImageUrl ?? null;
@@ -91,7 +92,7 @@ export function useAlbumPage(albumId: string | undefined) {
             }
             return api.getAlbumLibraryAvailability(albumId, {
                 signal,
-                timeoutMs: 15_000,
+                timeoutMs: PAGE_TIMEOUT_MS,
             });
         },
         enabled: !!albumId,

@@ -285,6 +285,20 @@ test("GET tracks filters selected offers and keeps remote quality separate from 
   assert.equal(selected.body.items[0].preview_provider_track_id, "tidal-track");
   assert.equal(selected.body.items[0].files[0].quality, "LOSSLESS");
 
+  // An audio file in the library: the list describes that file, the track itself still tells what the service offers.
+  db.prepare("UPDATE TrackFiles SET file_class = 'audio', provider_item_id = (SELECT id FROM ProviderItems WHERE entity_type = 'track' AND provider_id = 'tidal-track')").run();
+  db.prepare("UPDATE ProviderItems SET explicit = 1 WHERE entity_type = 'track' AND provider_id = 'tidal-track'").run();
+  const downloaded = createMockResponse();
+  await getRouteHandler("/", "get")({ query: { limit: "10", offset: "0" } }, downloaded);
+  assert.equal(downloaded.body.items[0].is_downloaded, true);
+  assert.equal(downloaded.body.items[0].quality, "LOSSLESS");
+  assert.deepEqual(downloaded.body.items[0].qualityTags, ["LOSSLESS"]);
+  assert.equal(downloaded.body.items[0].explicit, true);
+  assert.deepEqual(downloaded.body.items[0].remoteOffers, []);
+  const detail = createMockResponse();
+  await getRouteHandler("/:trackId", "get")({ params: { trackId: downloaded.body.items[0].id } }, detail);
+  assert.equal(detail.body.remoteOffers[0].quality, "HIRES_LOSSLESS");
+
   const wrongProvider = createMockResponse();
   await getRouteHandler("/", "get")({
     query: { provider: "apple-music", limit: "10", offset: "0" },

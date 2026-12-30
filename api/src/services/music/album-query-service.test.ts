@@ -10,12 +10,12 @@ process.env.DB_PATH = path.join(tempDir, "discogenius.test.db");
 process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 
 let dbModule: typeof import("../../database.js");
-let albumQueryModule: typeof import("./album-query-service.js");
+let lists: typeof import("../../test-support/library-lists.js");
 
 before(async () => {
   dbModule = await import("../../database.js");
   dbModule.initDatabase();
-  albumQueryModule = await import("./album-query-service.js");
+  lists = await import("../../test-support/library-lists.js");
 });
 
 beforeEach(() => {
@@ -324,7 +324,7 @@ test("spatial album quality surfaces DOLBY_ATMOS from variant spatial_format", a
     spatialQuality: "DOLBY_ATMOS",
   });
 
-  const result = albumQueryModule.AlbumQueryService.listAlbums({
+  const result = lists.listAlbums({
     limit: 20,
     offset: 0,
   });
@@ -344,7 +344,7 @@ test("album list carries selected provider permalinks through the indexed detail
     spatialQuality: "DOLBY_ATMOS",
   });
 
-  const result = albumQueryModule.AlbumQueryService.listAlbums({
+  const result = lists.listAlbums({
     limit: 20,
     offset: 0,
   });
@@ -366,7 +366,7 @@ test("album list stays populated when ArtistReleaseGroupCuration is empty", () =
   });
   dbModule.db.prepare("DELETE FROM ArtistReleaseGroupCuration").run();
 
-  const result = albumQueryModule.AlbumQueryService.listAlbums({
+  const result = lists.listAlbums({
     limit: 20,
     offset: 0,
   });
@@ -393,7 +393,7 @@ test("provider and quality filters must be satisfied by the same selected librar
     spatialQuality: "DOLBY_ATMOS",
   });
 
-  const result = albumQueryModule.AlbumQueryService.listAlbums({
+  const result = lists.listAlbums({
     limit: 20,
     offset: 0,
     provider: "apple-music",
@@ -419,7 +419,7 @@ test("album list pages from catalog so unmonitored albums of stored artists are 
     VALUES ('unmonitored-visible', 'artist-mbid', 'Unmonitored Visible', 'Album', '2020-01-01')
   `).run();
 
-  const monitored = albumQueryModule.AlbumQueryService.listAlbums({
+  const monitored = lists.listAlbums({
     limit: 20,
     offset: 0,
     monitored: true,
@@ -427,7 +427,7 @@ test("album list pages from catalog so unmonitored albums of stored artists are 
   assert.equal(monitored.items.some((album) => album.id === "monitored-visible"), true);
   assert.equal(monitored.items.some((album) => album.id === "unmonitored-visible"), false);
 
-  const unmonitored = albumQueryModule.AlbumQueryService.listAlbums({
+  const unmonitored = lists.listAlbums({
     limit: 20,
     offset: 0,
     monitored: false,
@@ -436,7 +436,7 @@ test("album list pages from catalog so unmonitored albums of stored artists are 
   assert.equal(unmonitored.items.some((album) => album.id === "monitored-visible"), false);
   assert.equal(unmonitored.items.find((album) => album.id === "unmonitored-visible")?.is_monitored, false);
 
-  const all = albumQueryModule.AlbumQueryService.listAlbums({
+  const all = lists.listAlbums({
     limit: 20,
     offset: 0,
   });
@@ -458,16 +458,16 @@ test("album substring search preserves title, artist, punctuation, short terms a
       JOIN ArtistMetadata artist ON artist.mbid = album.artist_mbid
       WHERE album.title LIKE ? OR artist.name LIKE ? ORDER BY album.mbid`)
       .all(`%${search}%`, `%${search}%`) as Array<{ mbid: string }>;
-    const actual = albumQueryModule.AlbumQueryService.listAlbums({ search, limit: 20, offset: 0 });
+    const actual = lists.listAlbums({ search, limit: 20, offset: 0 });
     assert.deepEqual(actual.items.map(album => album.id).sort(), expected.map(album => album.mbid), search);
   }
-  const page = albumQueryModule.AlbumQueryService.listAlbums({ search: 'lood', limit: 1, offset: 1 });
+  const page = lists.listAlbums({ search: 'lood', limit: 1, offset: 1 });
   assert.equal(page.items.length, 1);
   assert.equal(page.hasMore, false);
   db.prepare("UPDATE Albums SET title = 'Changed' WHERE mbid = 'bad-blood'").run();
-  assert.equal(albumQueryModule.AlbumQueryService.listAlbums({ search: 'lood', limit: 20, offset: 0 }).items.length, 1);
+  assert.equal(lists.listAlbums({ search: 'lood', limit: 20, offset: 0 }).items.length, 1);
   db.prepare("DELETE FROM Albums WHERE mbid = 'blood-live'").run();
-  assert.equal(albumQueryModule.AlbumQueryService.listAlbums({ search: 'lood', limit: 20, offset: 0 }).items.length, 0);
+  assert.equal(lists.listAlbums({ search: 'lood', limit: 20, offset: 0 }).items.length, 0);
 });
 
 test("the downloaded filter wants a file for every track in every audio library", () => {
@@ -491,7 +491,7 @@ test("the downloaded filter wants a file for every track in every audio library"
   assert.equal(addFiles.run("one-library", "%Nonspatial").changes, 1);
 
   const list = (input: { downloaded: boolean; monitored?: boolean; libraryFilter?: "stereo" | "spatial" }) =>
-    albumQueryModule.AlbumQueryService.listAlbums({ limit: 10, offset: 0, ...input }).items.map((album) => album.id).sort();
+    lists.listAlbums({ limit: 10, offset: 0, ...input }).items.map((album) => album.id).sort();
   for (const monitored of [true, undefined]) {
     assert.deepEqual(list({ monitored, downloaded: true }), ["complete"]);
     assert.deepEqual(list({ monitored, downloaded: false }), ["no-files", "one-library"]);

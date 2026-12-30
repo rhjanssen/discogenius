@@ -91,7 +91,7 @@ test("startup grace does not hold Apple while the sidecar is still binding", asy
 
   const later = await getWrapperLoginStatus({
     checkPort: async () => false,
-    now: Date.now() + 60_000,
+    now: Date.now() + 120_000,
   });
   assert.equal(later.status, "failed");
   assert.equal(authState.providerNeedsReauth("apple-music"), true);

@@ -716,7 +716,7 @@ export class DownloadWaitQueue {
           ...result.command.body.downloadState,
           state: "completed",
           progress: 100,
-          statusMessage: "Already imported; files verified",
+          statusMessage: "Everything on offer is already imported; files verified",
         },
       }, `verified-wait:${current.id}`, current.priority, current.trigger);
       if (!commandId || !CommandQueueManager.complete(commandId)) {
@@ -913,7 +913,7 @@ export class DownloadWaitQueue {
         db.transaction(() => {
           const commandId = CommandQueueManager.push(command.name, {
             ...command.body, downloadState: { ...command.body.downloadState, state:'completed',
-              progress:100,statusMessage:'Already imported; files verified' },
+              progress:100,statusMessage:'Everything on offer is already imported; files verified' },
           }, `verified-wait:${wait.id}`, wait.priority, wait.trigger);
           if (!commandId || !CommandQueueManager.complete(commandId)) throw new Error('Could not record verified acquisition completion');
           db.prepare('DELETE FROM DownloadQueue WHERE id=? AND command_id IS NULL').run(wait.id);

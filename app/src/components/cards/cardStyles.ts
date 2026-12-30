@@ -13,6 +13,7 @@ export const useCardStyles = makeStyles({
         position: "relative",
         display: "flex",
         flexDirection: "column",
+        boxSizing: "border-box",
         height: "100%",
         // WinUI card: translucent so the base tint (neutral or UltraBlur) shows.
         backgroundColor: materialTokens.fillCard,

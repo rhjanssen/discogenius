@@ -29,7 +29,7 @@ const HEAVY_READS: ReadonlySet<ReadName> = new Set([
   "editionReleaseGroups",
 ]);
 /** These look at every file of a library or an artist, which takes minutes on a hard disk. */
-const LONG_READS: ReadonlySet<ReadName> = new Set(["unmonitoredFiles", "renameActions"]);
+const LONG_READS: ReadonlySet<ReadName> = new Set(["unmonitoredFiles", "creditedAlbums", "renameActions"]);
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void };
 type ReadWorker = { thread: Worker; pending: Map<number, Pending> };
@@ -127,6 +127,17 @@ export async function runRead<Name extends ReadName>(
     return (READ_QUERIES[name] as (...values: unknown[]) => any)(...args);
   }
   return dispatchOnce(name, args) as Promise<Awaited<ReturnType<ReadQueries[Name]>>>;
+}
+
+/**
+ * Reads the details of a page in one part per page thread. On a hard disk most
+ * of the time goes to waiting, and three threads wait at once: a page that was
+ * not in memory took 30 s in one piece and 8 s in three.
+ */
+export async function readInParts<Item>(ids: number[], read: (ids: number[]) => Promise<Item[]>): Promise<Item[]> {
+  const size = Math.max(1, Math.ceil(ids.length / PAGE_THREADS));
+  const parts = Array.from({ length: Math.ceil(ids.length / size) }, (_, part) => ids.slice(part * size, (part + 1) * size));
+  return (await Promise.all(parts.map(read))).flat();
 }
 
 export function startReadWorkers(): void {

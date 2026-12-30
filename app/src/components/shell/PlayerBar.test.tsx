@@ -326,33 +326,4 @@ describe("PlayerBar volume control and keyboard shortcuts", () => {
     expect(props.onNext).not.toHaveBeenCalled();
     expect(props.onPrevious).not.toHaveBeenCalled();
   });
-
-  it("shares VolumeControl between FullPlayer and PlayerBar with synchronized mute and volume state", async () => {
-    localStorage.setItem("discogenius-volume", "0.75");
-    const { container } = renderPlayerBar();
-    const player = screen.getByRole("region", { name: "Player" });
-    const audio = container.querySelector("audio")!;
-
-    fireEvent.click(within(player).getByRole("button", { name: "Open player" }));
-    const full = await screen.findByRole("dialog", { name: "Now playing" });
-
-    const fullMute = within(full).getByRole("button", { hidden: true, name: "Mute" });
-    const fullSlider = within(full).getByRole("slider", { hidden: true, name: "Volume" }) as HTMLInputElement;
-    expect(fullMute).toHaveAttribute("aria-pressed", "false");
-    expect(fullSlider.value).toBe("75");
-
-    fireEvent.click(fullMute);
-
-    expect(audio.volume).toBe(0);
-    expect(fullSlider.value).toBe("0");
-    expect(within(full).getByRole("button", { hidden: true, name: "Mute" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(player).getByRole("button", { hidden: true, name: "Mute" })).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(within(full).getByRole("button", { hidden: true, name: "Mute" }));
-
-    expect(audio.volume).toBeCloseTo(0.75, 5);
-    expect(fullSlider.value).toBe("75");
-    expect(within(full).getByRole("button", { hidden: true, name: "Mute" })).toHaveAttribute("aria-pressed", "false");
-    expect(within(player).getByRole("button", { hidden: true, name: "Mute" })).toHaveAttribute("aria-pressed", "false");
-  });
 });

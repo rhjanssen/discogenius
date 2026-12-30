@@ -30,6 +30,10 @@ Status: pending | in progress | decided | revisit
 - pending: split `Auth.tsx` in two. Connecting or renewing a service in Settings becomes a dialog on the
   settings page, as the *arr apps do it (`.ref_sonarr/frontend/src/Settings/DownloadClients`). The full-screen
   page stays for the first run, with the other first choices (folders, quality, release types) as steps.
+- pending: settings as one whole. Desktop: one page that scrolls through every category, with the category list
+  beside it following along, and short groups next to each other where they fit. Phone: the list of categories
+  first, then one at a time. Media servers show their own logo, as the services do. Compare `.ref_sonarr`,
+  `.ref_jellyfin` and `.ref_aurral`, and the two-column settings page that the readme recording of 2.65 shows.
 - pending: medley / multi-recording video UX (one video of several tracks).
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
 - pending: SoundCloud permalink / Auth / diagnostics polish. DRM decrypt stays rejected.

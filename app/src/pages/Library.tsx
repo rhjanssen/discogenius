@@ -1197,7 +1197,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
   const renderLoadingContent = () => {
     if (selectedTab === "tracks" || viewMode === "list") return <PageLoading />;
     if (selectedTab === "videos") return <VideoGrid videos={[]} loading />;
-    return <CardGridSkeleton cards={12} />;
+    return <CardGridSkeleton />;
   };
 
   const isFiltered = libraryFilter !== "all" || Boolean(albumProviderFilter) || Boolean(albumQualityTierFilter)
@@ -1643,7 +1643,6 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
                   showCover
                   showArtist
                   showAlbum
-                  showLocalQuality
                   disableStickyHeader={false}
                   virtualized
                   onDownloadTrack={handleDownloadTrack}

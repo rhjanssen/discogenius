@@ -158,6 +158,9 @@ living design/operator docs and `docs/TASKS.md` is the backlog.
   connection's whole cache after any commit by another connection, and this app
   writes all day. Measured with 1 GB: 2 disk reads for a repeated query, 61,523
   after one insert elsewhere. Read fewer pages instead.
+- Look up catalogue rows by our own integer id (`album_edition_id`, `release_group_id`), not by MBID.
+  An MBID index is random, so every value is a disk seek; rows of one album have neighbouring ids.
+  Same tracks of Queen: 2,119 disk blocks by `release_mbid`, 163 by `album_edition_id`.
 - SQLite takes `col IS NULL` for a narrow filter. Leave the NULLs out of an index
   on a column that is mostly NULL, or it reads the whole table through it.
 - No `fs.*Sync` in a request handler. One lookup on a busy disk is 100 ms, and it stops the app for everybody. Measured with 48 covers: 6-9 s blocked, 1-2 s with `fs/promises` and `UV_THREADPOOL_SIZE=16`.

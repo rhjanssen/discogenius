@@ -1,10 +1,11 @@
+import { creditedAlbums } from "../music/credited-scope.js";
 import { listLibraryMixes, readLibraryMix } from "../music/library-mixes.js";
 import { listMissingEditions } from "../music/missing-editions-service.js";
 import { readLibraryStats } from "../music/library-stats-reader.js";
 import { AlbumQueryService } from "../music/album-query-service.js";
 import { ArtistQueryService } from "../music/artist-query-service.js";
 import { readStaleReleases } from "../music/matcher-replay-service.js";
-import { listTracks } from "../music/track-query-service.js";
+import { readTracks, selectTrackPage } from "../music/track-query-service.js";
 import { listVideos } from "../music/video-query-service.js";
 import { resolveRemoteSearchLocalStatus, runLocalSearch } from "../music/search-query-service.js";
 import { DownloadQueueQueryService } from "../download/download-queue-query-service.js";
@@ -31,9 +32,11 @@ export const READ_QUERIES = {
   missingEditions: listMissingEditions,
   artists: ArtistQueryService.listArtists.bind(ArtistQueryService),
   artistPage: ArtistQueryService.getArtistPage.bind(ArtistQueryService),
-  albums: AlbumQueryService.listAlbums.bind(AlbumQueryService),
+  selectAlbums: AlbumQueryService.selectAlbumPage.bind(AlbumQueryService),
+  readAlbums: AlbumQueryService.readAlbums.bind(AlbumQueryService),
   albumPage: AlbumQueryService.getAlbumPage.bind(AlbumQueryService),
-  tracks: listTracks,
+  selectTracks: selectTrackPage,
+  readTracks,
   videos: listVideos,
   localSearch: runLocalSearch,
   remoteSearchLocalStatus: resolveRemoteSearchLocalStatus,
@@ -75,6 +78,7 @@ export const READ_QUERIES = {
   editionReleaseGroups,
   renameActions: RenameTrackFileService.getRenameActions.bind(RenameTrackFileService),
   unmonitoredFiles: () => previewUnmonitoredFiles(),
+  creditedAlbums: () => creditedAlbums(db),
   unmatchedArtists: () => ({
     unmatchedArtistTotal: ProviderArtistIdentityService.countUnmatched(),
     unmatchedArtists: ProviderArtistIdentityService.listUnmatched({ limit: 50, offset: 0 }),

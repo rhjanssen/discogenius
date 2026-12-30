@@ -15,7 +15,6 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground2,
     whiteSpace: "nowrap",
     textAlign: "center",
-    lineHeight: tokens.lineHeightBase100,
   },
 });
 
@@ -44,7 +43,7 @@ export function CompletionProgressPill({
 
   return (
     <div className={mergeClasses(styles.root, className)} title={accessibleTitle}>
-      <Text size={100} className={styles.label}>
+      <Text size={200} className={styles.label}>
         {normalizedValue} / {normalizedTotal}
       </Text>
       <ProgressBar

@@ -697,11 +697,9 @@ mutating the files during live acceptance. Metadata parsing is not a complete PC
 decode or an identity fingerprint, so this is acquisition admission evidence, not
 proof that the whole library passed audio/tag/artwork acceptance.
 
-Verified explicit-track requests or complete whole-edition offers can retire their
-exact waiting row with completed history and Already imported; files verified.
-Whole-edition completion requires real assignment count, persisted target count
-and current canonical track count to agree. Cached coverage alone cannot authorize
-it. Partial offers remain queued for refreshed track information. Missing, unreadable
+A request leaves the queue with completed history once every track on offer is
+imported and its file verified. Tracks that no service offers stay wanted, and
+"Download missing" queues the edition again when a plan has one of them. Missing, unreadable
 or lower-quality files are eligible for download rather than inferred completion.
 This does not delete library files or bypass strict cleanup inventory witnesses.
 
@@ -709,7 +707,7 @@ Focused checks use real 16-bit and 24-bit WAV files, corrupt/missing files,
 duration mismatch, out-of-root paths, file writer admission, changed catalogue facts,
 verified completion, incomplete coverage and worker pause/request/backpressure
 rechecks. Actual app testing resumes only an isolated fixture queue: the explicit
-track request completes, the incomplete whole-edition request remains pending, and
+track request completes, and
 the 390px view shows the green history check and the remaining dependency reason.
 The fixture intentionally has no cover source. Live remains healthy 2.21.0 with
 downloads paused; scan 15759 still lacks the candidate's filesystem witnesses.

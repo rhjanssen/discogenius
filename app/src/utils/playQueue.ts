@@ -17,7 +17,8 @@ export function buildPlayQueue(
     .filter((track) => track.id === startId || isInLibrary(track))
     .map((track) => ({
       ...track,
-      artist_name: track.artist_name || context.artistName,
+      artist_name: track.artist_credits?.map(({ name, join_phrase }) => name + join_phrase).join("")
+        || track.artist_name || context.artistName,
       album_title: track.album?.title || track.album_title || context.albumTitle,
       cover_url: track.cover_url || track.album_cover || track.album?.cover_id || context.coverUrl,
     }));

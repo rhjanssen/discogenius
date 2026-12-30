@@ -33,16 +33,19 @@ export function CreditedAlbumsSetting({ value, onChange }: {
 }) {
     const [asked, setAsked] = useState<CreditedScope>(value);
     const [open, setOpen] = useState(false);
-    const { data: albums, isFetching, isError, refetch } = useQuery({ queryKey: ["creditedAlbums"], queryFn: () => api.getCreditedAlbums() });
+    // Counts the whole library: only for the question, and again each time, as curation goes on meanwhile.
+    const { data: albums, isFetching, isError, refetch } = useQuery({
+        queryKey: ["creditedAlbums"],
+        queryFn: () => api.getCreditedAlbums(),
+        enabled: false,
+    });
     const monitoring = useQuery({ queryKey: ["monitoringConfig"], queryFn: async () => (await api.getMonitoringStatus()).config });
-    const now = (part: { albums: number } | undefined) => (part?.albums ? ` You have ${count(part.albums, "album")} because of this.` : "");
     const effect = albums && !isFetching ? leaving(albums, asked) : null;
 
     const choose = (next: CreditedScope) => {
         if (CREDITED_SCOPE_VALUES.indexOf(next) > CREDITED_SCOPE_VALUES.indexOf(value)) return onChange(next);
         setAsked(next);
         setOpen(true);
-        // Curation may have added albums since this page opened.
         void refetch();
     };
 
@@ -58,12 +61,12 @@ export function CreditedAlbumsSetting({ value, onChange }: {
                         {
                             value: "release_credit",
                             label: "Also albums they share",
-                            description: `Albums they made together with another artist, who is named first.${now(albums?.shared)}`,
+                            description: "Albums they made together with another artist, who is named first.",
                         },
                         {
                             value: "release_and_track_credit",
                             label: "Also albums by others they appear on",
-                            description: `One song with them brings in the whole album, such as a guest appearance or a remix. A compilation only comes for a song that is nowhere else.${now(albums?.appearsOn)}`,
+                            description: "One song with them brings in the whole album, such as a guest appearance or a remix. A compilation only comes for a song that is nowhere else.",
                         },
                     ]}
                 />
