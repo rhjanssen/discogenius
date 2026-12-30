@@ -25,6 +25,7 @@ export function CardGridSkeleton({ cards, isWide = false, layout = "grid" }: Car
 
   return (
     <Skeleton
+      appearance="translucent"
       className={mergeClasses(gridStyles[layout], !isVisible && styles.hidden)}
       aria-busy="true"
       aria-label="Loading"
