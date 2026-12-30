@@ -250,6 +250,8 @@ export interface RefreshMetadataCommand extends CommandBodyCommon {
 }
 
 export interface ApplyCurationCommand extends CommandBodyCommon {
+  /** The last artist this command finished, in id order. A restart goes on after it. */
+  curatedThrough?: string | null;
   curationFailures?: Array<{ artistId: string; artistName: string; error: string }>;
   monitoringCycle?: MonitoringPassWorkflowValue;
   providerPriorityRevision?: string;

@@ -21,7 +21,7 @@ import {
 } from "./database/schema/files.js";
 import {
   createArtistTopTrackProjectionSchema,
-  dropAlbumLibraryProjection,
+  dropUnusedTables,
   createTrackLibraryProjectionSchema,
   ensureTrackLibraryProjection,
 } from "./database/schema/projections.js";
@@ -748,7 +748,7 @@ export function ensureLibraryFileCounters(schemaDb: Database.Database): void {
 
 
 function ensureLibraryProjections(): void {
-  dropAlbumLibraryProjection(db);
+  dropUnusedTables(db);
   ensureTrackLibraryProjection(db);
 }
 

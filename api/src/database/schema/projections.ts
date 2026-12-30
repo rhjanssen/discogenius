@@ -37,12 +37,13 @@ function dropTriggers(db: Database.Database, prefix: string): void {
   for (const name of names) db.exec(`DROP TRIGGER "${name}"`);
 }
 
-/** Nothing ever read this copy of the album list. Its triggers sit on tables that stay, so they go too. */
-export function dropAlbumLibraryProjection(db: Database.Database): void {
+/** Nothing reads these. The triggers of the album list sit on tables that stay, so they go too. */
+export function dropUnusedTables(db: Database.Database): void {
   dropTriggers(db, "trg_album_library_");
   db.exec(`
     DROP TABLE IF EXISTS AlbumLibraryIndex;
     DROP TABLE IF EXISTS AlbumLibraryProjectionState;
+    DROP TABLE IF EXISTS ArtistReleaseGroupCuration;
   `);
 }
 
@@ -56,12 +57,12 @@ const MEMBER_EDITIONS_SQL = `
     ON library_album.library_id = library_edition.library_id
    AND library_album.release_group_id = edition.release_group_id`;
 
-const addTracksSql = (editionsSql: string) => `
+const addTracksSql = (editionsSql: string, only = "TRUE") => `
   INSERT OR IGNORE INTO TrackLibraryIndex (track_id, album_edition_id, popularity)
   SELECT track.id, track.album_edition_id, COALESCE(recording.popularity, 0)
   FROM Tracks track
   JOIN Recordings recording ON recording.id = track.recording_id AND recording.is_video = 0
-  WHERE track.album_edition_id IN (${editionsSql});`;
+  WHERE ${only} AND track.album_edition_id IN (${editionsSql});`;
 
 const removeTracksSql = (editionsSql: string) => `
   DELETE FROM TrackLibraryIndex
@@ -77,6 +78,11 @@ function createTrackLibraryTriggers(db: Database.Database): void {
   const groupEditions = (row: "NEW" | "OLD") =>
     `SELECT id FROM AlbumEditions WHERE release_group_id = ${row}.release_group_id`;
   const libraryEditions = "SELECT edition_id FROM LibraryEditions WHERE library_id = NEW.id";
+  // Only this track: an upsert's own conflict rule replaces OR IGNORE in the triggers
+  // it fires, so a neighbour that is in the index already would fail the upsert.
+  const addChangedTrackSql = addTracksSql(
+    members("library_edition.edition_id = NEW.album_edition_id"), "track.id = NEW.id",
+  );
   db.exec(`
     CREATE TRIGGER trg_track_library_edition_insert AFTER INSERT ON LibraryEditions
     BEGIN ${addTracksSql(members("library_edition.edition_id = NEW.edition_id"))} END;
@@ -112,13 +118,13 @@ function createTrackLibraryTriggers(db: Database.Database): void {
 
     CREATE TRIGGER trg_track_library_track_insert AFTER INSERT ON Tracks
     WHEN EXISTS (SELECT 1 FROM LibraryEditions WHERE edition_id = NEW.album_edition_id)
-    BEGIN ${addTracksSql(members("library_edition.edition_id = NEW.album_edition_id"))} END;
+    BEGIN ${addChangedTrackSql} END;
 
     CREATE TRIGGER trg_track_library_track_update AFTER UPDATE OF album_edition_id, recording_id ON Tracks
     WHEN OLD.album_edition_id IS NOT NEW.album_edition_id OR OLD.recording_id IS NOT NEW.recording_id
     BEGIN
       DELETE FROM TrackLibraryIndex WHERE track_id = NEW.id;
-      ${addTracksSql(members("library_edition.edition_id = NEW.album_edition_id"))}
+      ${addChangedTrackSql}
     END;
   `);
 }
@@ -145,12 +151,12 @@ export function createTrackLibraryProjectionSchema(db: Database.Database): void 
 export function ensureTrackLibraryProjection(db: Database.Database): void {
   const installed = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'trg_track_library_edition_insert'")
     .pluck().get() as string | undefined;
-  if (installed?.includes("is_video")) return;
+  if (installed?.includes("WHERE TRUE")) return;
   db.transaction(() => {
     dropTriggers(db, "trg_track_library_");
     if (installed) {
       // 2.32.0 also listed the videos on an album.
-      db.exec(`
+      if (!installed.includes("is_video")) db.exec(`
         DELETE FROM TrackLibraryIndex WHERE track_id IN (
           SELECT track.id FROM Recordings video CROSS JOIN Tracks track ON track.recording_id = video.id
           WHERE video.is_video = 1

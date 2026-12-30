@@ -3,6 +3,8 @@ import path from "path";
 import { db } from "../../database.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
+import { compareAudioFidelity, observedFactsFromFile, type AudioFacts } from "../providers/audio-facts.js";
+import { findAudioDamage, hasTrackLength } from "./audio-damage.js";
 import { resolveLibraryRootPath, resolveStoredLibraryPath } from "./library-paths.js";
 import { normalizeResolvedPath, resolvedPathIsInsideRoot } from "./path-utils.js";
 import { removeLibraryFile } from "./recycle-bin.js";
@@ -175,6 +177,46 @@ export function listPreviousReleaseTrackFiles(target: ReleaseTrackReplacement): 
     const retired = toRetired(row, target.newFilePath);
     return retired ? [retired] : [];
   });
+}
+
+/**
+ * The file an import would replace although it is the right song, plays, and
+ * sounds better than the new one. The file at the new path counts too: it would
+ * be overwritten.
+ */
+export async function findBetterReleaseTrackFile(
+  target: ReleaseTrackReplacement,
+  delivered: AudioFacts,
+): Promise<string | null> {
+  const rows = db.prepare(`
+    SELECT file.file_path, file.library_root, file.codec, file.bit_depth, file.sample_rate,
+      file.bitrate / 1000.0 AS bitrate, file.duration,
+      COALESCE(track.length_ms, recording.length_ms) / 1000.0 AS track_length, source.duration_ms / 1000.0 AS source_length,
+      (file.provider_item_id IS NULL OR EXISTS (
+        SELECT 1 FROM ProviderTrackMatches own
+        WHERE own.provider_track_item_id = file.provider_item_id
+          AND own.recording_id = file.recording_id AND own.match_state = 'accepted'
+      )) AS source_accepted
+    FROM TrackFiles file
+    LEFT JOIN Tracks track ON track.id = file.track_id
+    LEFT JOIN Recordings recording ON recording.id = file.recording_id
+    LEFT JOIN ProviderItems source ON source.id = file.provider_item_id
+    WHERE file.file_type = 'track' AND file.library_slot = ?
+      AND (file.track_id = ? OR file.canonical_track_mbid = (SELECT mbid FROM Tracks WHERE id = ?))
+  `).all(target.librarySlot, target.trackId, target.trackId) as Array<{
+    file_path: string; library_root: string | null; codec: string | null; bit_depth: number | null; sample_rate: number | null;
+    bitrate: number | null; duration: number | null; track_length: number | null; source_length: number | null; source_accepted: number;
+  }>;
+  for (const row of rows) {
+    if (!row.duration || compareAudioFidelity(observedFactsFromFile(row), delivered) <= 0) continue;
+    if (!hasTrackLength({
+      file: row.duration, track: row.track_length, source: row.source_length, sourceAccepted: row.source_accepted === 1,
+    })) continue;
+    const filePath = resolveStoredLibraryPath({ filePath: row.file_path, libraryRoot: row.library_root });
+    const present = await fs.promises.access(filePath).then(() => true, () => false);
+    if (present && await findAudioDamage(filePath) === null) return filePath;
+  }
+  return null;
 }
 
 export function listPreviousVideoFiles(target: VideoResourceReplacement): RetiredLibraryFile[] {

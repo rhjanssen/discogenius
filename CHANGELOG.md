@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.71.2] - 2026-12-30
+
+### Fixed
+
+- When MusicBrainz moved a song of an album in your library to another recording, or added a song, the update
+  of that edition failed and it kept its old data. The next refresh of the artist now updates it.
+- A song that lasts 5 to 10 seconds longer or shorter than MusicBrainz lists was downloaded again and again, and
+  sometimes a lossless file made way for a compressed one. The check before a download now follows the import,
+  and an import never replaces a good file by one that sounds worse.
+- When a renumbered album made songs change places, "Rename files" deleted them and downloaded them again. The songs
+  now move to their new names. Of two files of the same song it keeps the better one instead of deleting both.
+- An album put together from several releases kept labels of those other releases in its files: a year, a
+  disc name, a review or a sort name of another album. Downloads now drop what the catalogue does not fill.
+- When an album got another cover, files that were already in the library kept the old one, also after
+  "Retag library". A retag now sees that the cover changed. The first retag opens every file once.
+- Curating the whole library started again with the first artist after a restart of the app. It now goes on where it was.
+
 ## [2.71.1] - 2026-12-30
 
 ### Fixed

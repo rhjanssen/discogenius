@@ -191,6 +191,7 @@ type RetagTrackRow = {
   album_script: string | null;
   album_language: string | null;
   disc_subtitle: string | null;
+  cover_hashes: string | null;
   album_review_text: string | null;
   media_credits: string | null;
   media_mbid: string | null;
@@ -365,6 +366,24 @@ function formatCoverBytes(bytes: number): string {
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${bytes} B`;
 }
+
+/**
+ * A provider labels a download with the album it came from, which in a hybrid
+ * album is another edition. What the catalogue does not fill here is dropped.
+ */
+const PROVIDER_EDITION_TAGS: ReadonlyArray<readonly [key: string, label: string, ffmpegKey: string]> = [
+  ["album_sort", "Album Sort", "ALBUMSORT"],
+  ["album_title", "Provider Album Title", "ALBUMTITLE"],
+  ["asin", "ASIN", "ASIN"],
+  ["barcode", "Barcode", "BARCODE"],
+  ["catalog_number", "Catalog Number", "CATALOGNUMBER"],
+  ["comment", "Comment", "comment"],
+  ["compilation", "Compilation", "COMPILATION"],
+  ["contact", "Contact", "CONTACT"],
+  ["disc_subtitle", "Disc Subtitle", "DISCSUBTITLE"],
+  ["organization", "Organization", "ORGANIZATION"],
+  ["year", "Year", "YEAR"],
+];
 
 type EmbeddedCoverContext = {
   byAlbum: Map<string, Promise<string | null>>;
@@ -1745,7 +1764,7 @@ export class AudioTagService {
     return ids.filter((id) => !clean.has(id));
   }
 
-  private static retagFingerprint(config: MetadataConfig, quality: QualityConfig, tags: ManagedTag[]): string {
+  private static retagFingerprint(config: MetadataConfig, quality: QualityConfig, tags: ManagedTag[], row: RetagTrackRow): string {
     return `retag:v1:${createHash("sha256").update(JSON.stringify({
       tagStandard: TAG_STANDARD_ID,
       albumArtistMode: resolveAlbumArtistMode(config),
@@ -1756,6 +1775,7 @@ export class AudioTagService {
       cover: quality.embed_cover === true,
       coverResolution: quality.embed_cover === true ? config.album_cover_resolution : null,
       coverProfile: quality.embed_cover === true ? EMBEDDED_AUDIO_COVER_PROFILE : null,
+      coverHashes: quality.embed_cover === true ? row.cover_hashes : null,
       tags: tags.map((tag) => [tag.key, tag.targetValue]),
     })).digest("hex")}`;
   }
@@ -1772,7 +1792,7 @@ export class AudioTagService {
     const quality = getConfigSection("quality");
     const fingerprints = new Map<number, string>();
     for (const row of this.getTrackRowsByIds(ids)) {
-      fingerprints.set(row.id, this.retagFingerprint(config, quality, this.buildDesiredTags(row, config)));
+      fingerprints.set(row.id, this.retagFingerprint(config, quality, this.buildDesiredTags(row, config), row));
     }
     return fingerprints;
   }
@@ -1783,7 +1803,7 @@ export class AudioTagService {
     const quality = getConfigSection("quality");
     const matched = new Map<number, string>();
     for (const row of this.getTrackRowsByIds(ids)) {
-      const fingerprint = this.retagFingerprint(config, quality, this.buildDesiredTags(row, config));
+      const fingerprint = this.retagFingerprint(config, quality, this.buildDesiredTags(row, config), row);
       const stored = row.managed_tag_fingerprint
         ?? (row.file_hash?.startsWith("retag:v1:") ? row.file_hash : null);
       if (stored === fingerprint) matched.set(row.id, fingerprint);
@@ -1855,7 +1875,7 @@ export class AudioTagService {
   }
 
   private static retagStampMatches(row: RetagTrackRow, config: MetadataConfig, quality: QualityConfig): boolean {
-    return this.managedStampEquals(row, this.retagFingerprint(config, quality, this.buildDesiredTags(row, config)));
+    return this.managedStampEquals(row, this.retagFingerprint(config, quality, this.buildDesiredTags(row, config), row));
   }
 
   static getAffectedArtistIds(options: RetagScopeOptions & { ids?: number[] }): string[] {
@@ -2055,6 +2075,11 @@ export class AudioTagService {
           canonical_group.review_text,
           canonical_group.overview
         ) AS album_review_text,
+        (SELECT group_concat(cover.content_hash) FROM ArtworkSources cover
+          WHERE cover.cover_type = 'cover'
+            AND (cover.cover_entity, cover.entity_id) IN (
+              VALUES ('Edition', canonical_release.mbid), ('Album', canonical_group.mbid)
+            )) AS cover_hashes,
         canonical_recording.credits AS media_credits,
         COALESCE(lf.canonical_recording_mbid, canonical_recording.mbid) AS media_mbid,
         lf.acoustid_id AS media_acoustid_id,
@@ -2278,7 +2303,7 @@ export class AudioTagService {
         if (!row) return;
 
         const desiredTagsArr = this.buildDesiredTags(row, config);
-        const fingerprint = this.retagFingerprint(config, quality, desiredTagsArr);
+        const fingerprint = this.retagFingerprint(config, quality, desiredTagsArr, row);
 
         if (quality.embed_lyrics) {
           const lyrics = await resolveLyricsForRetagRow(row, item.stagedPath);
@@ -2286,7 +2311,7 @@ export class AudioTagService {
           if (lyricTag) desiredTagsArr.push(lyricTag);
         }
 
-        const removals = this.buildRowManagedTagRemovals(row, config);
+        const removals = this.buildRowManagedTagRemovals(row, config, desiredTagsArr);
         const stagedRowForEval: RetagTrackRow = {
           ...row,
           file_path: item.stagedPath,
@@ -2992,7 +3017,7 @@ export class AudioTagService {
     return removals;
   }
 
-  private static buildRowManagedTagRemovals(row: RetagTrackRow, config: MetadataConfig): ManagedTag[] {
+  private static buildRowManagedTagRemovals(row: RetagTrackRow, config: MetadataConfig, desiredTags: ManagedTag[]): ManagedTag[] {
     const removals = this.buildManagedTagRemovals(config);
     const remove = (key: string, label: string, ffmpegKey: string): void => {
       removals.push({ key, label, ffmpegKey, targetValue: "" });
@@ -3024,6 +3049,12 @@ export class AudioTagService {
     remove("album_artist_mbids", "Legacy Album Artist MBIDs", "DISCOGENIUS_ALBUMARTIST_MBIDS");
     remove("legacy_itunesadvisory", "Legacy iTunes Advisory", "ITUNESADVISORY");
     remove("legacy_release_time", "Legacy Release Time", "RELEASETIME");
+    if (row.file_provider && resolveTagPolicy(config) !== "no") {
+      const written = new Set(desiredTags.map((tag) => tag.key));
+      for (const [key, label, ffmpegKey] of PROVIDER_EDITION_TAGS) {
+        if (!written.has(key)) remove(key, label, ffmpegKey);
+      }
+    }
     // Sort tags are written only from MusicBrainz sort names; otherwise drop
     // stale provider sort tags instead of leaving them inconsistent.
     const sortNames = this.getSortNames(row, resolveAlbumArtistMode(config));
@@ -3747,7 +3778,7 @@ export class AudioTagService {
       if (lyricTag) desiredTags.push(lyricTag);
     }
 
-    const removals = options.removals ?? this.buildRowManagedTagRemovals(row, config);
+    const removals = options.removals ?? this.buildRowManagedTagRemovals(row, config, desiredTags);
     if (desiredTags.length === 0 && removals.length === 0) {
       return {
         id: row.id,
@@ -4092,7 +4123,7 @@ export class AudioTagService {
         : this.buildDesiredTags(row, config);
       const fingerprint = onlyTagKeys
         ? row.managed_tag_fingerprint
-        : this.retagFingerprint(config, quality, desiredTagsArr);
+        : this.retagFingerprint(config, quality, desiredTagsArr, row);
       if (!onlyTagKeys && !(quality.embed_lyrics && options.lyricsByFileId?.size) && fingerprint && this.managedStampEquals(row, fingerprint)) {
         result.skipped++;
         options.onProgress?.(processedCount, ids.length);
@@ -4120,7 +4151,7 @@ export class AudioTagService {
             if (lyricTag) desiredTagsArr.push(lyricTag);
           }
 
-          const removals = this.buildRowManagedTagRemovals(row, config)
+          const removals = this.buildRowManagedTagRemovals(row, config, desiredTagsArr)
             .filter((tag) => !onlyTagKeys || onlyTagKeys.has(tag.key));
           const evaluationOptions: RetagEvaluationOptions = {
             desiredTags: desiredTagsArr,

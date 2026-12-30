@@ -38,7 +38,7 @@ test("fresh database initializes the current development baseline", () => {
 
   const coreTables = [
     "ArtistMetadata", "Albums", "AlbumEditions",
-    "AlbumArtists", "ArtistReleaseGroups", "ArtistReleaseGroupCuration",
+    "AlbumArtists", "ArtistReleaseGroups",
     "Tracks", "Recordings", "ProviderItems",
     "ProviderEditionMembers", "ProviderItemCredits", "ProviderItemAudioVariants",
     "ProviderArtistMatches", "ProviderEditionMatches", "ProviderTrackMatches",
@@ -76,10 +76,11 @@ test("re-initializing an existing schema-46 database opens it without a wipe", (
   dbModule.db
     .prepare("INSERT INTO config (key, value, description) VALUES (?, ?, ?)")
     .run("baseline.open_only_probe", "kept", "sentinel for the open-only path");
-  // What 2.30 and earlier left behind.
+  // What earlier versions left behind.
   dbModule.db.exec(`
     CREATE TABLE AlbumLibraryIndex (release_group_id INTEGER PRIMARY KEY);
     CREATE TABLE AlbumLibraryProjectionState (singleton_id INTEGER PRIMARY KEY);
+    CREATE TABLE ArtistReleaseGroupCuration (release_group_id INTEGER REFERENCES Albums(id));
   `);
 
   assert.doesNotThrow(() => dbModule.initDatabase());
@@ -93,9 +94,9 @@ test("re-initializing an existing schema-46 database opens it without a wipe", (
   assert.equal(probe?.value, "kept", "Re-init must not wipe existing data");
 
   assert.deepEqual(
-    dbModule.db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'AlbumLibrary%'").all(),
+    dbModule.db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'AlbumLibrary%' OR name = 'ArtistReleaseGroupCuration'").all(),
     [],
-    "The unused album projection is dropped from an existing database",
+    "The unused tables are dropped from an existing database",
   );
 
   for (const tableName of ["TrackSearch", "CatalogSearch", "RecordingRelations", "metadata_identity_status", "AcquisitionPlanTracks"]) {
@@ -194,7 +195,6 @@ test("catalog tables expose integer foreign-key links as the authoritative join 
     ["ArtistMetadata", ["id", "mbid", "content_hash", "links", "genres", "ratings", "aliases", "old_foreign_ids", "overview", "status"]],
     ["AlbumArtists", ["release_group_id", "artist_metadata_id", "release_group_mbid", "artist_mbid"]],
     ["ArtistReleaseGroups", ["artist_metadata_id", "release_group_id", "artist_mbid", "release_group_mbid"]],
-    ["ArtistReleaseGroupCuration", ["source_artist_metadata_id", "release_group_id", "redundant_to_release_group_id", "source_artist_mbid", "release_group_mbid"]],
     ["Tracks", ["id", "album_edition_id", "recording_id", "release_mbid", "recording_mbid"]],
     ["Recordings", ["id", "mbid", "youtube_video_id", "is_video", "metadata_status"]],
     ["LibraryAlbums", ["id", "library_id", "release_group_id", "selection_mode", "locked", "reason", "curation_version", "updated_at"]],

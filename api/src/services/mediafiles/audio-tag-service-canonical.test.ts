@@ -805,3 +805,68 @@ test("applyToStagedFiles prepares oversized item.coverPath to configured resolut
     fs.rmSync(stageDir, { recursive: true, force: true });
   }
 });
+
+for (const extension of ["flac", "m4a", "mp3"]) {
+  test(`a downloaded ${extension} keeps no labels of the edition the provider took it from`, {
+    skip: spawnSync("ffmpeg", ["-version"], { windowsHide: true }).status !== 0,
+  }, async () => {
+    const stageDir = path.join(tempDir, `staged-provider-labels-${extension}`);
+    fs.mkdirSync(stageDir, { recursive: true });
+    const stagedPath = path.join(stageDir, `01 Canonical Song.${extension}`);
+    const foreign = {
+      YEAR: "2011", ALBUMSORT: "Another Album", DISCSUBTITLE: "Another Album", ASIN: "B000000000",
+      CONTACT: "http://label.example/", ORGANIZATION: "Another Label", BPM: "120",
+    };
+    const generated = spawnSync("ffmpeg", [
+      "-hide_banner", "-loglevel", "error", "-y",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "0.5",
+      ...Object.entries({ ...foreign, comment: "A review of another album" }).flatMap(([key, value]) => ["-metadata", `${key}=${value}`]),
+      stagedPath,
+    ], { windowsHide: true, encoding: "utf8" });
+    assert.equal(generated.status, 0, generated.stderr);
+    if (extension === "m4a") {
+      const { writeMediaTagsWithTagLib } = await import("./media-tag-io.js");
+      const atoms = Object.entries(foreign).map(([key, value]) => [`----:com.apple.iTunes:${key}`, value]);
+      const written = await writeMediaTagsWithTagLib(stagedPath, Object.fromEntries(atoms));
+      assert.equal(written.success, true, written.error);
+    }
+
+    const previousMetadata = configModule.getConfigSection("metadata");
+    const previousQuality = configModule.getConfigSection("quality");
+    const artistMeta = dbModule.db.prepare("SELECT id FROM ArtistMetadata WHERE mbid = ?").get("artist-mbid-1") as { id: number };
+    const apply = (provider: string | null) => audioTagServiceModule.AudioTagService.applyToStagedFiles([{
+      stagedPath, destPath: stagedPath, libraryRoot: stageDir, artistMetadataId: artistMeta.id,
+      artistMbid: "artist-mbid-1", releaseGroupMbid: "release-group-mbid-1", releaseMbid: "release-mbid-1",
+      trackMbid: "track-mbid-1", recordingMbid: "recording-mbid-1", librarySlot: "stereo",
+      provider, providerEntityType: "track", providerId: "provider-track-1",
+    }]);
+    const labels = () => {
+      const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format_tags", "-of", "json", stagedPath], { windowsHide: true, encoding: "utf8" });
+      const stored = JSON.parse(probe.stdout).format.tags as Record<string, string>;
+      return Object.fromEntries(Object.entries(stored).map(([key, value]) => [key.toUpperCase(), value]));
+    };
+    try {
+      configModule.updateConfig("metadata", { ...previousMetadata, write_audio_tags_policy: "all_files", scrub_audio_tags: false });
+      configModule.updateConfig("quality", { ...previousQuality, embed_cover: false, embed_lyrics: false });
+
+      await apply(null);
+      const own = labels();
+      assert.equal(own.ALBUMSORT ?? own.SORT_ALBUM ?? own["ALBUM-SORT"], foreign.ALBUMSORT, "a file of the user's own keeps what the user wrote");
+
+      const result = (await apply("tidal")).get(stagedPath);
+      assert.equal(result?.error, undefined);
+      const downloaded = labels();
+      for (const key of ["YEAR", "ALBUMSORT", "DISCSUBTITLE", "ASIN", "CONTACT", "ORGANIZATION"]) {
+        assert.equal(downloaded[key], undefined, key);
+      }
+      assert.equal(downloaded.TITLE, "Canonical Song");
+      assert.equal(downloaded.COMMENT, "Canonical review text");
+      assert.equal(downloaded.BPM, "120", "a fact about the recording itself stays");
+      assert.equal((await apply("tidal")).get(stagedPath)?.skipped, true);
+    } finally {
+      configModule.updateConfig("metadata", previousMetadata);
+      configModule.updateConfig("quality", previousQuality);
+      fs.rmSync(stageDir, { recursive: true, force: true });
+    }
+  });
+}

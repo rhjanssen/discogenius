@@ -1,22 +1,23 @@
 # Handoff
 
 ## State (30 December 2026)
-- `main` is 2.71.1. The live server runs 2.71.0 and goes to 2.71.1.
-- No unreleased work and no open feature branch.
+- `main` and the live server are 2.71.2.
 
 ## Verified on the live server
 - 2.67.0: list pages at a deep offset take 1-3 s instead of 5-10 s. The metadata part of an
   artist refresh takes 1-5 minutes, the matching with the services 2-5 minutes.
 - 2.69.0: the metadata part of a refresh takes 1-4 seconds, a whole artist 17 seconds to 4.5 minutes.
+- 2.71.1: curating Waylon Jennings put the 17 albums back on TIDAL that 2.71.0 had moved to Deezer. The other
+  58 of his 75 plans stayed as they were.
 - The disks are the limit: the processors wait for them about three quarters of the time, mostly
   for small random reads of the database. A pool scrub runs until about 7 January.
 
 ## Not verified yet
+- 2.71.2: 26 albums of 30 December were checked file by file (421 songs): folders, numbers and lengths were right.
+  Of three, older files carried another cover, and hybrid albums had labels of the donor album. Both are repaired
+  by the library retag, which opens every file once because the stored stamps are of the old form.
 - 2.68.0: 534 editions that MusicBrainz moved to another album move at the refresh of their artist.
 - 2.70.0: the dialog to connect a service was tested with a stubbed TIDAL login, not with real logins.
-- 2.71.1: the first curation of an artist stores its plans again, because their fingerprint changed. On a copy
-  694 of 700 albums kept their service. Curation with 2.71.0 moved some albums from TIDAL to Deezer
-  (17 of Waylon Jennings); curating again moves them back.
 - 2.71.0: the first curation of an artist asks Deezer for the quality of every matched album (2-8 seconds
   on a copy for Bastille, Bakermat, Waylon Jennings and Frank Sinatra). Waiting Deezer downloads follow
   their new plan after that curation.
@@ -25,6 +26,8 @@
 ## Live library round
 Order: refresh, curate, remove unmonitored and stray files, empty and refill the queue, rename,
 convert the remaining ALAC to FLAC, write tags, lyrics, artwork cache. Refresh and downloads are running.
+A curation of all 610 artists started on 30 December at 22:27 (command 62182). It takes about 50 seconds per artist and
+goes on where it was after a restart, from 2.71.2. It does not fill the queue: afterwards run `POST /api/v1/queue/tasks/process-monitored`.
 Before 12 January: compare the recycle bin with the library and restore what no service offers any more.
 Afterwards: start the stopped server apps, turn the periodic Plex scan on, compare Plex and Jellyfin.
 

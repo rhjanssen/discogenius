@@ -20,6 +20,7 @@ import { resolveArtistFolderForIdentityUpdate, resolveArtistFolderForImport, res
 import { parseAudioFile, deriveQuality, deriveVideoQuality, convertToMp4, embedVideoThumbnail } from "./audioUtils.js";
 import { copyFileAtomicVerified } from "./media-file-rewrite.js";
 import { describeOtherLength } from "./audio-damage.js";
+import { observedFactsFromFile } from "../providers/audio-facts.js";
 import { rejectDeliveredOffer } from "../download/offer-availability.js";
 import { computeFileSha256, LibraryFilesService, readLibraryFileStat, removeEmptyParents, resolveVideoTypeSuffix, type LibraryFileStat } from "./library-files.js";
 import { type DeletionScope } from "./library-deletion-scope.js";
@@ -39,11 +40,13 @@ import {
 import { renderAudioRelativePathForLibrary } from "./audio-library-path.js";
 import { resolveLibraryFileIdentity } from "./library-file-identity.js";
 import {
+  findBetterReleaseTrackFile,
   forgetRetiredLibraryFileRows,
   listPreviousReleaseTrackFiles,
   listPreviousVideoFiles,
   resolveReleaseTrackId,
   unlinkRetiredLibraryFiles,
+  type ReleaseTrackReplacement,
   type RetiredLibraryFile,
 } from "./release-track-replacement.js";
 import { getCanonicalTrackPosition, resolveCanonicalTrackPosition } from "../metadata/canonical-track-position.js";
@@ -1069,32 +1072,32 @@ export class OrganizerService {
    * held without nesting locks. Bytes are removed under the HDD permit;
    * the row delete stays inside the write gate.
    */
-  private static previousReleaseTrackFiles(params: {
+  private static previousReleaseTrackFiles(params: Parameters<typeof OrganizerService.releaseTrackReplacement>[0]): RetiredLibraryFile[] {
+    const target = this.releaseTrackReplacement(params);
+    return target ? listPreviousReleaseTrackFiles(target) : [];
+  }
+
+  private static releaseTrackReplacement(params: {
     trackMbid: string | null;
     releaseMbid: string | null;
     mediumPosition: number | null;
     position: number | null;
     librarySlot: string | null;
     newFilePath: string;
-  }): RetiredLibraryFile[] {
+  }): ReleaseTrackReplacement | null {
     const librarySlot = params.librarySlot === "spatial"
       ? "spatial"
       : params.librarySlot === "stereo"
         ? "stereo"
         : null;
-    if (!librarySlot) return [];
+    if (!librarySlot) return null;
     const trackId = resolveReleaseTrackId({
       trackMbid: params.trackMbid,
       releaseMbid: params.releaseMbid,
       mediumPosition: params.mediumPosition,
       position: params.position,
     });
-    if (trackId == null) return [];
-    return listPreviousReleaseTrackFiles({
-      trackId,
-      librarySlot,
-      newFilePath: params.newFilePath,
-    });
+    return trackId == null ? null : { trackId, librarySlot, newFilePath: params.newFilePath };
   }
 
   private static normalizeResolvedPath(filePath: string): string {
@@ -1811,6 +1814,21 @@ export class OrganizerService {
     if (!otherMusic) return;
     await rejectDeliveredOffer(db, { provider, entityType: "track", providerId: String(input.providerId) }, otherMusic);
     throw new Error(otherMusic);
+  }
+
+  /** The download can be older than the file: curation may have moved a better copy here since. */
+  private static async refuseLesserCopy(
+    params: Parameters<typeof OrganizerService.releaseTrackReplacement>[0],
+    metrics: Awaited<ReturnType<typeof parseAudioFile>>,
+  ): Promise<void> {
+    const target = this.releaseTrackReplacement(params);
+    const better = target && await findBetterReleaseTrackFile(target, observedFactsFromFile({
+      codec: metrics.codec,
+      bit_depth: metrics.bitDepth,
+      sample_rate: metrics.sampleRate,
+      bitrate: metrics.bitrate == null ? null : metrics.bitrate / 1000,
+    }));
+    if (better) throw new Error(`Not an upgrade: the library keeps the better ${path.basename(better)}`);
   }
 
   private static describeOrganizeTrackFailure(error: unknown, destFile: string): string {
@@ -2861,6 +2879,14 @@ export class OrganizerService {
         });
 
         await this.refuseOtherMusic({ ...canonicalIdentity, duration: metrics.duration });
+        await this.refuseLesserCopy({
+          trackMbid: canonicalIdentity.canonicalTrackMbid,
+          releaseMbid: canonicalIdentity.canonicalReleaseMbid,
+          mediumPosition: volumeNumber,
+          position: trackNumber,
+          librarySlot: canonicalIdentity.librarySlot,
+          newFilePath: destFile,
+        }, metrics);
 
         const stagedReplayGain = stagedFinalization.replayGainByPath.get(srcFile) ?? null;
         const stagedTagResult = stagedFinalization.tagResults.get(srcFile) ?? null;
@@ -3568,14 +3594,16 @@ export class OrganizerService {
       });
 
       const dest = path.join(targetRoot, artistFolder, joinCappedFileName(relativeTrackPath, ext));
-      const previousReleaseTracks = this.previousReleaseTrackFiles({
+      const replacement = {
         trackMbid: trackIdentity.canonicalTrackMbid,
         releaseMbid: trackIdentity.canonicalReleaseMbid,
         mediumPosition: volumeNumber,
         position: trackNumber,
         librarySlot: trackIdentity.librarySlot,
         newFilePath: dest,
-      });
+      };
+      await this.refuseLesserCopy(replacement, metrics);
+      const previousReleaseTracks = this.previousReleaseTrackFiles(replacement);
       const stagedFinalization = await this.finalizeStagedAudioBatch({
         downloadPath,
         targetRoot,

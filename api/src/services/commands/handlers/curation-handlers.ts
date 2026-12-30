@@ -22,12 +22,14 @@ export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, 
     const selectedCurationArtistIds = Array.isArray(job.payload.artistIds)
         ? job.payload.artistIds.map((id: any) => String(id))
         : undefined;
-    const artists = getManagedArtists({ orderByLastScanned: true, artistIds: selectedCurationArtistIds });
+    const artists = getManagedArtists({ artistIds: selectedCurationArtistIds })
+        .sort((left, right) => (String(left.id) < String(right.id) ? -1 : 1));
+    const curatedThrough = job.payload.curatedThrough ?? "";
 
-    let curated = 0;
+    const failures: NonNullable<ApplyCurationCommand["curationFailures"]> = curatedThrough ? [...job.payload.curationFailures ?? []] : [];
+    let curated = artists.filter((artist) => String(artist.id) <= curatedThrough).length - failures.length;
     let waiting = 0;
     const pendingStatsArtistIds: string[] = [];
-    const failures: NonNullable<ApplyCurationCommand["curationFailures"]> = [];
 
     for (let i = 0; i < artists.length; i++) {
         if (CommandQueueManager.stopRequested(job.id)) {
@@ -36,6 +38,7 @@ export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, 
         const artist = artists[i];
         const artistId = String(artist.id);
         const artistName = String((artist as any).name || '').trim();
+        if (artistId <= curatedThrough) continue;
 
         const progress = Math.min(90, 10 + Math.round(((i + 1) / artists.length) * 80));
         ctx.updateCommandDescription(job, {
@@ -47,9 +50,12 @@ export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, 
             await CurationService.processAll(artistId);
             curated++;
             pendingStatsArtistIds.push(artistId);
-            if (pendingStatsArtistIds.length >= 20) {
-                const batch = pendingStatsArtistIds.splice(0, pendingStatsArtistIds.length);
-                await ArtistStatisticsService.refreshAsync(batch);
+            if (pendingStatsArtistIds.length >= 10) {
+                await ArtistStatisticsService.refreshAsync(pendingStatsArtistIds.splice(0));
+                const checkpoint: Partial<ApplyCurationCommand> = { curatedThrough: artistId, curationFailures: failures };
+                await withSqliteWriteGate(() => CommandQueueManager.updateState(job.id, {
+                    workerId: job.worker_id ?? undefined, payloadPatch: checkpoint,
+                }), "curation:checkpoint");
             }
             await ctx.yieldToEventLoop();
         } catch (error: any) {
@@ -76,7 +82,7 @@ export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, 
     }
 
     const summary = `Curated ${curated} artist(s)${waiting > 0 ? `, ${waiting} waiting for a download` : ''}${failures.length > 0 ? `, ${failures.length} error(s)` : ''} (${artists.length} total)`;
-    const payloadPatch: Partial<ApplyCurationCommand> = { description: summary, curationFailures: failures };
+    const payloadPatch: Partial<ApplyCurationCommand> = { description: summary, curationFailures: failures, curatedThrough: null };
     await withSqliteWriteGate(() => CommandQueueManager.updateState(job.id, {
         workerId: job.worker_id ?? undefined, payloadPatch,
     }), "curation:outcome");

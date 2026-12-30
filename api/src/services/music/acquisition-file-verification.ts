@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import fs from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
+import { hasTrackLength } from "../mediafiles/audio-damage.js";
 import { parseAudioFile, deriveQuality } from "../mediafiles/audioUtils.js";
 import { acquireMediaFileLocks } from "../mediafiles/media-file-lock.js";
 import { resolvedPathIsInsideRoot } from "../mediafiles/path-utils.js";
@@ -15,6 +16,8 @@ type FileCandidate = {
     file_size: number | null;
     modified_at: string | null;
     length_ms: number | null;
+    own_source_ms: number | null;
+    own_source_accepted: number;
     source_quality_snapshot: string | null;
     source_bit_depth: number | null;
     source_sample_rate: number | null;
@@ -124,6 +127,10 @@ function snapshot(db: Database.Database, planId: number, trackIds: readonly numb
     const profile = new QualityProfileRepository(db).get(header.quality_profile_id);
     const rows = db.prepare(`SELECT file.id,file.track_id,file.file_path,file.recording_id,file.file_size,file.modified_at,
     COALESCE(track.length_ms,recording.length_ms) AS length_ms,assignment.source_quality_snapshot,
+    own_source.duration_ms AS own_source_ms,
+    (file.provider_item_id IS NULL OR EXISTS (SELECT 1 FROM ProviderTrackMatches own_match
+      WHERE own_match.provider_track_item_id=file.provider_item_id AND own_match.recording_id=file.recording_id
+        AND own_match.match_state='accepted')) AS own_source_accepted,
     variant.bit_depth AS source_bit_depth,variant.sample_rate AS source_sample_rate,variant.codec AS source_codec,
     variant.bitrate AS source_bitrate,variant.id AS desired_variant_id,item.id AS desired_item_id,
     item.provider AS desired_provider,item.provider_id AS desired_provider_id,
@@ -138,6 +145,7 @@ function snapshot(db: Database.Database, planId: number, trackIds: readonly numb
     JOIN ProviderItems parent ON parent.id=member.provider_edition_item_id AND parent.entity_type='release' AND parent.provider=item.provider
     JOIN TrackFiles file ON file.library_id=? AND file.album_edition_id=?
       AND file.track_id=track.id AND file.recording_id=recording.id AND file.file_class='audio'
+    LEFT JOIN ProviderItems own_source ON own_source.id=file.provider_item_id
     WHERE assignment.plan_id=? AND (variant.provider_item_id=item.id OR variant.provider_item_id=parent.id)
     ORDER BY file.id`).all(header.library_id, header.edition_id, planId) as FileCandidate[];
     const requested = new Set(trackIds);
@@ -178,7 +186,8 @@ export async function withVerifiedAcquisitionFiles<T>(db: Database.Database, pla
                 const quality = normalizedQuality(deriveQuality('', metrics));
                 if (!quality || (quality !== 'spatial' && metrics.channels > 2))
                     continue;
-                if (file.length_ms && Math.abs(metrics.duration * 1000 - file.length_ms) > Math.max(5000, file.length_ms * 0.02))
+                if (!hasTrackLength({ file: metrics.duration, track: file.length_ms && file.length_ms / 1000,
+                    source: file.own_source_ms && file.own_source_ms / 1000, sourceAccepted: file.own_source_accepted === 1 }))
                     continue;
                 const facts = JSON.parse(file.source_quality_snapshot || '{}') as {
                     quality: NormalizedAudioQuality;

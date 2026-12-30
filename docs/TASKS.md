@@ -7,7 +7,11 @@ Status: pending | in progress | decided | revisit
 
 ## Matching and catalogue
 
-- No outstanding items.
+- decide: a complete album in lossy quality goes before a lossless one that misses a song. In a copy of the live
+  library that decided 43 of 4,997 editions where another service had 75-99% lossless. A plan has one service, so the
+  alternative is a lossless album with a gap.
+- pending: YouTube Music marks some old albums as explicit (gospel of Johnny Cash). "Prefer explicit" then picks it
+  over a lossless copy: 8 of 4,997 editions.
 
 ## Manual validation (needs Robert)
 

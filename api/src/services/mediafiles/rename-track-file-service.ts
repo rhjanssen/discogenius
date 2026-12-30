@@ -111,10 +111,11 @@ function sidecarFileIdentity(file: string): string {
 // still renames extras, so this only changes what the user reviews.
 const MEDIA_RENAME_FILE_TYPES = ["track", "video"] as const;
 
-function describeDuplicateResolution(plan: DuplicateResolution, expectedPath: string): string {
-  if (plan.kind === "delete-unlinked") return `Duplicate of ${expectedPath}, which is linked to this track. Apply deletes this unlinked copy.`;
+function describeDuplicateResolution(plan: DuplicateResolution, fileId: number, expectedPath: string): string {
   if (plan.kind === "unmapped") return `Manually imported duplicate of ${expectedPath}. Apply moves it to unmapped files.`;
-  return `Two files claim ${expectedPath} and it is unclear which recording is right. Apply deletes both and the track is downloaded again.`;
+  return plan.keepId === fileId
+    ? `The library has this song twice. Apply deletes the lesser copy at ${expectedPath} and moves this file there.`
+    : `The library has this song twice. Apply deletes this copy and keeps ${expectedPath}.`;
 }
 
 export class RenameTrackFileService {
@@ -291,6 +292,9 @@ export class RenameTrackFileService {
       conflictOwnersByTable.set(tableName, ownerMap);
     }
 
+    const movesAway = new Set(evaluated
+      .filter(({ resolvedFilePath, expectedPath }) => expectedPath && !renamePathsMatch(resolvedFilePath, expectedPath))
+      .map(({ row }) => row.id));
     const results: RenamePreviewItem[] = evaluated.map(({ row, resolvedFilePath, expectedPath, reason }) => {
       const missing = false;
       const needsRename = Boolean(expectedPath) && !renamePathsMatch(resolvedFilePath, expectedPath);
@@ -306,10 +310,10 @@ export class RenameTrackFileService {
         const normalizedExpected = normalizeResolvedPath(expectedPath);
         const isCaseOnlySelf = pathsDifferOnlyByCase(resolvedFilePath, expectedPath) && sameDirectoryEntry(resolvedFilePath, expectedPath);
         const pageOccupantId = expectedOccupants.get(normalizedExpected);
-        const pageConflict = !isCaseOnlySelf && pageOccupantId != null && pageOccupantId !== row.id;
+        const pageConflict = !isCaseOnlySelf && pageOccupantId != null && pageOccupantId !== row.id && !movesAway.has(pageOccupantId);
         const dbConflict = !isCaseOnlySelf && Array.from(
           conflictOwnersByTable.get(tableName)?.get(normalizedExpected) ?? [],
-        ).some((ownerId) => ownerId !== decoded.id);
+        ).some((ownerId) => ownerId !== decoded.id && !movesAway.has(encodeSyntheticId(ownerId, tableName)));
 
         const hasCollision = pageConflict || dbConflict;
         if (hasCollision) {
@@ -320,7 +324,7 @@ export class RenameTrackFileService {
             verifyDuplicate = Boolean(occupant && audioDuplicateCandidate(decoded.id, occupant.id, resolvedFilePath, expectedPath));
             if (verifyDuplicate) conflictMessage = `Possible duplicate of ${expectedPath}. Apply verifies the audio and keeps the destination only if both files are identical audio from the same edition. Otherwise both files are preserved.`;
             duplicateResolution = planTrackPathCollision(decoded.id, expectedPath);
-            if (duplicateResolution) conflictMessage = describeDuplicateResolution(duplicateResolution, expectedPath);
+            if (duplicateResolution) conflictMessage = describeDuplicateResolution(duplicateResolution, decoded.id, expectedPath);
           }
         }
       }
@@ -493,8 +497,7 @@ export class RenameTrackFileService {
 
   /**
    * Resolve duplicate track files in scope (one file per track per library)
-   * without renaming anything else. Returns what was deleted or unmapped and
-   * which artists need their missing tracks queued again.
+   * without renaming anything else. Returns what was deleted or unmapped.
    */
   static async resolveDuplicateTrackFiles(options: RenameScopeOptions = {}): Promise<DuplicateApplyResult & { plans: DuplicateResolution[] }> {
     const plans = this.evaluateRenameRows(this.getRenameRows(options, true), { persist: false })
@@ -525,12 +528,7 @@ export class RenameTrackFileService {
 
   static async executeRenameFilesByQuery(options: RenameScopeOptions = {}): Promise<RenameApplyResult> {
     await this.syncPendingArtistAliases(options);
-    const duplicates = await this.resolveDuplicateTrackFiles(options);
-    if (duplicates.redownloadArtistIds.length > 0) {
-      const { queueDownloadMissingPass } = await import("../commands/scheduler.js");
-      const { CommandTrigger } = await import("../commands/command-trigger.js");
-      queueDownloadMissingPass({ trigger: CommandTrigger.Scheduled, artistIds: duplicates.redownloadArtistIds });
-    }
+    await this.resolveDuplicateTrackFiles(options);
     const ids = this.evaluateRenameRows(this.getRenameRows(options), { persist: false })
       .filter((item) => item.needs_rename || item.drop_duplicate)
       .map((item) => item.id);
@@ -549,8 +547,7 @@ export class RenameTrackFileService {
     // Co-move track-linked extras so a media-only selection never orphans lyrics/nfo.
     const effectiveIds = this.expandWithLinkedExtras(ids);
 
-    const rows: RenameLibraryFileRow[] = [];
-    for (const syntheticId of effectiveIds) {
+    const loadRow = (syntheticId: number): RenameLibraryFileRow | null => {
       const decoded = decodeSyntheticId(syntheticId);
       if (decoded.tableName === "TrackFiles") {
         const row = db.prepare(`
@@ -563,9 +560,7 @@ export class RenameTrackFileService {
           FROM TrackFiles
           WHERE id = ?
         `).get(decoded.id) as RenameLibraryFileRow | undefined;
-        if (row) {
-          rows.push({ ...row, id: syntheticId });
-        }
+        if (row) return { ...row, id: syntheticId };
       } else if (decoded.tableName === "MetadataFiles") {
         const row = db.prepare(`
           SELECT id AS id, artist_id AS artist_metadata_id, COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
@@ -577,9 +572,7 @@ export class RenameTrackFileService {
           FROM MetadataFiles
           WHERE id = ?
         `).get(decoded.id) as RenameLibraryFileRow | undefined;
-        if (row) {
-          rows.push({ ...row, id: syntheticId });
-        }
+        if (row) return { ...row, id: syntheticId };
       } else if (decoded.tableName === "ExtraFiles") {
         const row = db.prepare(`
           SELECT id AS id, artist_id AS artist_metadata_id, COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id, COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
@@ -590,9 +583,7 @@ export class RenameTrackFileService {
           FROM ExtraFiles
           WHERE id = ?
         `).get(decoded.id) as RenameLibraryFileRow | undefined;
-        if (row) {
-          rows.push({ ...row, id: syntheticId });
-        }
+        if (row) return { ...row, id: syntheticId };
       } else if (decoded.tableName === "LyricFiles") {
         const row = db.prepare(`
           SELECT id AS id, artist_id AS artist_metadata_id, COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id, COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
@@ -603,24 +594,69 @@ export class RenameTrackFileService {
           FROM LyricFiles
           WHERE id = ?
         `).get(decoded.id) as RenameLibraryFileRow | undefined;
-        if (row) {
-          rows.push({ ...row, id: syntheticId });
-        }
+        if (row) return { ...row, id: syntheticId };
       }
-    }
+      return null;
+    };
+    const rows = effectiveIds.map(loadRow).filter((row): row is RenameLibraryFileRow => row != null);
 
     const rowMap = new Map(rows.map((row) => [row.id, row]));
     const pathCache = createExpectedPathCache();
     preloadExpectedPathIdentities(rows, pathCache);
 
     const fileEvents: RenameFileEvent[] = [];
+    const visited = new Set<number>();
+    const storedPath = (row: RenameLibraryFileRow) => resolveStoredLibraryPath({
+      filePath: row.file_path, libraryRoot: row.library_root, relativePath: row.relative_path,
+    });
+    const ownerOf = (file: string, tableName: RenameTableName): number | null => {
+      const owner = db.prepare(`SELECT ${tableIdColumn(tableName)} AS id FROM ${tableName} WHERE file_path = ?`).get(file) as { id: number } | undefined;
+      return owner ? encodeSyntheticId(owner.id, tableName) : null;
+    };
+    /** Whether this file moves on by itself, so its place comes free. Follows a chain of songs, also when it closes. */
+    const movesOn = (id: number, chain: Set<number>): boolean => {
+      if (chain.has(id)) return true;
+      if (visited.has(id)) return false;
+      const row = rowMap.get(id) ?? loadRow(id);
+      if (!row) return false;
+      if (!rowMap.has(id)) preloadExpectedPathIdentities([row], pathCache);
+      rowMap.set(id, row);
+      const target = LibraryFilesService.computeExpectedPath(row, pathCache).expectedPath;
+      if (!target || renamePathsMatch(storedPath(row), target)) return false;
+      if (!fs.existsSync(target)) return true;
+      const next = ownerOf(target, decodeSyntheticId(id).tableName);
+      return next != null && movesOn(next, chain.add(id));
+    };
+    /** A renumbered edition: the song at this path belongs elsewhere. It waits beside it until its own turn. */
+    const stepAside = async (id: number): Promise<void> => {
+      const row = rowMap.get(id)!;
+      const { id: rowId, tableName } = decodeSyntheticId(id);
+      const from = storedPath(row);
+      const parked = path.join(path.dirname(from), `moving-${rowId}${path.extname(from)}`);
+      const intent = await FileMutationJournal.prepare(tableName, rowId, row.file_path, from, parked);
+      try {
+        await FileMutationJournal.move(intent);
+        const root = resolveLibraryRootPath(null, parked) || resolveLibraryRootPath(row.library_root, from) || path.dirname(parked);
+        const relativePath = path.relative(root, parked);
+        await commitRenameRecords([{
+          sql: `UPDATE ${tableName} SET file_path = ?, relative_path = ?, expected_path = ?, needs_rename = 1 WHERE ${tableIdColumn(tableName)} = ?`,
+          args: [parked, relativePath, LibraryFilesService.computeExpectedPath(row, pathCache).expectedPath, rowId],
+        }], [], intent);
+        Object.assign(row, { file_path: parked, relative_path: relativePath });
+      } finally {
+        try { await FileMutationJournal.recoverOne(intent); }
+        finally { FileMutationJournal.releaseLiveOwner(intent); }
+      }
+      effectiveIds.push(...this.expandWithLinkedExtras([id]).filter((next) => !effectiveIds.includes(next)));
+    };
 
     for (const id of effectiveIds) {
+      visited.add(id);
       const dbUpdates: Array<{ sql: string; args: unknown[] }> = [];
       const historyEvents: Array<Parameters<typeof recordHistoryEvent>[0]> = [];
       let pendingIntent: string | null = null;
       try {
-        const row = rowMap.get(id);
+        const row = rowMap.get(id) ?? loadRow(id);
         if (!row) {
           result.skipped++;
           continue;
@@ -764,6 +800,9 @@ export class RenameTrackFileService {
         // stays albumFolderLock -> hddIoPermit -> mediaFileLock (never inverted).
         await withAlbumFolders(renameFolders, renameMeta, async () => {
         try {
+        const occupantId = fs.existsSync(expectedPath) ? ownerOf(expectedPath, tableName) : null;
+        if (occupantId != null && occupantId !== id && movesOn(occupantId, new Set([id]))) await stepAside(occupantId);
+
         const dbConflict = db.prepare(`
           SELECT ${idCol} AS id
           FROM ${tableName}

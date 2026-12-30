@@ -136,13 +136,6 @@ interface TrackOption extends OptimizedAcquisitionTrack {
 interface CandidatePlan extends Omit<OptimizedAcquisitionPlan, "planKey"> {
   outcomeSignature: string;
   cutoffSatisfied: number;
-  qualityScore: number;
-  /**
-   * Sum of raw preference ranks, lower being better. Unlike qualityScore this
-   * is not zeroed at the cutoff, so it still separates a hi-res plan from a
-   * lossless one when both clear it.
-   */
-  qualityRankTotal: number;
   fragmentation: number;
   relationScore: number;
   /** Best place of its sources in compareSources; lower is better. */
@@ -190,14 +183,6 @@ function cutoffSatisfied(
   return rank <= cutoff;
 }
 
-function effectiveQualityScore(
-  profile: AcquisitionQualityProfile,
-  option: Pick<TrackOption, "qualityRank" | "cutoffSatisfied">,
-): number {
-  if (option.cutoffSatisfied && !profile.continueUpgradesAfterCutoff) return 0;
-  return Number.MAX_SAFE_INTEGER - option.qualityRank;
-}
-
 function trackExplicitPreferenceRank(
   explicit: boolean | null | undefined,
   preferExplicit: boolean,
@@ -211,17 +196,11 @@ function trackExplicitPreferenceRank(
 }
 
 function compareOptions(
-  profile: AcquisitionQualityProfile,
   left: TrackOption,
   right: TrackOption,
   preferExplicit: boolean = true,
 ): number {
   return Number(right.cutoffSatisfied) - Number(left.cutoffSatisfied)
-    || effectiveQualityScore(profile, right) - effectiveQualityScore(profile, left)
-    // Past the cutoff every allowed quality scores 0, so without this a
-    // hi-res and a lossless option are indistinguishable and the winner falls
-    // out of row-id order. The cutoff governs whether we keep upgrading files;
-    // it must not make a fresh choice between offers arbitrary.
     || left.qualityRank - right.qualityRank
     || deliveredScore(right) - deliveredScore(left)
     // Same quality: prefer the explicit stream when Settings says so.
@@ -396,7 +375,7 @@ export function planQualityRank(
  *   1. prefer_explicit / prefer clean — soft coverage floor (GMTF reprise case)
  *   2. **Coverage** — complete beats partial at any quality band
  *   3. **Fidelity band** — among equal coverage (see planQualityRank)
- *   4. Quality score / rank total (Max still splits hi-res vs lossless inside band)
+ *   4. Rank total (Max still splits hi-res vs lossless inside band)
  *   5. Assembly simplicity — single-source over composite when bands/coverage tie
  *   6. Relation / provider preference
  */
@@ -436,7 +415,6 @@ function compareCandidatePlans(
     || right.cutoffSatisfied - left.cutoffSatisfied
     || planExplicitPreferenceRank(right.explicitContent, preferExplicit)
       - planExplicitPreferenceRank(left.explicitContent, preferExplicit)
-    || right.qualityScore - left.qualityScore
     || rankingQualityRankTotal(profile, left.tracks)
       - rankingQualityRankTotal(profile, right.tracks)
     // Every score above reads the quality *class*, so two lossy plans tie
@@ -475,21 +453,10 @@ function rescoreAgainstProfile(
   candidate: CandidatePlan,
 ): CandidatePlan {
   let satisfied = 0;
-  let qualityScore = 0;
-  let qualityRankTotal = 0;
   for (const track of candidate.tracks) {
-    const rank = qualityRank(profile, track.sourceQuality);
-    const meetsCutoff = cutoffSatisfied(profile, track.sourceQuality);
-    if (meetsCutoff) satisfied += 1;
-    // Each candidate was built under a profile aimed at its own tier, so its
-    // ranks are only comparable once restated against the library's profile.
-    qualityRankTotal += rank;
-    qualityScore += effectiveQualityScore(profile, {
-      qualityRank: rank,
-      cutoffSatisfied: meetsCutoff,
-    });
+    if (cutoffSatisfied(profile, track.sourceQuality)) satisfied += 1;
   }
-  return { ...candidate, cutoffSatisfied: satisfied, qualityScore, qualityRankTotal };
+  return { ...candidate, cutoffSatisfied: satisfied };
 }
 
 function outcomeSignature(provider: string, tracks: readonly TrackOption[]): string {
@@ -896,7 +863,7 @@ function buildProviderPlans(
   const bestOption = (options: readonly TrackOption[]): TrackOption | undefined =>
     [...options].sort((left, right) =>
       preferredFirst(left) - preferredFirst(right)
-      || compareOptions(profile, left, right, preferExplicit))[0];
+      || compareOptions(left, right, preferExplicit))[0];
 
   /** Walk the complete canonical track list against one set of sources. */
   const materialize = (allowedSourceIds: readonly number[]): CandidatePlan | null => {
@@ -960,11 +927,6 @@ function buildProviderPlans(
       tracks,
       coverage: tracks.length,
       cutoffSatisfied: tracks.filter((track) => track.cutoffSatisfied).length,
-      qualityScore: tracks.reduce(
-        (sum, track) => sum + effectiveQualityScore(profile, track),
-        0,
-      ),
-      qualityRankTotal: tracks.reduce((sum, track) => sum + track.qualityRank, 0),
       fragmentation: planFragmentation(orderedTrackIds, tracks),
       relationScore: usedSourceIds.reduce(
         (sum, sourceId) => sum + relationRank[sourceById.get(sourceId)!.relation],
@@ -1063,7 +1025,6 @@ function buildProviderPlans(
       if (
         planWeaklyCovers(profile, single, combined)
         && single.tracks.length >= combined.tracks.length
-        && single.qualityScore >= combined.qualityScore
         && planExplicitPreferenceRank(single.explicitContent, preferExplicit)
           >= planExplicitPreferenceRank(combined.explicitContent, preferExplicit)
       ) {
@@ -1190,7 +1151,6 @@ export function enumerateAcquisitionPlans(input: {
       coverage,
       outcomeSignature: _outcomeSignature,
       cutoffSatisfied: _cutoffSatisfied,
-      qualityScore: _qualityScore,
       fragmentation: _fragmentation,
       relationScore: _relationScore,
       sourceRank: _sourceRank,

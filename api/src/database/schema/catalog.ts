@@ -9,9 +9,6 @@ export function createCatalogForeignKeyIndexes(db: Database.Database): void {
   db.exec("CREATE INDEX idx_album_artists_artist_metadata_id ON AlbumArtists(artist_metadata_id)");
   db.exec("CREATE INDEX idx_artist_release_groups_artist_metadata_id ON ArtistReleaseGroups(artist_metadata_id)");
   db.exec("CREATE INDEX idx_artist_release_groups_release_group_id ON ArtistReleaseGroups(release_group_id)");
-  db.exec("CREATE INDEX idx_artist_release_group_curation_artist_metadata_id ON ArtistReleaseGroupCuration(source_artist_metadata_id, included)");
-  db.exec("CREATE INDEX idx_artist_release_group_curation_release_group_id ON ArtistReleaseGroupCuration(release_group_id)");
-  db.exec("CREATE INDEX idx_artist_release_group_curation_source_release_group_id ON ArtistReleaseGroupCuration(source_artist_mbid, included, release_group_id)");
   db.exec("CREATE INDEX idx_tracks_recording_release ON Tracks(recording_id, album_edition_id)");
   db.exec("CREATE INDEX idx_tracks_album_release_position ON Tracks(album_edition_id, medium_position, position)");
   db.exec("CREATE INDEX idx_recordings_library_popularity ON Recordings(COALESCE(popularity, 0) DESC, id ASC)");
@@ -39,28 +36,6 @@ export function createCatalogForeignKeyTriggers(db: Database.Database): void {
       WHERE artist_mbid = NEW.artist_mbid
         AND release_group_mbid = NEW.release_group_mbid
         AND relationship = NEW.relationship;
-    END;
-
-    CREATE TRIGGER trg_artist_release_group_curation_fks_ai
-    AFTER INSERT ON ArtistReleaseGroupCuration
-    BEGIN
-      UPDATE ArtistReleaseGroupCuration SET
-        source_artist_metadata_id = COALESCE(NEW.source_artist_metadata_id, (SELECT id FROM ArtistMetadata WHERE mbid = NEW.source_artist_mbid)),
-        release_group_id = COALESCE(NEW.release_group_id, (SELECT id FROM Albums WHERE mbid = NEW.release_group_mbid)),
-        redundant_to_release_group_id = COALESCE(NEW.redundant_to_release_group_id, (SELECT id FROM Albums WHERE mbid = NEW.redundant_to_release_group_mbid))
-      WHERE source_artist_mbid = NEW.source_artist_mbid
-        AND release_group_mbid = NEW.release_group_mbid;
-    END;
-
-    CREATE TRIGGER trg_artist_release_group_curation_fks_au
-    AFTER UPDATE OF source_artist_mbid, release_group_mbid, redundant_to_release_group_mbid ON ArtistReleaseGroupCuration
-    BEGIN
-      UPDATE ArtistReleaseGroupCuration SET
-        source_artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE mbid = NEW.source_artist_mbid),
-        release_group_id = (SELECT id FROM Albums WHERE mbid = NEW.release_group_mbid),
-        redundant_to_release_group_id = (SELECT id FROM Albums WHERE mbid = NEW.redundant_to_release_group_mbid)
-      WHERE source_artist_mbid = NEW.source_artist_mbid
-        AND release_group_mbid = NEW.release_group_mbid;
     END;
 
     CREATE TRIGGER trg_albums_catalog_fks_ai
@@ -266,25 +241,6 @@ export function createCatalogSchema(db: Database.Database): void {
       FOREIGN KEY(artist_mbid) REFERENCES ArtistMetadata(mbid) ON DELETE CASCADE,
       FOREIGN KEY(release_group_id) REFERENCES Albums(id) ON DELETE CASCADE,
       FOREIGN KEY(release_group_mbid) REFERENCES Albums(mbid) ON DELETE CASCADE
-    );
-
-    CREATE TABLE ArtistReleaseGroupCuration (
-      source_artist_metadata_id INTEGER,
-      source_artist_mbid TEXT NOT NULL,
-      release_group_id INTEGER,
-      release_group_mbid TEXT NOT NULL,
-      included BOOLEAN NOT NULL DEFAULT 0,
-      reason TEXT,
-      redundant_to_release_group_id INTEGER,
-      redundant_to_release_group_mbid TEXT,
-      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY(source_artist_mbid, release_group_mbid),
-      FOREIGN KEY(source_artist_metadata_id) REFERENCES ArtistMetadata(id) ON DELETE CASCADE,
-      FOREIGN KEY(source_artist_mbid) REFERENCES ArtistMetadata(mbid) ON DELETE CASCADE,
-      FOREIGN KEY(release_group_id) REFERENCES Albums(id) ON DELETE CASCADE,
-      FOREIGN KEY(release_group_mbid) REFERENCES Albums(mbid) ON DELETE CASCADE,
-      FOREIGN KEY(redundant_to_release_group_id) REFERENCES Albums(id) ON DELETE SET NULL,
-      FOREIGN KEY(redundant_to_release_group_mbid) REFERENCES Albums(mbid) ON DELETE SET NULL
     );
 
     CREATE TABLE Recordings (
@@ -714,8 +670,6 @@ export function createCatalogSchema(db: Database.Database): void {
   db.exec("CREATE INDEX idx_mb_release_groups_artist ON Albums(artist_mbid, first_release_date)");
   db.exec("CREATE INDEX idx_album_artists_artist ON AlbumArtists(artist_mbid, release_group_mbid)");
   db.exec("CREATE INDEX idx_artist_release_groups_group ON ArtistReleaseGroups(release_group_mbid, artist_mbid)");
-  db.exec("CREATE INDEX idx_artist_release_group_curation_group ON ArtistReleaseGroupCuration(release_group_mbid, included)");
-  db.exec("CREATE INDEX idx_artist_release_group_curation_source_included ON ArtistReleaseGroupCuration(source_artist_mbid, included, release_group_mbid)");
   db.exec("CREATE INDEX idx_mb_releases_group ON AlbumEditions(release_group_mbid, date)");
   // Tracks already has UNIQUE(release_mbid, medium_position, position) and both
   // covering indexes below lead with album_edition_id, so no single-column

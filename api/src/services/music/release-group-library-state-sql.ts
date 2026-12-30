@@ -148,11 +148,7 @@ export function planQualityExpression(planIdExpression: string): string {
   END`;
 }
 
-/**
- * Library list: albums monitored in an enabled library. ArtistReleaseGroupCuration
- * is a discography-inclusion overlay and can be empty during a refresh, so it
- * must not gate the library page.
- */
+/** Library list: albums monitored in an enabled library. */
 export const CURATED_LIBRARY_RELEASE_GROUPS_SQL = `
     SELECT DISTINCT library_group.release_group_id AS id
     FROM LibraryAlbums library_group

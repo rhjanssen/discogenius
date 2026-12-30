@@ -167,7 +167,7 @@ it("shows every category on one page on a wide window, and keeps the opened one 
   for (const name of ["Media management", "Monitoring", "Notifications", "About"]) {
     expect(await screen.findByRole("heading", { name, level: 2 })).toBeInTheDocument();
   }
-  expect(shown).toEqual(["settings-notifications"]);
+  await waitFor(() => expect(shown).toEqual(["settings-notifications"]));
   fireEvent.click(screen.getByRole("link", { name: "About" }));
   await waitFor(() => expect(shown).toEqual(["settings-notifications", "settings-about"]));
 });
