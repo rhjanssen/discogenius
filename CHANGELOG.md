@@ -12,7 +12,8 @@ All notable changes to this project are documented in this file.
   section at the bottom of the page, in two columns on a wide window. The title now lines up
   with the top of the artwork and the buttons with its bottom.
 - The full player is calmer: no 10 and 30 second buttons and no second volume slider, a
-  smaller cover, and the quality on a line of its own.
+  smaller cover, and the quality on a line of its own. Its background has the same colours as
+  the pages.
 - The background made from artwork is livelier. The largest colour of a cover fills more than
   one corner, and the layer over it no longer greys the colours.
 - An album in the queue is one row with its total progress. A button shows its tracks.

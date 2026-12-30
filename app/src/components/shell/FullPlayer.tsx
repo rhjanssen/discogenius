@@ -31,6 +31,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useTheme } from "@/providers/themeContext";
 import { artworkThemes } from "@/theme/theme";
 import type { TrackListItem } from "@/types/track-list";
+import { contentLayerStyles } from "@/theme/materials";
 import type { UltraBlurColors } from "@/ultrablur/colors";
 import { UltraBlurBackground } from "@/ultrablur/UltraBlurBackground";
 import { useUltraBlur } from "@/ultrablur/useUltraBlur";
@@ -64,6 +65,8 @@ const useStyles = makeStyles({
   drawer: { width: "100%", height: "100%", maxHeight: "100%", overflow: "hidden" },
   root: { width: "100%", height: "100%", position: "relative", backgroundColor: "transparent" },
   layout: {
+    // The colours of a page: the same layer over the same base.
+    ...contentLayerStyles,
     position: "relative",
     height: "100%",
     boxSizing: "border-box",
