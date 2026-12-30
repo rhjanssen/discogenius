@@ -89,7 +89,7 @@ mount into an empty directory and strands the sidecar).
 ## Smoke test after a deploy
 
 1. `GET /api/health` → `status: healthy`, backends ready.
-2. Auth page lists providers; the intended provider shows connected/available.
+2. Settings > Streaming services lists them; the intended provider shows connected/available.
 3. Exercise one real path with the preferred test artists **Bastille** and
    **Bakermat** (a refresh, one download, one library view) — real data over mocks.
 4. Report what you actually observed (log lines, HTTP responses), not what you

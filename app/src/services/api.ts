@@ -592,9 +592,10 @@ class ApiClient {
   }
 
   // Auth endpoints
-  async startDeviceLogin(provider?: string) {
-    const suffix = provider ? `?provider=${encodeURIComponent(provider)}` : '';
-    return this.request(`/auth/device-login${suffix}`, { method: 'POST' });
+  async startDeviceLogin(provider: string): Promise<
+    { alreadyLoggedIn: true } | { alreadyLoggedIn?: false; userCode: string; url: string; expiresIn: number; interval: number }
+  > {
+    return this.request(`/auth/device-login?provider=${encodeURIComponent(provider)}`, { method: 'POST' });
   }
 
   async saveProviderCredentials(
@@ -641,9 +642,8 @@ class ApiClient {
     return this.request('/app-auth', { method: 'POST', body: JSON.stringify({ password }) });
   }
 
-  async checkDeviceLogin(provider?: string) {
-    const suffix = provider ? `?provider=${encodeURIComponent(provider)}` : '';
-    return this.request(`/auth/check-login${suffix}`);
+  async checkDeviceLogin(provider: string): Promise<{ logged_in: boolean; user?: { username?: string } | null }> {
+    return this.request(`/auth/check-login?provider=${encodeURIComponent(provider)}`);
   }
 
   async getAuthStatus(): Promise<AuthStatusContract> {

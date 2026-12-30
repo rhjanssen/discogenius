@@ -16,7 +16,6 @@ import PageErrorBoundary from "@/components/PageErrorBoundary";
 import { PageLoading } from "@/components/loading/PageLoading";
 
 // Lazy-loaded pages for code splitting
-const Auth = lazyWithRetry(() => import("@/pages/Auth"));
 const AdminLogin = lazyWithRetry(() => import("@/pages/AdminLogin"));
 const Library = lazyWithRetry(() => import("@/pages/Library"));
 const ArtistPage = lazyWithRetry(() => import("@/pages/ArtistPage"));
@@ -75,14 +74,6 @@ export function AppRoutes() {
 
       <Route element={<AppBootstrapGate />}>
         <Route element={<Layout />}>
-          <Route
-            path="/auth"
-            element={
-              <SuspendedPage>
-                <Auth />
-              </SuspendedPage>
-            }
-          />
           {LIBRARY_TABS.map((tab) => (
             <Route
               key={tab.key}

@@ -60,8 +60,8 @@ type Rule = {
 
 type RuleContext = { provider: string | null; label: string; match: RegExpMatchArray };
 
-const signInAction = ({ provider }: RuleContext): FailureNoticeContract["action"] => {
-  if (!provider) return { label: "Open streaming services", href: "/auth" };
+const signInAction = (provider: string | null): FailureNoticeContract["action"] => {
+  if (!provider) return { label: "Open streaming services", href: "/settings/streaming-providers" };
   const copy = providerAuthCopy(provider);
   return { label: copy.settingsLabel, href: copy.href };
 };
@@ -118,28 +118,28 @@ const RULES: Rule[] = [
     category: "account",
     summary: () => "Your YouTube cookies have expired",
     hint: () => "Copy new cookies from a private window of Firefox and close that window at once, then retry.",
-    action: signInAction,
+    action: ({ provider }) => signInAction(provider),
   },
   {
     test: /sign in to confirm your age/iu,
     category: "account",
     summary: () => "YouTube asks for age verification for this video",
     hint: () => "Add YouTube cookies under Streaming services to download age-restricted videos.",
-    action: () => ({ label: "Go to YouTube Music", href: "/auth?provider=youtube-music" }),
+    action: () => signInAction("youtube-music"),
   },
   {
     test: /sign in to confirm you.re not a bot/iu,
     category: "account",
     summary: () => "YouTube wants to confirm you're not a bot",
     hint: () => "Add or refresh your YouTube cookies, then retry. Without cookies, YouTube downloads try again after a few hours.",
-    action: signInAction,
+    action: ({ provider }) => signInAction(provider),
   },
   {
     test: /ARL is invalid or expired|media-user-token|login expired|token (?:has )?expired|re-?authenticate|not logged in|invalid credentials|\bunauthori[sz]ed\b|\b401\b/iu,
     category: "account",
     summary: ({ label }) => `${label} sign-in has expired`,
     hint: ({ label }) => `Sign in to ${label} again, then retry.`,
-    action: signInAction,
+    action: ({ provider }) => signInAction(provider),
   },
   {
     test: /with your subscription|WrongLicense|HiFi is required|subscription required/iu,

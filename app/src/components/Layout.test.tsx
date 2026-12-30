@@ -123,12 +123,4 @@ describe("Layout shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close search" }));
     expect(screen.queryByTestId("global-search")).toBeNull();
   });
-
-  it("asks to reconnect on every page but the one where you do that", () => {
-    const { unmount } = renderLayout("/settings");
-    expect(screen.getByText("Reconnect a service")).toBeInTheDocument();
-    unmount();
-    renderLayout("/auth");
-    expect(screen.queryByText("Reconnect a service")).toBeNull();
-  });
 });

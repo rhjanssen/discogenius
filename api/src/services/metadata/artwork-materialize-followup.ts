@@ -92,7 +92,8 @@ export async function recoverArtworkMaterializeFollowUps(): Promise<string[]> {
   const { materializeMediaCoverToFile } = await import("./media-cover-materialization.js");
   const errors: string[] = [];
   for (const item of items) {
-    if (!fs.existsSync(path.dirname(item.outputPath))) {
+    // Only a folder that is gone while its library is there will not come back.
+    if (!fs.existsSync(path.dirname(item.outputPath)) && (!item.libraryRoot || fs.existsSync(item.libraryRoot))) {
       fs.rmSync(item.file, { force: true });
       continue;
     }

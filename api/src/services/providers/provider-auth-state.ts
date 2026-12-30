@@ -56,42 +56,40 @@ let tableReady: boolean | null = null;
 
 export const APPLE_WRAPPER_STUCK_MESSAGE = "Apple decryption server is stuck; restart the wrapper container";
 
-const COPY: Record<string, Omit<ProviderAuthCopy, "provider">> = {
+const COPY: Record<string, Omit<ProviderAuthCopy, "provider" | "href">> = {
   tidal: {
     banner: "Sign in to Tidal again",
     queueMessage: "Waiting for Tidal login",
-    href: "/auth?provider=tidal#provider-connect-tidal",
     settingsLabel: "Go to Tidal login",
   },
   "apple-music": {
     banner: "Apple Music decryption wrapper is not answering",
     queueMessage: "Waiting for the Apple Music decryption wrapper",
-    href: "/auth?provider=apple-music",
     settingsLabel: "Go to Apple Music",
   },
   deezer: {
     banner: "Reconnect Deezer",
     queueMessage: "Waiting for Deezer login",
-    href: "/auth?provider=deezer#deezer-arl",
     settingsLabel: "Go to Deezer ARL",
   },
   "youtube-music": {
     banner: "YouTube wants to confirm you're not a bot. Add or refresh your YouTube cookies.",
     queueMessage: "Waiting for YouTube's bot check",
-    href: "/auth?provider=youtube-music",
     settingsLabel: "Go to YouTube Music",
   },
 };
 
 export function providerAuthCopy(provider: string, lastError?: string | null): ProviderAuthCopy {
   const id = normalizeProviderId(provider);
+  return { ...authWording(id, lastError), provider: id, href: `/settings/streaming-providers?connect=${encodeURIComponent(id)}` };
+}
+
+function authWording(id: string, lastError?: string | null): Omit<ProviderAuthCopy, "provider" | "href"> {
   if (id === "apple-music") {
     if (lastError === APPLE_WRAPPER_STUCK_MESSAGE) {
       return {
-        provider: id,
         banner: APPLE_WRAPPER_STUCK_MESSAGE,
         queueMessage: "Waiting for Apple Music wrapper restart",
-        href: "/auth?provider=apple-music",
         settingsLabel: "Apple Music",
       };
     }
@@ -102,44 +100,37 @@ export function providerAuthCopy(provider: string, lastError?: string | null): P
     );
     if (isSessionProblem) {
       return {
-        provider: id,
         banner: "Re-authenticate Apple Music",
         queueMessage: "Waiting for Apple Music re-authentication",
-        href: "/auth?provider=apple-music",
         settingsLabel: "Re-authenticate Apple Music",
       };
     }
-    return { provider: id, ...COPY["apple-music"] };
+    return COPY["apple-music"];
   }
   if (id === "tidal") {
     const isSessionWait = isTidalSessionWait(lastError);
     if (isSessionWait) {
       return {
-        provider: id,
         banner: TIDAL_SESSION_WAIT_MESSAGE,
         queueMessage: "Waiting for Tidal token refresh",
-        href: "/auth?provider=tidal#provider-connect-tidal",
         settingsLabel: "Go to Tidal login",
       };
     }
-    return { provider: id, ...COPY["tidal"] };
+    return COPY["tidal"];
   }
   if (id === "youtube-music" && lastError?.includes(YOUTUBE_COOKIES_EXPIRED_MESSAGE)) {
     return {
-      provider: id,
       ...COPY["youtube-music"],
       banner: "Your YouTube cookies have expired. Copy new ones from a private window of Firefox and close that window at once.",
       queueMessage: "Waiting for new YouTube cookies",
     };
   }
   const known = COPY[id];
-  if (known) return { provider: id, ...known };
+  if (known) return known;
   const label = id || "provider";
   return {
-    provider: id,
     banner: `Reconnect ${label}`,
     queueMessage: `Waiting for ${label} login`,
-    href: `/auth?provider=${encodeURIComponent(id)}`,
     settingsLabel: `Go to ${label}`,
   };
 }

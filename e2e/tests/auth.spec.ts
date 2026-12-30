@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 
 const baseURL = process.env.BASE_URL || `http://127.0.0.1:${process.env.E2E_PORT || '3737'}`;
 
-test.describe('Auth flow', () => {
-  test('initial TIDAL connect button opens the verification URL on first click', async ({ page }) => {
+test.describe('Connect a service', () => {
+  test('connecting TIDAL from the settings opens its page and shows the code', async ({ page }) => {
     const verificationUrl = `${baseURL}/health`;
 
     await page.route('**/api/v1/provider', async (route) => {
@@ -54,20 +54,21 @@ test.describe('Auth flow', () => {
       });
     });
 
-    await page.goto(`${baseURL}/auth`, { waitUntil: 'domcontentloaded' });
-
-    const tidalConnectButton = page.getByRole('button', { name: /^tidal$/i });
-    await expect(tidalConnectButton).toBeVisible();
-    await page.mouse.wheel(0, 400);
-    await expect.poll(async () => page.evaluate(() => window.scrollY)).toBe(0);
+    await page.goto(`${baseURL}/settings/streaming-providers`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: /^add service$/i }).click();
+    // The page is scrolled down here, and the app bar has to stay where it is.
+    await expect.poll(async () => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await expect.poll(async () => page.evaluate(() => document.querySelector('header')?.getBoundingClientRect().top)).toBe(0);
+    await page.getByRole('dialog').getByRole('button', { name: /^tidal$/i }).click();
 
     const popupPromise = page.waitForEvent('popup');
-    await tidalConnectButton.click();
+    await page.getByRole('button', { name: /^sign in to tidal$/i }).click();
     const popup = await popupPromise;
 
-    await expect(page.getByText(/authorize discogenius/i)).toBeVisible();
-    await expect(page.getByRole('button', { name: /open tidal authorization/i })).toBeVisible();
-
+    await expect(page.getByText('ABCD-EFGH')).toBeVisible();
     await expect.poll(() => popup.url()).toBe(verificationUrl);
+
+    await page.goBack();
+    await expect(page.getByText('ABCD-EFGH')).toBeHidden();
   });
 });

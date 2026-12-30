@@ -61,7 +61,7 @@ test("live failures read as a cause and a next step, and keep the original text"
 
 test("an expired sign-in links to that provider's sign-in page", () => {
   const failure = presentFailure("Deezer ARL is invalid or expired.", { provider: "deezer" });
-  assert.equal(failure?.action?.href, "/auth?provider=deezer#deezer-arl");
+  assert.equal(failure?.action?.href, "/settings/streaming-providers?connect=deezer");
 });
 
 test("an unrecognised failure keeps its own words without tool prefixes", () => {

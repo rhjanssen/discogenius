@@ -8,6 +8,9 @@ body {
   color: var(--colorNeutralForeground1);
   font-family: var(--fontFamilyBase);
   font-feature-settings: "rlig" 1, "calt" 1;
+  /* Behind a dialog Fluent locks both html and body. The lock on html is enough; the one on
+     body makes it a scroll container, and the sticky app bar and navigation leave the screen. */
+  overflow-y: visible !important;
 }
 
 h1,
