@@ -135,6 +135,19 @@ function youTubeThumbnailFallbacks(url: string): string[] {
   ];
 }
 
+class ArtworkTooLargeError extends Error {
+  constructor() {
+    super("Artwork exceeds the 32 MiB download limit");
+  }
+}
+
+/** The host's own 1200 or 1280 px copy of an original scan that is too large to load. */
+function smallerArtwork(url: string): string[] {
+  if (/^https?:\/\/coverartarchive\.org\/.+\/front$/iu.test(url)) return [`${url}-1200`];
+  if (/^https?:\/\/resources\.tidal\.com\/.+\/origin\.jpg$/iu.test(url)) return [url.replace(/origin\.jpg$/iu, "1280x1280.jpg")];
+  return [];
+}
+
 /** Covers a host said it does not have. A refresh asks for the same ones every time. */
 const missingArtwork = new Map<string, number>();
 const MISSING_ARTWORK_TTL_MS = 24 * 60 * 60 * 1000;
@@ -162,7 +175,8 @@ function recordHostFailure(host: string): void {
  * is an image, or null when there is none.
  */
 export async function fetchArtworkWithFallbacks(sourceUrl: string): Promise<{ bytes: Buffer; extension: string } | null> {
-  for (const candidate of [sourceUrl, ...youTubeThumbnailFallbacks(sourceUrl)]) {
+  const candidates = [sourceUrl, ...youTubeThumbnailFallbacks(sourceUrl)];
+  for (const candidate of candidates) {
     if ((missingArtwork.get(candidate) ?? 0) > Date.now()) continue;
     const host = candidate.split("/")[2] ?? "";
     if ((failingHosts.get(host)?.pausedUntil ?? 0) > Date.now()) continue;
@@ -194,6 +208,7 @@ export async function fetchArtworkWithFallbacks(sourceUrl: string): Promise<{ by
       // Try the next candidate; a transient failure on one still should not
       // abandon a video that has a working lower-res still.
       console.warn(`[MediaCoverService] Failed to fetch artwork ${candidate}:`, (error as Error).message);
+      if (error instanceof ArtworkTooLargeError) candidates.push(...smallerArtwork(candidate));
     } finally {
       if (answered) failingHosts.delete(host);
       else recordHostFailure(host);
@@ -208,7 +223,7 @@ async function readArtworkBuffer(response: Response): Promise<Buffer> {
   const limit = 32 * 1024 * 1024;
   if (Number(response.headers.get("content-length")) > limit) {
     await response.body?.cancel();
-    throw new Error("Artwork exceeds the 32 MiB download limit");
+    throw new ArtworkTooLargeError();
   }
   if (!response.body) return Buffer.alloc(0);
   const reader = response.body.getReader();
@@ -221,7 +236,7 @@ async function readArtworkBuffer(response: Response): Promise<Buffer> {
       total += value.byteLength;
       if (total > limit) {
         await reader.cancel();
-        throw new Error("Artwork exceeds the 32 MiB download limit");
+        throw new ArtworkTooLargeError();
       }
       chunks.push(Buffer.from(value));
     }
