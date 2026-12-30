@@ -12,6 +12,7 @@ All notable changes to this project are documented in this file.
   another service or the MP3.
 - Songs that Deezer does not play in your country are now known as such when the album is read.
   The app only found out by a failed download.
+- One song that failed after part of it was saved no longer makes the import of the whole album fail.
 - A song that Deezer delivered was thrown away and fetched three times when Deezer no longer
   knew the album around it.
 - A YouTube Music login that Chrome ties to your computer stops working within hours when it is

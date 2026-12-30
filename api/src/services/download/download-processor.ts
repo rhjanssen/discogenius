@@ -3576,6 +3576,8 @@ export class DownloadProcessor {
                         }
                         const authError = asProviderAuthError(providerId, error);
                         if (authError) throw authError;
+                        // The import takes every file it finds, and refuses the album for one that has no offer.
+                        fs.rmSync(trackDownloadPath, { recursive: true, force: true });
                         let isUnavailable = error instanceof ProviderUnavailableError
                             || isAppleUnavailableTrackError(error instanceof Error ? error.message : String(error));
                         if (isUnavailable) {

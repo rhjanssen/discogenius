@@ -426,6 +426,42 @@ test("an interrupted album goes on where it stopped, without a file from a sourc
   }
 });
 
+test("a track that fails after it wrote a file leaves nothing for the import", async () => {
+  const payload = {
+    provider: "apple-music", providerId: "apple-album-1", type: "album", acquisitionMode: "trackOffers",
+    title: "Collected", artist: "Massive Attack",
+    trackOffers: [1, 2].map((n) => ({
+      provider: "apple-music", providerTrackId: `apple-track-${n}`, title: `Track ${n}`,
+      canonicalTrackMbid: `track-apple-${n}`, canonicalRecordingMbid: `rec-apple-${n}`,
+    })),
+  };
+  let folder = "";
+  downloadBackendRegistry.register({
+    id: "apple-music-downloader",
+    supportedProviders: ["apple-music"],
+    capabilities: ["stereo"],
+    async preflight() {},
+    async download(request) {
+      folder = path.dirname(request.downloadPath);
+      fs.writeFileSync(path.join(request.downloadPath, "Song.m4a"), request.providerId);
+      if (request.providerId === "apple-track-1") {
+        throw new ProviderUnavailableError("apple-music", "track", request.providerId, "refused");
+      }
+    },
+  });
+  const processor = new DownloadProcessor() as any;
+  processor.persistDownloadState = () => undefined;
+  db.prepare("INSERT INTO commands (id, name, payload, status, worker_id) VALUES (92004, 'DownloadAlbum', ?, 'started', 'same-provider-test')")
+    .run(JSON.stringify(payload));
+  try {
+    await processor.downloadAlbumTrackOffers(92004, payload, entryFor("apple-music"));
+    assert.deepEqual(fs.readdirSync(folder), ["apple-track-2.m4a"]);
+  } finally {
+    clearInterval(processor.progressFlushTimer);
+    processor.progressBuffer?.clear();
+  }
+});
+
 test("downloadAlbumTrackOffers leaves ProviderItems.availability unchanged when track download fails with transient error (#98)", async () => {
   db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (4, 'artist-transient', 'Transient Artist')").run();
   db.prepare("INSERT INTO Albums (id, mbid, title, artist_mbid, primary_type) VALUES (4, 'group-transient', 'Transient Album', 'artist-transient', 'Album')").run();
