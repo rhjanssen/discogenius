@@ -271,6 +271,8 @@ export function classifyStreamripOutput(output: string): StreamripClassifiedErro
     // Rich prints traceback frames as boxed source code; a comment or argument
     // in that code ("e-cdns-proxy", "timeout=30") is not an error message.
     if (/^[│╭╰]/u.test(line)) continue;
+    // Deezer no longer knows the album. Streamrip says so and downloads the track.
+    if (/\berror fetching album of track\b/iu.test(line)) continue;
     let kind: StreamripErrorKind | null = null;
     let permanent = true;
     if (/error processing media item:\s*['"]id['"]|keyerror:\s*['"]id['"]/iu.test(line)) {

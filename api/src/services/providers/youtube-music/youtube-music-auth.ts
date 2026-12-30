@@ -321,6 +321,11 @@ function atomicWrite(target: string, content: string): void {
 }
 
 const SIGNED_IN_COOKIE = /(?:^|;\s*)(?:SAPISID|__Secure-3PAPISID)=/u;
+/**
+ * Chrome 146 and later bind a Google login to the TPM of a Windows computer.
+ * Only that browser can renew these cookies, so Google ends the copy after a few hours.
+ */
+const BOUND_TO_BROWSER_COOKIE = /(?:^|;\s*)__Secure-[13]PSIDRTS=/u;
 
 /**
  * Read a login from what the user pasted: a copied request (fetch, header
@@ -342,6 +347,9 @@ export function parseYouTubeMusicLogin(input: unknown): YouTubeMusicLogin {
   const cookies = normalizeYouTubeMusicCookies(cookieText);
   if (!SIGNED_IN_COOKIE.test(cookies.cookieHeader)) {
     throw new Error("Those cookies are not from a signed-in session. Sign in at music.youtube.com and copy them again.");
+  }
+  if (BOUND_TO_BROWSER_COOKIE.test(cookies.cookieHeader)) {
+    throw new Error("Your browser ties this login to your computer, so Google ends a copy of it within hours. Sign in with Firefox and copy the request there.");
   }
 
   const userAgent = findHeader(pasted, "user-agent");

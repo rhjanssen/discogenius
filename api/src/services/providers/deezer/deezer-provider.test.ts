@@ -462,6 +462,18 @@ test("a single track that Deezer refuses ends as unavailable, whatever the reaso
   }
 });
 
+test("a track whose album Deezer no longer knows is kept", async () => {
+  saveDeezerCredentials({ arl: "k".repeat(192) });
+  const outputTail = "[17:58:54] ERROR    Error fetching album of track 539583: DataException: album/71528 no data    deezer.py:82";
+  const track = (producedFiles: string[]) => new StreamripDeezerBackend(async () => ({
+    exitCode: 0, outputTail, classifiedErrors: classifyStreamripOutput(outputTail), producedFiles,
+  })).download({
+    provider: "deezer", entityType: "track", providerId: "539583", downloadPath: path.join(tempDir, "album-gone"),
+  }, { onProgress: () => undefined });
+  await track(["539583.flac"]);
+  await assert.rejects(track([]), ProviderUnavailableError);
+});
+
 test("a crash after a file was written still fails the track", async () => {
   saveDeezerCredentials({ arl: "i".repeat(192) });
   const downloadPath = path.join(tempDir, "crashed-track");
