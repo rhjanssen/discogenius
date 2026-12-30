@@ -2,6 +2,7 @@ import { createLightTheme, createDarkTheme } from "@fluentui/react-components";
 import type { Theme, BrandVariants } from "@fluentui/react-components";
 import { getBrandTokensFromPalette, hex_to_LCH, LCH_to_hex } from "@/theme/fluentThemeDesigner";
 import { hexToRgb, rgba } from "@/ultrablur/color";
+import type { UltraBlurColors } from "@/ultrablur/colors";
 
 export const discogeniusLogoColor = {
     Orange: "#fc7134",
@@ -545,4 +546,14 @@ export const accentColors = {
 } as const satisfies Record<string, { label: string; swatch: string; brand: BrandVariants }>;
 
 export type AccentColor = keyof typeof accentColors;
+
+/** The line under the active search box: the colours of the artwork, or else those of the logo. */
+export function searchUnderlineGradient(artwork: UltraBlurColors | null, isDarkMode: boolean): string {
+    const mode = isDarkMode ? "dark" : "light";
+    const { teal, blue, purple, orange } = accentColors;
+    const themes = artwork
+        ? [artwork.topLeft, artwork.topRight, artwork.bottomRight, artwork.bottomLeft].map((color) => artworkThemes(color)?.[mode])
+        : [teal, blue, purple, orange].map(({ brand }) => createDiscogeniusTheme(brand, mode));
+    return `linear-gradient(90deg, ${themes.map((theme) => theme?.colorCompoundBrandBackground ?? "transparent").join(", ")})`;
+}
 export const defaultAccentColor: AccentColor = "orange";

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SearchResultItem, SearchResults } from "@/hooks/useSearch";
+import type { UltraBlurColors } from "@/ultrablur/colors";
 import GlobalSearch from "./GlobalSearch";
 
 const EMPTY_RESULTS: SearchResults = {
@@ -25,6 +26,9 @@ vi.mock("@/hooks/useSearch", () => ({
     removeItem: vi.fn(),
   }),
 }));
+let artworkColors: UltraBlurColors | null = null;
+vi.mock("@/providers/UltraBlurContext", () => ({ useUltraBlurContext: () => ({ colors: artworkColors }) }));
+vi.mock("@/providers/themeContext", () => ({ useTheme: () => ({ isDarkMode: true }) }));
 vi.mock("@/hooks/useToast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock("@/hooks/useAlbumDownload", () => ({
   useAlbumDownload: () => ({ downloadingAlbums: new Set<string>(), downloadAlbum: vi.fn() }),
@@ -61,6 +65,27 @@ describe("GlobalSearch accessibility", () => {
     expect(label).not.toBeNull();
     expect(label?.textContent).toBe("Search artists, albums, tracks, or videos");
   });
+});
+
+it("underlines the active search box in the colours of the artwork, or else of the logo", () => {
+  const underlineColours = () => {
+    const { unmount } = renderGlobalSearch();
+    const box = screen.getByRole("combobox").closest<HTMLElement>(".fui-SearchBox")!;
+    const colours: string[] = box.style.getPropertyValue("--dg-search-underline-gradient").match(/#[0-9a-f]{6}/gi) ?? [];
+    unmount();
+    return colours;
+  };
+  const logo = underlineColours();
+  expect(new Set(logo).size).toBe(4);
+
+  artworkColors = { topLeft: "#401010", topRight: "#104010", bottomLeft: "#101040", bottomRight: "#404010", accent: null };
+  try {
+    const cover = underlineColours();
+    expect(cover).toHaveLength(4);
+    expect(cover.filter((colour) => logo.includes(colour))).toEqual([]);
+  } finally {
+    artworkColors = null;
+  }
 });
 
 describe("GlobalSearch keyboard shortcuts", () => {

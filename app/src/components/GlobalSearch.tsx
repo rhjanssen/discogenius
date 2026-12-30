@@ -1,4 +1,4 @@
-import React, { Fragment, useCallback, useState, useEffect, useLayoutEffect, useRef } from "react";
+import React, { Fragment, useCallback, useMemo, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
     useId,
@@ -46,7 +46,9 @@ import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { OPEN_SEARCH_EVENT } from "@/utils/appEvents";
 import { AUTOMATIC_ARTIST_LIBRARY_SCOPE } from "@/utils/artistMonitoring";
 import { acrylicTransientAttribute } from "@/theme/materials";
-import { materialTokens } from "@/theme/theme";
+import { materialTokens, searchUnderlineGradient } from "@/theme/theme";
+import { useTheme } from "@/providers/themeContext";
+import { useUltraBlurContext } from "@/providers/UltraBlurContext";
 import { visuallyHiddenStyle } from "@/components/ui/sharedLayoutStyles";
 
 const Add24 = bundleIcon(Add24Filled, Add24Regular);
@@ -57,7 +59,6 @@ const searchBoxRadius = tokens.borderRadiusCircular;
 const searchUnderlineHeight = "4px";
 const searchUnderlineOverlayHeight = "16px";
 const searchUnderlineExpandAfter = {
-    backgroundImage: "var(--dg-search-underline-gradient)",
     transform: "scaleX(1)",
     opacity: 1,
     transitionProperty: "transform, opacity",
@@ -142,11 +143,6 @@ const useStyles = makeStyles({
         "&:focus-within:active::after": searchUnderlineExpandAfter,
     },
     searchBoxOpen: {
-        borderBottomColor: "transparent !important",
-        "&&": {
-            borderBottomColor: "transparent !important",
-            borderBottomStyle: "solid",
-        },
         "&::after": searchUnderlineExpandAfter,
     },
     resultsContainer: {
@@ -436,6 +432,9 @@ interface GlobalSearchProps {
 }
 
 const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
+    const { colors } = useUltraBlurContext();
+    const { isDarkMode } = useTheme();
+    const underline = useMemo(() => searchUnderlineGradient(colors, isDarkMode), [colors, isDarkMode]);
     const styles = useStyles();
     const [searchQuery, setSearchQuery] = useState(initialQuery.trim());
     const [isOpen, setIsOpen] = useState(false);
@@ -1059,6 +1058,7 @@ const GlobalSearch = ({ initialQuery = "" }: GlobalSearchProps = {}) => {
                     if (searchQuery) setIsOpen(true);
                 }}
                 className={mergeClasses(styles.searchBox, isOpen ? styles.searchBoxOpen : undefined)}
+                style={{ "--dg-search-underline-gradient": underline } as React.CSSProperties}
             />
 
             {isOpen && (

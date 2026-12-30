@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- The active search box has its coloured line back: the four colours of the logo, or those of
+  the cover on the pages that show one.
+
 ## [2.68.1] - 2026-12-30
 
 ### Fixed
