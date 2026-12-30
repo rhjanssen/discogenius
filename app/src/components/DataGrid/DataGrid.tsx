@@ -110,6 +110,8 @@ const useStyles = makeStyles({
     sharedGridRow: {
         gridColumn: "1 / -1",
         gridTemplateColumns: "subgrid",
+        columnGap: tokens.spacingHorizontalS,
+        "@media (min-width: 768px)": { columnGap: tokens.spacingHorizontalL },
     },
     sharedFullWidthRow: {
         gridColumn: "1 / -1",
@@ -383,21 +385,25 @@ function DataGridInner<T>(
 
     const gridTemplate = useMemo(
         () => {
+            // The padding of a subgrid row comes out of its outer tracks.
+            const outer = (width: string) => sharedColumns ? `calc(${width} + ${tokens.spacingHorizontalM})` : width;
+            const lastIndex = visibleColumns.length - 1;
             const tracks = [
-                selection ? "44px" : null,
-                ...visibleColumns.map((column) => {
+                selection ? outer("44px") : null,
+                ...visibleColumns.map((column, index) => {
                     const width = columnWidths[column.key] ?? column.width;
                     // Fixed px tracks must not shrink under minWidth:0 cells, or
                     // cover art in the first column gets clipped by overflow:hidden.
                     if (/^\d+px$/.test(width)) {
-                        return `minmax(${width}, ${width})`;
+                        const track = (index === 0 && !selection) || index === lastIndex ? outer(width) : width;
+                        return `minmax(${track}, ${track})`;
                     }
                     return width;
                 }),
             ].filter(Boolean) as string[];
             return tracks.join(" ");
         },
-        [columnWidths, selection, visibleColumns]
+        [columnWidths, selection, sharedColumns, visibleColumns]
     );
 
     const gridStyle: React.CSSProperties = {

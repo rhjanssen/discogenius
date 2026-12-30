@@ -658,13 +658,13 @@ const ArtistPage = () => {
                 ? "Stop monitoring. Chosen by you until you pick Back to automatic."
                 : "Start monitoring. Chosen by you until you pick Back to automatic.")
               : (album.is_monitored ? "Unmonitor" : "Monitor"),
-            icon: album.is_monitored ? <EyeOff24 /> : <Eye24 />,
+            icon: album.is_monitored ? <Eye24 /> : <EyeOff24 />,
             onClick: (event) => toggleAlbumMonitored(event, String(album.id), !album.is_monitored),
           },
           {
             key: "lock",
             label: isLocked ? "Unlock" : "Lock",
-            icon: isLocked ? <LockOpen24 /> : <LockClosed24 />,
+            icon: isLocked ? <LockClosed24 /> : <LockOpen24 />,
             onClick: (event) => handleToggleAlbumLock(event, String(album.id), isLocked),
           },
         ]}

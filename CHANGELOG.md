@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 - Work on files goes side by side on fast storage. The app always fell back to one file at a time, also on an SSD.
 - Deleting several unmapped files checks each one again right before it goes, in case an import has just linked it.
 - The daily housekeeping no longer goes through every album of every service to find karaoke and cover releases, which took over half an hour on a hard disk. An artist refresh does it for that artist's albums.
+- Lists: the picture in the first column no longer touches the name on a phone, and the eye and the lock in a row show the current state, like on the cards. Albums and videos without a picture show an icon in lists, not a broken image.
 
 ## [2.63.0] - 2026-12-30
 

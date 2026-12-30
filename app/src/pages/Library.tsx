@@ -13,7 +13,6 @@ import {
   ArrowDownload24Regular,
   Eye24Regular,
   EyeOff24Regular,
-  Speaker224Regular,
   MusicNote224Regular,
   LockClosed24Regular,
   LockOpen24Regular,
@@ -27,7 +26,6 @@ import {
   MusicNote224Filled,
   LockClosed24Filled,
   LockOpen24Filled,
-  Speaker224Filled,
   Rename24Filled,
   Rename24Regular,
   Tag24Filled,
@@ -65,6 +63,7 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useQueueStatus } from "@/hooks/useQueueStatus";
 import { api, type ArtistPolicy, type StreamingProviderStatus } from "@/services/api";
+import { CoverThumb } from "@/components/ui/CoverThumb";
 import { mediaCoverProxySrc, mediaCoverSrc } from "@/utils/artwork";
 import {
   dispatchActivityRefresh,
@@ -92,7 +91,6 @@ const Video24 = bundleIcon(Video24Filled, Video24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
 const Eye24 = bundleIcon(Eye24Filled, Eye24Regular);
 const EyeOff24 = bundleIcon(EyeOff24Filled, EyeOff24Regular);
-const Speaker224 = bundleIcon(Speaker224Filled, Speaker224Regular);
 const ArrowImport24 = bundleIcon(ArrowImport24Filled, ArrowImport24Regular);
 const MusicNote224 = bundleIcon(MusicNote224Filled, MusicNote224Regular);
 const LockClosed24 = bundleIcon(LockClosed24Filled, LockClosed24Regular);
@@ -178,10 +176,6 @@ const useStyles = makeStyles({
     display: "flex",
     justifyContent: "center",
     padding: tokens.spacingVerticalM,
-  },
-  compactIcon: {
-    width: "16px",
-    height: "16px",
   },
   durationText: {
     color: tokens.colorNeutralForeground3,
@@ -984,14 +978,14 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
           {
             key: "monitor",
             label: isLocked ? "Monitoring is locked" : (album.is_monitored ? "Unmonitor" : "Monitor"),
-            icon: album.is_monitored ? <EyeOff24 /> : <Eye24 />,
+            icon: album.is_monitored ? <Eye24 /> : <EyeOff24 />,
             onClick: (event) => handleToggleAlbumMonitored(event, album),
             disabled: isLocked,
           },
           {
             key: "lock",
             label: isLocked ? "Unlock" : "Lock",
-            icon: isLocked ? <LockOpen24 /> : <LockClosed24 />,
+            icon: isLocked ? <LockClosed24 /> : <LockOpen24 />,
             onClick: (event) => handleToggleAlbumLock(event, album),
           },
         ]}
@@ -1025,18 +1019,15 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     {
       key: "thumb",
       header: "",
-      width: "92px",
+      width: "80px",
       media: true,
-      render: (video: any) => {
-        const src = mediaCoverProxySrc(video);
-        return src ? (
-          <img src={src} alt="" className={dgCell.thumbnailWide} />
-        ) : (
-          <div className={mergeClasses(dgCell.thumbnailWide, dgCell.thumbnailPlaceholder)}>
-            <Speaker224 className={styles.compactIcon} />
-          </div>
-        );
-      },
+      render: (video: any) => (
+        <CoverThumb
+          src={mediaCoverProxySrc(video, 250)}
+          className={dgCell.thumbnailWide}
+          fallback={<div className={mergeClasses(dgCell.thumbnailWide, dgCell.thumbnailPlaceholder)}><Video24Regular /></div>}
+        />
+      ),
     },
     {
       key: "title",
@@ -1136,7 +1127,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
               {
                 key: "monitor",
                 label: isLocked ? "Monitoring is locked" : (video.is_monitored ? "Unmonitor" : "Monitor"),
-                icon: video.is_monitored ? <EyeOff24 /> : <Eye24 />,
+                icon: video.is_monitored ? <Eye24 /> : <EyeOff24 />,
                 onClick: (event) => {
                   event.stopPropagation();
                   toggleVideoMonitor(video.id, !video.is_monitored);
@@ -1146,7 +1137,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
               {
                 key: "lock",
                 label: isLocked ? "Unlock" : "Lock",
-                icon: isLocked ? <LockOpen24 /> : <LockClosed24 />,
+                icon: isLocked ? <LockClosed24 /> : <LockOpen24 />,
                 onClick: (event) => {
                   event.stopPropagation();
                   toggleVideoLock(video.id, !isLocked);
@@ -1157,7 +1148,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         );
       },
     },
-  ], [addToQueue, dgCell, renderVideoQuality, styles.compactIcon, styles.durationText, toggleVideoLock, toggleVideoMonitor]);
+  ], [addToQueue, dgCell, renderVideoQuality, styles.durationText, toggleVideoLock, toggleVideoMonitor]);
 
   const activeFirstPageLoaded = selectedTab === "albums"
     ? albumsIsPopulated

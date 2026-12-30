@@ -1,10 +1,12 @@
 import { useMemo, type ReactNode } from "react";
 import { Text, mergeClasses } from "@fluentui/react-components";
+import { MusicNote224Regular } from "@fluentui/react-icons";
 import { useDataGridCellStyles, type DataGridColumn } from "@/components/DataGrid";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
+import { CoverThumb } from "@/components/ui/CoverThumb";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { albumSelectedQualityOffers } from "@/utils/albumSelectedQualityOffers";
-import { mediaCoverSrc, type MediaCoverEntity } from "@/utils/artwork";
+import { mediaCoverProxySrc, type MediaCoverEntity } from "@/utils/artwork";
 
 export type AlbumTableRow = MediaCoverEntity & {
   id: string | number;
@@ -82,16 +84,15 @@ export function useAlbumTableColumns<T extends AlbumTableRow = AlbumTableRow>({
       {
         key: "thumb",
         header: "",
-        width: "52px",
+        width: "40px",
         media: true,
-        render: (album) => {
-          const src = mediaCoverSrc(album);
-          return src ? (
-            <img src={src} alt={album.title} className={dgCell.thumbnailSquare} />
-          ) : (
-            <div className={mergeClasses(dgCell.thumbnailSquare, dgCell.thumbnailPlaceholder)}>?</div>
-          );
-        },
+        render: (album) => (
+          <CoverThumb
+            src={mediaCoverProxySrc(album, 250)}
+            className={dgCell.thumbnailSquare}
+            fallback={<div className={mergeClasses(dgCell.thumbnailSquare, dgCell.thumbnailPlaceholder)}><MusicNote224Regular /></div>}
+          />
+        ),
       },
       {
         key: "title",
