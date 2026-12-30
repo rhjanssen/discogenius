@@ -825,13 +825,16 @@ export class RenameTrackFileService {
           // cover already beside the audio, even when the row still names the
           // old edition. Different lyric text is not deleted here.
           const identicalLeftover = tableName !== "TrackFiles" && fsConflict && !staysWithAudio && bytesMatch;
-          if (audioProof || (duplicateOfSameScope && fsConflict && bytesMatch) || identicalLeftover) {
+          // The app writes an nfo from the catalogue, so the one beside the audio replaces it.
+          const outdatedNfo = tableName === "MetadataFiles" && row.file_type === "nfo" && isScopedSidecar(row)
+            && fsConflict && !staysWithAudio;
+          if (audioProof || (duplicateOfSameScope && fsConflict && bytesMatch) || identicalLeftover || outdatedNfo) {
             pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, null);
             const stagedPath = await FileMutationJournal.move(pendingIntent);
             // Admission may have yielded since the first comparison. Verify the
             // actual staged bytes and retain witnesses through the DB commit.
             if (audioProof) audioProof.assertUnchanged(stagedPath);
-            else if (!await sidecarContentsMatch(stagedPath, expectedPath)) {
+            else if (!outdatedNfo && !await sidecarContentsMatch(stagedPath, expectedPath)) {
               throw new Error("Duplicate sidecar changed before deletion; preserving the source");
             }
             const stagedIdentity = sidecarFileIdentity(stagedPath);

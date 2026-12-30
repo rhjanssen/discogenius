@@ -980,6 +980,20 @@ test("an album's own nfo and cover move with its tracks and leave no folder behi
   assert.deepEqual(fs.readdirSync(newFolder).sort(), ["01 - Canonical Song.flac", "album.nfo", "cover.jpg"]);
   assert.deepEqual(dbModule.db.prepare("SELECT file_path FROM MetadataFiles ORDER BY file_path").pluck().all(),
     [path.join(newFolder, "album.nfo"), path.join(newFolder, "cover.jpg")]);
+
+  // Older versions left an nfo of another edition behind in a folder without music.
+  fs.mkdirSync(oldFolder);
+  fs.writeFileSync(path.join(oldFolder, "album.nfo"), "about another edition");
+  dbModule.db.prepare(`INSERT INTO MetadataFiles (artist_id, relative_path, file_path, library_root, extension, consumer, type, file_type,
+      provider, provider_entity_type, provider_id, library_slot, canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid)
+    SELECT artist_id, ?, ?, library_root, extension, consumer, type, file_type, provider, provider_entity_type, provider_id, library_slot,
+      canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid FROM MetadataFiles WHERE file_type = 'nfo'`)
+    .run(path.relative(musicRoot, path.join(oldFolder, "album.nfo")), path.join(oldFolder, "album.nfo"));
+
+  await renameTrackFileServiceModule.RenameTrackFileService.executeRenameArtist({ artistId: "1" });
+
+  assert.equal(fs.existsSync(oldFolder), false);
+  assert.equal(fs.readFileSync(path.join(newFolder, "album.nfo"), "utf8"), "album.nfo");
 });
 
 function seedInlineVideoTransferFixture(options: { stereoMonitored?: boolean } = {}) {
