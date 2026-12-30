@@ -310,7 +310,7 @@ export function useLibraryArtistColumns({
             {
               key: "monitor",
               label: artist.is_monitored ? "Unmonitor" : "Monitor",
-              icon: artist.is_monitored ? <EyeOff24 /> : <Eye24 />,
+              icon: artist.is_monitored ? <Eye24 /> : <EyeOff24 />,
               onClick: (event) => {
                 event.stopPropagation();
                 onToggleMonitored(artist);

@@ -444,7 +444,7 @@ test("a rename checkpoint resumes settled files and a poison rename file does no
     t.mock.method(renames.RenameTrackFileService, "getRenameWorkIds", () => {
         throw new Error("library scan");
     });
-    await rename.runRenameWorkUnit(job, context.buildHandlerContext(), () => [ids[0], ids[1]], true);
+    await rename.runRenameWorkUnit(job, context.buildHandlerContext(), () => [ids[0], ids[1]]);
     const aggregate = JSON.parse((database.db.prepare("SELECT result FROM CommandRenamePlans WHERE command_id = ?").get(job.id) as { result: string }).result) as { missing: number };
     aggregate.missing = 1;
     database.db.prepare("UPDATE CommandRenamePlans SET cursor = 1, result = ? WHERE command_id = ?").run(JSON.stringify(aggregate), job.id);
@@ -475,7 +475,7 @@ test("a poison rename file is skipped and the command still completes", async (t
     t.mock.method(renames.RenameTrackFileService, "getRenameWorkIds", () => {
         throw new Error("library scan");
     });
-    await rename.runRenameWorkUnit(poison, context.buildHandlerContext(), () => [ids[2]], true);
+    await rename.runRenameWorkUnit(poison, context.buildHandlerContext(), () => [ids[2]]);
     database.db.prepare(`UPDATE CommandRenameWork SET status = 'started', restart_claims = ?, result = NULL WHERE command_id = ?`)
         .run(policy.FILE_CHECKPOINT_RESTART_LIMIT - 1, poison.id);
     database.db.prepare("UPDATE CommandRenamePlans SET cursor = 0, result = ? WHERE command_id = ?")
@@ -651,7 +651,7 @@ test("a rename killed after the move restores the file and renames it once", asy
     });
 
     await assert.rejects(
-        rename.runRenameWorkUnit(job, context.buildHandlerContext(), () => [fileId], false),
+        rename.runRenameWorkUnit(job, context.buildHandlerContext(), () => [fileId]),
         /process killed after move/,
     );
     assert.equal(fs.existsSync(source), false);
@@ -723,7 +723,7 @@ test("live-owned FMJ intent does not abort concurrent folder-scoped rename, whil
             renamed: fileIds.length, skipped: 0, conflicts: 0, missing: 0, cleanedDirectories: 0, errors: [],
         }));
         const jobLive = claim(queue.CommandNames.RenameFiles, { ids: [idA] });
-        const result = await rename.runRenameWorkUnit(jobLive, context.buildHandlerContext(), () => [idA], false);
+        const result = await rename.runRenameWorkUnit(jobLive, context.buildHandlerContext(), () => [idA]);
         assert.equal(result.renamed, 1, "live-owned FMJ intent must not abort concurrent rename work");
     } finally {
         journal.FileMutationJournal.releaseLiveOwner(liveIntent);
@@ -733,7 +733,7 @@ test("live-owned FMJ intent does not abort concurrent folder-scoped rename, whil
     try {
         const jobAbandoned = claim(queue.CommandNames.RenameFiles, { ids: [idA] });
         await assert.rejects(
-            rename.runRenameWorkUnit(jobAbandoned, context.buildHandlerContext(), () => [idA], false),
+            rename.runRenameWorkUnit(jobAbandoned, context.buildHandlerContext(), () => [idA]),
             /Recover pending file mutations/,
         );
     } finally {

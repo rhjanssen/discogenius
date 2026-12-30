@@ -331,6 +331,31 @@ test("a pass that is out of time deletes nothing", async () => {
   assert.equal(timedOut.albumsPruned, 0);
 });
 
+test("the album of a queued track stays, though nobody follows the artist", async () => {
+  const album = seedAlbumWithTrack({
+    artistMbid: "77777777-7777-4777-8777-777777777777", artistName: "Not Followed",
+    albumMbid: "rg-track", albumTitle: "Album", editionMbid: "ed-track", recordingMbid: "rec-track", trackMbid: "trk-track",
+  });
+  const wait = db.prepare(`
+    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, payload, queue_order)
+    VALUES ('track', 'track', 'DownloadTrack', '{"releaseGroupMbid":"rg-track","canonicalTrackMbid":"trk-track"}', 1) RETURNING id
+  `).pluck().get();
+  const track = db.prepare("SELECT 1 FROM Tracks WHERE mbid = 'trk-track'");
+  await pruneUnreferencedCatalog();
+  assert.ok(track.get(), "the import still needs the track");
+
+  db.prepare("DELETE FROM DownloadQueue WHERE id = ?").run(wait);
+  const importing = db.prepare(`
+    INSERT INTO commands (name, status, payload, ref_id) VALUES ('ImportDownload', 'queued', '{"releaseGroupMbid":"rg-track"}', 'track') RETURNING id
+  `).pluck().get();
+  await pruneUnreferencedCatalog();
+  assert.ok(track.get(), "the downloaded file waits for its import");
+
+  db.prepare("DELETE FROM commands WHERE id = ?").run(importing);
+  await pruneUnreferencedCatalog();
+  assert.equal(db.prepare("SELECT 1 FROM Albums WHERE id = ?").get(album.albumId), undefined, "nothing needs it any more");
+});
+
 test("a recording queued while the prune waits for the writer gate is kept", async () => {
   db.prepare("INSERT INTO Recordings (mbid, title, is_video) VALUES ('rec-late', 'Queued Late', 0)").run();
   let release!: () => void;

@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.64.0] - 2026-12-30
+
+### Changed
+
+- **A followed playlist can download all of its own tracks, and nothing else.** Auto-download skipped the artists you do not have, unless you let it monitor them, which brought everything they made. It now looks up the album of each such track and downloads only the track. "Also monitor artists you do not have" is still there as a choice.
+
+### Fixed
+
+- Renaming moves an album's own `album.nfo` along with its tracks. It stayed behind and was copied instead, so every renamed album left a folder holding only that file. A rename also clears the ones that are already there. The step that made those copies, and looked up every track for it, is gone; the daily folder scan already writes the files each folder should have.
+- A rename removes the old folder as soon as its last file has moved, not after the whole artist, so an interrupted rename no longer leaves empty folders. With **Remove stray files** on, the daily folder scan also removes folders that have been empty for a day.
+- Hidden working copies (`.discogenius-tags-…`, `.discogenius-rewrite-…`) that a kill or power cut left in an album folder are removed by the daily folder scan. They stayed there for good, each as large as the track.
+- An import that was cut off after its files were in place, for one by an update or a stop, is finished at the next start. It was reported as failed with "0 exact offer contexts", and the album was downloaded again.
+- A playlist asks again the next day for a track whose download failed, from another source when the first one turned out bad. It asked once and never again. A track you deleted yourself stays away.
+- Tracks on a playlist are recognised when MusicBrainz writes the artist's name in another way, such as a‐ha.
+- A single track you download of an artist you do not follow keeps its album in the catalogue until the file is imported. Housekeeping could remove it while the download was still waiting.
+- An artist of a streaming service is no longer taken for a namesake because that one has more albums, or because the name begins the same. When the name leaves doubt, the two must have an album in common. Following a playlist with new artists could bring the wrong discography in.
+- The artist column of a playlist is readable on a screen of 1024 pixels: the album column shows from 1280.
+- Importing a single track that was never matched with MusicBrainz no longer ends in "Cannot read properties of undefined" in the log; its status is stored.
+- "Clean library", "Compact database", "Move artist" and a full rescan get their turn after ten minutes. They could wait for ever while there was always another import; long tasks now stop at a safe point for them and go on afterwards.
+- Work on files goes side by side on fast storage. The app always fell back to one file at a time, also on an SSD.
+- Deleting several unmapped files checks each one again right before it goes, in case an import has just linked it.
+- The daily housekeeping no longer goes through every album of every service to find karaoke and cover releases, which took over half an hour on a hard disk. An artist refresh does it for that artist's albums.
+- Lists: the picture in the first column no longer touches the name on a phone, and the eye and the lock in a row show the current state, like on the cards. Albums and videos without a picture show an icon in lists, not a broken image.
+
 ## [2.63.0] - 2026-12-30
 
 ### Added

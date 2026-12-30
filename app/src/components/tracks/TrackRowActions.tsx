@@ -91,7 +91,7 @@ export function TrackRowActions({
         >
           <Button
             appearance="subtle"
-            icon={isMonitored ? <EyeOff24 /> : <Eye24 />}
+            icon={isMonitored ? <Eye24 /> : <EyeOff24 />}
             size="small"
             disabled={isLocked}
             onClick={onToggleMonitor}
@@ -103,7 +103,7 @@ export function TrackRowActions({
         <AppTooltip content={isLocked ? "Unlock" : "Lock"} relationship="label">
           <Button
             appearance="subtle"
-            icon={isLocked ? <LockOpen24 /> : <LockClosed24 />}
+            icon={isLocked ? <LockClosed24 /> : <LockOpen24 />}
             size="small"
             onClick={onToggleLock}
           />

@@ -15,6 +15,9 @@ process.env.SPATIAL_PATH = path.join(tempDir, "spatial");
 process.env.VIDEO_PATH = path.join(tempDir, "video");
 process.env.DOWNLOAD_PATH = path.join(tempDir, "downloads");
 fs.mkdirSync(process.env.MUSIC_PATH, { recursive: true });
+// A temp folder of its own: a test below looks at what stays behind, and other test files run at the same time.
+process.env.TMPDIR = process.env.TEMP = process.env.TMP = path.join(tempDir, "tmp");
+fs.mkdirSync(process.env.TMPDIR);
 
 const { db, dbModule } = await openActiveSchemaDb();
 const config = await import("../config/config.js");

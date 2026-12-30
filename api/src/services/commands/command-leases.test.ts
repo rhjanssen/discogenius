@@ -149,6 +149,47 @@ test("an aged import handoff gets the next disk slot ahead of queued manual main
     assert.equal(CommandManager.canStartCommand(queueModule.CommandNames.CleanupTempFiles).canStart, false, "global maintenance still waits for the import");
 });
 
+test("a clean-up that waited long goes before new imports, retags and refreshes, and lets running work stop safely", async () => {
+    const { CommandManager } = await import("./command.js");
+    const { persistCommandOutcome } = await import("./command-context.js");
+    const { CleanupLibrary, RetagFiles, RefreshArtist, MoveArtist, DownloadAlbum } = queueModule.CommandNames;
+    const manager = queueModule.CommandQueueManager;
+    const startable = (name: string) => CommandManager.canStartCommand(name).canStart;
+    const retag = queueNamedCommand(RetagFiles, { ids: [1, 2] });
+    claim(retag, "retag-owner", new Date(), 60_000);
+    const download = queueNamedCommand(DownloadAlbum, {
+        provider: "tidal", providerId: "finished-album", downloadState: { state: "importPending" },
+        downloadImportHandoff: { readyAt: new Date(Date.now() - 120_000).toISOString() },
+    });
+    claim(download, "download-owner", new Date(), 60_000);
+    const cleanup = queueNamedCommand(CleanupLibrary, {});
+    const waitedFor = (minutes: number) => dbModule.db
+        .prepare("UPDATE commands SET created_at = datetime('now', ?) WHERE id = ?").run(`-${minutes} minutes`, cleanup);
+
+    waitedFor(5);
+    assert.equal(startable(RefreshArtist), true);
+    assert.equal(manager.stopRequested(retag), false);
+
+    waitedFor(11);
+    assert.equal(startable(RefreshArtist), false);
+    assert.equal(manager.claimImportForExecution(download, "download-owner"), false);
+    assert.equal(startable(CleanupLibrary), false, "running work is not cut off");
+    assert.equal(manager.stopRequested(retag), true);
+    assert.equal(await persistCommandOutcome(manager.get(retag)!, new Error("Retag cancellation requested")), "requeued");
+    assert.equal(CommandManager.canStartCommand(CleanupLibrary, {}, null, { excludeRunningTypes: [DownloadAlbum] }).canStart, true);
+
+    claim(cleanup, "cleanup-owner", new Date(), 60_000);
+    manager.complete(cleanup, "cleanup-owner");
+    assert.equal(manager.claimImportForExecution(download, "download-owner"), true);
+    manager.complete(download, "download-owner");
+    assert.equal(startable(RetagFiles), true);
+
+    const move = queueNamedCommand(MoveArtist, { artistId: "artist" });
+    dbModule.db.prepare("UPDATE commands SET created_at = datetime('now', '-11 minutes') WHERE id = ?").run(move);
+    assert.equal(startable(RetagFiles), false);
+    assert.equal(startable(RefreshArtist), true, "a refresh does not touch the files a move needs");
+});
+
 test("interactive scans blocked by running catalog work do not strand import handoffs", () => {
     const refresh = queueNamedCommand(queueModule.CommandNames.RefreshArtist, { artistId: "artist" }, "artist");
     claim(refresh, "refresh-owner", new Date(), 60_000);
@@ -1320,7 +1361,6 @@ test("CommandExecutor loop leaves 1 worker free for a live importPending handoff
 
 test("slow-DB pressure defers a 2nd concurrent RefreshArtist while split-tier (fast DB + slow media) allows it and pins file pass to 1", async () => {
     const { CommandManager } = await import("./command.js");
-    const { shouldDeferConcurrentRefreshArtist } = await import("./command-executor.js");
     const { updateConfig } = await import("../config/config.js");
     const {
         resetSqliteWriteGateContentionForTests,
@@ -1343,23 +1383,6 @@ test("slow-DB pressure defers a 2nd concurrent RefreshArtist while split-tier (f
     resetMediaIoTelemetryForTests();
 
     try {
-        // Pure helper assertions.
-        assert.equal(shouldDeferConcurrentRefreshArtist({
-            candidateName: queueModule.CommandNames.RefreshArtist,
-            activeRefreshArtistCount: 0,
-            dbWritePressure: true,
-        }), false, "first RefreshArtist must still run under DB pressure");
-        assert.equal(shouldDeferConcurrentRefreshArtist({
-            candidateName: queueModule.CommandNames.RefreshArtist,
-            activeRefreshArtistCount: 1,
-            dbWritePressure: true,
-        }), true, "2nd RefreshArtist must defer when SQLite write pressure is true");
-        assert.equal(shouldDeferConcurrentRefreshArtist({
-            candidateName: queueModule.CommandNames.RefreshArtist,
-            activeRefreshArtistCount: 1,
-            dbWritePressure: false,
-        }), false, "2nd RefreshArtist is allowed when DB is healthy");
-
         // Start 1 RefreshArtist in DB.
         const firstId = queueNamedCommand(
             queueModule.CommandNames.RefreshArtist,
@@ -1476,7 +1499,10 @@ test("slow-DB pressure defers a 2nd concurrent RefreshArtist while split-tier (f
                 queued: 0,
             }) as any;
             executorAny.maybeRecoverStaleJobs = async () => {};
-            executorAny.startJob = async (job: { id: number }) => { startedInLoop.push(job.id); };
+            executorAny.startJob = async (job: { id: number }) => {
+                claim(job.id, "loop-owner", new Date(), 60_000);
+                startedInLoop.push(job.id);
+            };
             executorAny.sleep = async () => { executorAny.isRunning = false; };
             executorAny.isRunning = true;
             await executorAny.loop();

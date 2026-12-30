@@ -80,6 +80,16 @@ test("a ripper Unavailable line stays retryable until a preview check fails", as
   );
 });
 
+test("a source that fails is remembered, also when no artist refresh has stored it", async () => {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await assessOfferDownloadFailure(db, {
+      provider: "apple-music", entityType: "track", providerId: "only-on-a-playlist",
+      error: new Error("Failed to dl aac-lc: Unavailable"), probe: async () => "unavailable",
+    });
+  }
+  assert.equal(availabilityOf("only-on-a-playlist")?.availability, "unavailable");
+});
+
 test("network failures never count toward an unavailable mark", async () => {
   insertTrack("net");
   for (let attempt = 0; attempt < 3; attempt += 1) {

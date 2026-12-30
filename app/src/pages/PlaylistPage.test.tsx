@@ -131,7 +131,7 @@ it("lets you choose what happens to new tracks of a followed playlist", async ()
   open(getPlaylistPath(mix));
   fireEvent.click(await screen.findByRole("button", { name: "Auto-download off" }));
   expect(await screen.findByRole("menuitemradio", { name: "Do not download" })).toBeChecked();
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Download tracks and monitor new artists" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Also monitor artists you do not have" }));
   await waitFor(() => expect(followPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" }, "artists"));
   expect(await screen.findByRole("button", { name: "Auto-download on" })).toBeInTheDocument();
 });

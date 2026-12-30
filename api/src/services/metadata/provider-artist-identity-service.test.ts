@@ -289,6 +289,42 @@ test("discography overlap refuses to pick when candidates tie or share too littl
   assert.equal(match, null);
 });
 
+test("a namesake with more albums is not the artist when they share none", async () => {
+  const { ProviderArtistIdentityService } = serviceModule;
+  const group = artist({ id: "mula-group", artistname: "Mula", Albums: [...albums(12)!, { Id: "x", Title: "Aguas" }] });
+  const restoreSearch = patchCatalogSearch(async () => ({
+    artists: [group, artist({ id: "mula-label", artistname: "Mula", Albums: [{ Id: "y", Title: "Stomp" }] })],
+  }));
+  const identify = (providerId: string, titles: string[]) => ProviderArtistIdentityService.resolve(
+    "tidal", { providerId, name: "Mula" }, { listProviderAlbumTitles: async () => titles },
+  );
+  try {
+    assert.equal((await identify("rapper", ["METEN & WEGEN", "Another Single"])).mbid, null);
+    assert.equal((await identify("group", ["Aguas - Single", "Something newer"])).mbid, "mula-group");
+    assert.equal((await identify("nothing-to-compare", [])).mbid, "mula-group");
+  } finally {
+    restoreSearch();
+  }
+});
+
+test("a longer name alone does not make an artist, also when the search lists no albums", async () => {
+  const { ProviderArtistIdentityService } = serviceModule;
+  const restoreSearch = patchCatalogSearch(async () => ({ artists: [artist({ id: "longer", artistname: "Issah Band" })] }));
+  const active = catalogRegistry.catalogProviderRegistry.getActive();
+  const getArtist = active.getArtist;
+  active.getArtist = (async () => artist({ id: "longer", artistname: "Issah Band", Albums: [{ Id: "a", Title: "Known Album" }] })) as typeof getArtist;
+  const identify = (providerId: string, title: string) => ProviderArtistIdentityService.resolve(
+    "tidal", { providerId, name: "Issah" }, { listProviderAlbumTitles: async () => [title] },
+  );
+  try {
+    assert.equal((await identify("stranger", "Baddies in Hollanda")).mbid, null);
+    assert.equal((await identify("same", "Known Album (Deluxe)")).mbid, "longer");
+  } finally {
+    active.getArtist = getArtist;
+    restoreSearch();
+  }
+});
+
 test("resolve falls back to discography overlap for ambiguous names", async () => {
   const { ProviderArtistIdentityService } = serviceModule;
   const restoreSearch = patchCatalogSearch(async () => ({

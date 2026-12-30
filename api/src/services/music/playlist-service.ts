@@ -25,6 +25,14 @@ import {
   imageContainerFromImagesColumn,
   mediaCoverProxyUrl,
 } from "../metadata/media-cover-service.js";
+import { providerItemAvailableSql } from "../download/offer-availability.js";
+import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
+import {
+  matchProviderAlbumToReleaseGroup,
+  type MusicBrainzReleaseGroupForMatching,
+} from "../metadata/provider-release-group-matcher.js";
+import { servarrMetadata } from "../metadata/servarr-metadata.js";
+import { identifyProviderArtist } from "../providers/followed-artists-import.js";
 import { streamingProviderManager } from "../providers/index.js";
 import type { ProviderImportSource, ProviderTrack, StreamingProvider } from "../providers/streaming-provider.js";
 import { writeFileAtomic } from "../mediafiles/media-file-rewrite.js";
@@ -413,6 +421,18 @@ function loadDownloadedAndMonitored(ids: Iterable<number>): { downloaded: Set<nu
   return { downloaded, monitored };
 }
 
+/** What MusicBrainz calls the artists of a service: "a-ha" has another hyphen there. */
+function matchedArtistNames(provider: string, providerArtistIds: string[]): Map<string, string> {
+  const unique = [...new Set(providerArtistIds.filter(Boolean))];
+  return new Map((db.prepare(`
+    SELECT item.provider_id, artist.name
+    FROM ProviderItems item
+    JOIN ProviderArtistMatches match ON match.provider_artist_item_id = item.id AND match.match_state = 'accepted'
+    JOIN ArtistMetadata artist ON artist.id = match.artist_id
+    WHERE item.provider = ? AND item.entity_type = 'artist' AND item.provider_id IN ${SQL_JSON_LIST}
+  `).raw().all(provider, jsonList(unique)) as Array<[string, string]>));
+}
+
 /**
  * The recording in the catalogue that each track is: what the matcher decided
  * for the track or for its ISRC, else a recording of the artist with the same
@@ -486,10 +506,11 @@ function findRecordings(tracks: LookupTrack[], provider: string): Array<number |
   // no fuzzy candidate can outrank a downloaded recording.
   type PendingSameArtist = { index: number; lengthMs: number; title: string };
   const pendingByArtist = new Map<string, { name: string; entries: PendingSameArtist[] }>();
+  const canonicalNames = matchedArtistNames(provider, tracks.map((track) => track.artist_provider_id));
   for (let i = 0; i < tracks.length; i += 1) {
     if (matchedPerTrack[i].some((id) => downloaded.has(id))) continue;
     const lengthMs = tracks[i].duration * 1000 || (listedByMbid.get(tracks[i].provider_track_id)?.length_ms ?? 0);
-    const artistName = tracks[i].artist_name;
+    const artistName = canonicalNames.get(tracks[i].artist_provider_id) ?? tracks[i].artist_name;
     if (lengthMs <= 0 || !artistName) continue;
     const key = artistName.toLowerCase();
     const bucket = pendingByArtist.get(key) ?? { name: artistName, entries: [] };
@@ -918,9 +939,39 @@ export async function getPlaylist(key: PlaylistKey): Promise<PlaylistDetailContr
 }
 
 /**
- * Ask for what is new on the list, each thing once. A track that is in the
- * catalogue is downloaded: from the best known source, else as the service of
- * the playlist has it. Of another one only the artist can be added.
+ * Look up the album of a track in MusicBrainz, without following its artist.
+ * False when the artist is known there and the track is not; an artist that is
+ * not recognised, or a catalogue that does not answer, is an error.
+ */
+async function addToCatalogue(service: StreamingProvider, track: TrackRow, lookedUpArtists: Set<string>): Promise<boolean> {
+  const recognised = () => recogniseNewMusic(service.id, [track])[0].recording_id !== null;
+  if (recognised()) return true;
+  const artist = { providerId: track.artist_provider_id, name: track.artist_name };
+  const identity = await identifyProviderArtist(service, artist);
+  if (!identity.mbid) throw new Error(`${track.artist_name} was not found in MusicBrainz`);
+  if (!lookedUpArtists.has(identity.mbid)) {
+    await servarrMetadata.syncArtist(identity.mbid);
+    await withSqliteWriteGate(() => ProviderArtistIdentityService.store(service.id, artist, identity), "playlists:artist");
+    lookedUpArtists.add(identity.mbid);
+  }
+  const albums = (db.prepare(`
+    SELECT mbid, title, primary_type AS primaryType, first_release_date AS firstReleaseDate FROM Albums WHERE artist_mbid = ?
+  `).all(identity.mbid) as MusicBrainzReleaseGroupForMatching[]);
+  // The album the service names, else a single with the title of the track.
+  for (const title of new Set([track.album_title, track.title])) {
+    const album = matchProviderAlbumToReleaseGroup({ providerId: track.provider_track_id, title }, albums).releaseGroup;
+    if (!album) continue;
+    await servarrMetadata.syncReleaseGroup(album.mbid, identity.mbid);
+    if (recognised()) return true;
+  }
+  return false;
+}
+
+/**
+ * Ask for what is new on the list, each thing once, and again for what failed.
+ * A track is downloaded from the best known source, else as the service of the
+ * playlist has it. One that is not in the catalogue is looked up there first,
+ * unless its artist is to be followed too: then that brings the album.
  */
 export async function requestNewMusic(
   playlistId: number,
@@ -928,35 +979,72 @@ export async function requestNewMusic(
 ): Promise<void> {
   const playlist = db.prepare("SELECT * FROM Playlists WHERE id = ?").get(playlistId) as PlaylistRow | undefined;
   if (!playlist || playlist.download_mode === "off" || playlist.provider === OWN_PLAYLISTS.id) return;
-  const rows = db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? AND requested IS NOT 'track' ORDER BY position")
-    .all(playlist.id) as TrackRow[];
+  // Housekeeping reads the lists before it clears yesterday's commands, so it sees each failure once.
+  // A track that did arrive and that somebody deleted is not asked for again.
+  const failed = new Set(db.prepare(`
+    SELECT json_extract(payload, '$.canonicalTrackMbid') FROM commands
+    WHERE name = 'DownloadTrack' AND status = 'failed' AND json_valid(payload)
+  `).pluck().all());
+  const all = db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? ORDER BY position").all(playlist.id) as TrackRow[];
+  const retry = new Set(describeTracks(playlist.provider, failed.size > 0 ? all.filter(({ requested }) => requested === "track") : [])
+    .filter(({ state, trackMbid }) => state === "available" && failed.has(trackMbid)).map(({ position }) => position));
+  const rows = all.filter(({ requested, position }) => requested !== "track" || retry.has(position));
   const described = describeTracks(playlist.provider, rows);
   const pause = sliceWork();
   const downloads: Array<{ track: PlaylistTrackContract; queue: () => void }> = [];
   const strangers: PlaylistTrackContract[] = [];
+  const notFound: PlaylistTrackContract[] = [];
+  const lookedUpArtists = new Set<string>();
+  const refusedOnList = db.prepare(`
+    SELECT 1 FROM ProviderItems
+    WHERE provider = ? AND entity_type = 'track' AND provider_id = ? AND NOT ${providerItemAvailableSql("availability", "provider")}
+  `);
+  const followed = new Set(db.prepare(`
+    SELECT artist.mbid FROM LibraryArtists member JOIN ArtistMetadata artist ON artist.id = member.artist_metadata_id
+    WHERE member.library_origin IS NOT 'album'
+  `).pluck().all() as string[]);
   for (let index = 0; index < rows.length; index += 1) {
     await pause();
     if (options.isCancelled?.()) return;
     options.onProgress?.(Math.floor((index / rows.length) * 100), `Looking up "${playlist.title}", track ${index + 1} of ${rows.length}`);
     const row = rows[index];
-    const track = described[index];
+    let track = described[index];
+    const isStranger = !track.artistMbid || !followed.has(track.artistMbid);
+    if (playlist.download_mode === "artists" && isStranger && !row.requested && track.providerArtistId) {
+      strangers.push(track);
+    } else if (track.state === "unknown" && !row.requested && track.providerArtistId) {
+      try {
+        if (await addToCatalogue(playlistProvider(playlist.provider), row, lookedUpArtists)) track = describeTracks(playlist.provider, [row])[0];
+        else notFound.push(track);
+      } catch (error) {
+        console.warn(`[Playlists] "${track.title}" of "${playlist.title}" could not be looked up:`, error);
+      }
+    }
     if (track.state === "available") {
       const wanted = { releaseGroupMbid: track.albumMbid!, canonicalTrackMbid: track.trackMbid, canonicalRecordingMbid: null };
-      const offer = await findTrackOffer(wanted) ?? { provider: playlist.provider, providerTrackId: row.provider_track_id, quality: null };
+      const offer = await findTrackOffer(wanted)
+        ?? (refusedOnList.get(playlist.provider, row.provider_track_id) ? null
+          : { provider: playlist.provider, providerTrackId: row.provider_track_id, quality: null });
+      if (!offer) {
+        notFound.push(track);
+        continue;
+      }
       downloads.push({
         track,
         queue: () => queueTrackDownload(offer, { ...wanted, title: track.title, artist: track.artistName, albumId: track.albumMbid }),
       });
-    } else if (playlist.download_mode === "artists" && !row.requested && track.state === "unknown" && track.providerArtistId && !track.artistMbid) {
-      strangers.push(track);
     }
   }
 
   await withSqliteWriteGate(() => db.transaction(() => {
-    const requested = db.prepare("UPDATE PlaylistTracks SET requested = ? WHERE playlist_id = ? AND position = ?");
+    // Not by position: the list may have been refreshed during the lookups.
+    const requested = db.prepare("UPDATE PlaylistTracks SET requested = ? WHERE playlist_id = ? AND provider_track_id = ?");
+    const recognised = db.prepare("UPDATE PlaylistTracks SET recording_id = ? WHERE playlist_id = ? AND provider_track_id = ? AND recording_id IS NULL");
+    for (const row of rows) if (row.recording_id !== null) recognised.run(row.recording_id, playlist.id, row.provider_track_id);
+    for (const track of [...strangers, ...notFound]) requested.run("artist", playlist.id, track.providerTrackId);
     for (const { track, queue } of downloads) {
       queue();
-      requested.run("track", playlist.id, track.position);
+      requested.run("track", playlist.id, track.providerTrackId);
     }
     if (strangers.length === 0) return;
     CommandQueueManager.push(CommandNames.ImportProviderArtists, {
@@ -966,7 +1054,6 @@ export async function requestNewMusic(
       importLabel: playlist.title,
       importArtistIds: [...new Set(strangers.map(({ providerArtistId }) => providerArtistId))],
     }, undefined, CommandPriority.Normal, CommandTrigger.Scheduled);
-    for (const track of strangers) requested.run("artist", playlist.id, track.position);
   })(), "playlists:request");
 }
 
@@ -1000,6 +1087,16 @@ export async function followPlaylist(key: PlaylistKey, downloadMode?: PlaylistDo
       VALUES (${id}, @position, @provider_track_id, @title, @artist_name, @artist_provider_id, @album_title, @isrc, @duration, @recording_id, @requested, @cover)
     `);
     for (const track of tracks) insert.run({ ...track, requested: requested.get(track.provider_track_id) ?? null });
+    if (downloadMode === "artists" && existing?.download_mode !== "artists") {
+      // Artists whose tracks were asked for by themselves are to be followed now.
+      db.prepare(`
+        UPDATE PlaylistTracks SET requested = NULL
+        WHERE playlist_id = ? AND NOT EXISTS (
+          SELECT 1 FROM Recordings recording JOIN LibraryArtists member ON member.artist_metadata_id = recording.artist_metadata_id
+          WHERE recording.id = PlaylistTracks.recording_id AND member.library_origin IS NOT 'album'
+        )
+      `).run(id);
+    }
   })(), "playlists:follow");
   await writePlaylistFile(findFollowed(key)!);
 }

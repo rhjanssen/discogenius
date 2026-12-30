@@ -55,7 +55,6 @@ test("runAdaptivePool starts at 1, ramps +1 every 3 consecutive fast completions
     {
       maxConcurrency: 4,
       sampleMediaLatencyMs: () => 25,
-      sampleMediaWaiters: () => 0,
       isDbContended: () => false,
       isImportActive: () => false,
       onConcurrencyChange: (c) => trajectory.push(c),
@@ -84,7 +83,6 @@ test("runAdaptivePool resets fast streak in the neutral 200..1000ms band without
     {
       maxConcurrency: 4,
       sampleMediaLatencyMs: () => latencyMs,
-      sampleMediaWaiters: () => 0,
       isDbContended: () => false,
       isImportActive: () => false,
       onConcurrencyChange: (c) => trajectory.push(c),
@@ -99,7 +97,7 @@ test("runAdaptivePool resets fast streak in the neutral 200..1000ms band without
   assert.deepEqual(trajectory, [], "neutral-latency completions must reset the fast streak without ramping");
 });
 
-test("runAdaptivePool immediately halves concurrency on slow I/O, media waiters, DB pressure, or active import", async () => {
+test("runAdaptivePool immediately halves concurrency on slow I/O, DB pressure, or active import", async () => {
   const cases: Array<{
     name: string;
     trigger: () => void;
@@ -107,20 +105,17 @@ test("runAdaptivePool immediately halves concurrency on slow I/O, media waiters,
   }> = [];
 
   let latencyMs = 20;
-  let waiters = 0;
   let dbContended = false;
   let importActive = false;
 
   cases.push(
     { name: "slow media (>1000ms)", trigger: () => { latencyMs = 1200; }, clear: () => { latencyMs = 20; } },
-    { name: "mediaIoWaiters > 0", trigger: () => { waiters = 1; }, clear: () => { waiters = 0; } },
     { name: "sqliteWritePressure", trigger: () => { dbContended = true; }, clear: () => { dbContended = false; } },
     { name: "active/pending import", trigger: () => { importActive = true; }, clear: () => { importActive = false; } },
   );
 
   for (const scenario of cases) {
     latencyMs = 20;
-    waiters = 0;
     dbContended = false;
     importActive = false;
 
@@ -134,7 +129,6 @@ test("runAdaptivePool immediately halves concurrency on slow I/O, media waiters,
         maxConcurrency: 4,
         initialConcurrency: 4,
         sampleMediaLatencyMs: () => latencyMs,
-        sampleMediaWaiters: () => waiters,
         isDbContended: () => dbContended,
         isImportActive: () => importActive,
         onConcurrencyChange: (c) => {
@@ -167,7 +161,6 @@ test("runAdaptivePool halves down to 1 on sustained contention and propagates th
       maxConcurrency: 4,
       initialConcurrency: 4,
       sampleMediaLatencyMs: () => 1500,
-      sampleMediaWaiters: () => 0,
       isDbContended: () => false,
       isImportActive: () => false,
       onConcurrencyChange: (c) => trajectory.push(c),
@@ -185,7 +178,6 @@ test("runAdaptivePool halves down to 1 on sustained contention and propagates th
       {
         maxConcurrency: 2,
         sampleMediaLatencyMs: () => 10,
-        sampleMediaWaiters: () => 0,
         isDbContended: () => false,
         isImportActive: () => false,
       },

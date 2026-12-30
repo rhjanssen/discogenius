@@ -28,14 +28,15 @@ function isImportDownloadJob(job: CommandModel): job is CommandModel & { type: t
 export type ExistingLibraryFile = {
     /** Exact TrackFiles row — the operation identity recovery must report. */
     trackFileId: number;
-    /** Canonical media id (Tracks.id for audio, Recordings.id for video). */
-    mediaId: string;
+    /** The track or video of the service that the file was imported from. */
+    provider: string | null;
+    providerId: string | null;
 };
+type ExistingFileRow = { track_file_id: number; file_path: string; library_root: string; provider: string | null; provider_id: string | null };
 
 /**
  * Files already present in the library for this provider resource, with the
- * exact TrackFiles row for each. Callers that attach per-file facts need the row
- * id, not just the media id.
+ * exact TrackFiles row for each.
  */
 export function getExistingLibraryFiles(
     type: DownloadMediaType,
@@ -53,7 +54,8 @@ export function getExistingLibraryFiles(
                     lf.id AS track_file_id,
                     lf.file_path,
                     lf.library_root,
-                    CAST(lf.track_id AS TEXT) AS media_id
+                    lf.provider,
+                    lf.provider_id
                 FROM ProviderItems provider_release
                 JOIN ProviderEditionMatches release_match
                   ON release_match.provider_edition_item_id = provider_release.id
@@ -75,14 +77,15 @@ export function getExistingLibraryFiles(
                 normalizedProvider,
                 libraryId ?? null,
                 libraryId ?? null,
-            ) as Array<{ track_file_id: number; file_path: string; library_root: string; media_id: string | number | null }>
+            ) as ExistingFileRow[]
         : type === 'track'
           ? db.prepare(`
                 SELECT
                     lf.id AS track_file_id,
                     lf.file_path,
                     lf.library_root,
-                    CAST(lf.track_id AS TEXT) AS media_id
+                    lf.provider,
+                    lf.provider_id
                 FROM ProviderItems provider_track
                 JOIN ProviderEditionMembers release_member
                   ON release_member.member_item_id = provider_track.id
@@ -101,13 +104,14 @@ export function getExistingLibraryFiles(
                 normalizedProvider,
                 libraryId ?? null,
                 libraryId ?? null,
-            ) as Array<{ track_file_id: number; file_path: string; library_root: string; media_id: string | number | null }>
+            ) as ExistingFileRow[]
           : db.prepare(`
                 SELECT
                     lf.id AS track_file_id,
                     lf.file_path,
                     lf.library_root,
-                    CAST(lf.recording_id AS TEXT) AS media_id
+                    lf.provider,
+                    lf.provider_id
                 FROM ProviderItems provider_video
                 JOIN ProviderVideoMatches video_match
                   ON video_match.provider_video_item_id = provider_video.id
@@ -124,7 +128,7 @@ export function getExistingLibraryFiles(
                 normalizedProvider,
                 libraryId ?? null,
                 libraryId ?? null,
-            ) as Array<{ track_file_id: number; file_path: string; library_root: string; media_id: string | number | null }>;
+            ) as ExistingFileRow[];
 
     return rows
         .filter((row) => {
@@ -134,18 +138,7 @@ export function getExistingLibraryFiles(
             });
             return fs.existsSync(resolvedPath);
         })
-        .map((row) => ({ trackFileId: Number(row.track_file_id), mediaId: String(row.media_id || "") }))
-        .filter((entry) => Boolean(entry.mediaId) && Number.isInteger(entry.trackFileId));
-}
-
-/** Media ids only, for callers that just need presence or a count. */
-export function getExistingLibraryMediaIds(
-    type: DownloadMediaType,
-    providerId: string,
-    provider: string,
-    libraryId?: number | null,
-): string[] {
-    return getExistingLibraryFiles(type, providerId, provider, libraryId).map((entry) => entry.mediaId);
+        .map((row) => ({ trackFileId: row.track_file_id, provider: row.provider, providerId: row.provider_id }));
 }
 
 export function shouldQueueRedownloadForFailedImport(job: CommandModel): boolean {
@@ -171,7 +164,7 @@ export function shouldQueueRedownloadForFailedImport(job: CommandModel): boolean
         return false;
     }
 
-    return getExistingLibraryMediaIds(
+    return getExistingLibraryFiles(
         mediaType,
         providerId,
         job.payload.provider,

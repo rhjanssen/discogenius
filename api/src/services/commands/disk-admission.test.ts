@@ -16,7 +16,6 @@ import {
   hddIoLimit,
   isFileMutationOwnedByLiveThread,
   mediaIoLatencyEwmaMs,
-  mediaIoWaiters,
   releaseExitedDiskAdmissionOwner,
   releaseFileMutationOwner,
   resetMediaIoTelemetryForTests,
@@ -738,7 +737,38 @@ test("withDiskAdmissionCommand propagates commandId and dead worker FMJ owner cl
   }
 });
 
-test("effectiveIoLimit scales 1 -> 4 on fast media ops, drops to 1 on slow op (>750ms) or waiter, and honors explicit DISCOGENIUS_HDD_IO_LIMIT", async () => {
+test("work that queues goes side by side on fast storage and one at a time on slow storage", async () => {
+  const previousEnv = process.env.DISCOGENIUS_HDD_IO_LIMIT;
+  const actualNow = Date.now;
+  let now = 2_000_000_000_000;
+  Date.now = () => now;
+  delete process.env.DISCOGENIUS_HDD_IO_LIMIT;
+  const folders = distinctFolders("/library/queued-io", 24);
+  const mostAtOnce = async (holdMs: number) => {
+    resetMediaIoTelemetryForTests();
+    let running = 0;
+    let most = 0;
+    await Promise.all(folders.map((folder, index) =>
+      withAlbumFolder(folder, retag(100 + index), () => withHddIoPermit(retag(100 + index), async () => {
+        running += 1;
+        most = Math.max(most, running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        now += holdMs;
+        running -= 1;
+      }))));
+    return most;
+  };
+  try {
+    assert.equal(await mostAtOnce(20), 4);
+    assert.equal(await mostAtOnce(2_000), 1);
+  } finally {
+    Date.now = actualNow;
+    if (previousEnv !== undefined) process.env.DISCOGENIUS_HDD_IO_LIMIT = previousEnv;
+    resetMediaIoTelemetryForTests();
+  }
+});
+
+test("effectiveIoLimit scales 1 -> 4 on fast media ops, drops to 1 on slow op (>750ms), and honors explicit DISCOGENIUS_HDD_IO_LIMIT", async () => {
   const previousEnv = process.env.DISCOGENIUS_HDD_IO_LIMIT;
   const actualNow = Date.now;
   let now = 2_000_000_000_000;
@@ -746,14 +776,13 @@ test("effectiveIoLimit scales 1 -> 4 on fast media ops, drops to 1 on slow op (>
   delete process.env.DISCOGENIUS_HDD_IO_LIMIT;
   resetMediaIoTelemetryForTests();
 
-  const [folderA, folderB] = distinctFolders("/library/adaptive-io", 2);
+  const [folderA] = distinctFolders("/library/adaptive-io", 1);
   try {
     // Cold start must stay safe at 1.
     assert.equal(effectiveIoLimit(), 1);
     assert.equal(mediaIoLatencyEwmaMs(), 0);
-    assert.equal(mediaIoWaiters(), 0);
 
-    // Fast ops (< 150ms) with 0 waiters ramp 1 -> 2 -> 3 -> 4 and cap at 4.
+    // Fast ops (< 150ms) ramp 1 -> 2 -> 3 -> 4 and cap at 4.
     for (const expectedLimit of [2, 3, 4, 4]) {
       await withAlbumFolder(folderA, retag(70), () => withHddIoPermit(retag(70), async () => {
         now += 20;
@@ -761,7 +790,6 @@ test("effectiveIoLimit scales 1 -> 4 on fast media ops, drops to 1 on slow op (>
       assert.equal(effectiveIoLimit(), expectedLimit);
       assert.equal(mediaIoLatencyEwmaMs(), 20);
     }
-    assert.equal(effectiveIoLimit(2), 2, "maxCap parameter bounds adaptive scaling");
 
     // Any single slow op (> 750ms) immediately drops effectiveIoLimit back to 1.
     await withAlbumFolder(folderA, retag(71), () => withHddIoPermit(retag(71), async () => {
@@ -780,7 +808,7 @@ test("effectiveIoLimit scales 1 -> 4 on fast media ops, drops to 1 on slow op (>
     process.env.DISCOGENIUS_HDD_IO_LIMIT = "6";
     assert.equal(effectiveIoLimit(), 6, "explicit env override may exceed adaptive cap of 4");
 
-    // Removing explicit env returns to adaptive mode and drops to 1 when a waiter queues.
+    // Removing explicit env returns to adaptive mode.
     delete process.env.DISCOGENIUS_HDD_IO_LIMIT;
     resetMediaIoTelemetryForTests();
     for (let i = 0; i < 3; i += 1) {
@@ -790,23 +818,6 @@ test("effectiveIoLimit scales 1 -> 4 on fast media ops, drops to 1 on slow op (>
     }
     assert.equal(effectiveIoLimit(), 4);
 
-    // Fill all 4 permits on distinct folders, then queue a 5th waiter to trigger IO_WAITERS > 0.
-    const [f1, f2, f3, f4, f5] = distinctFolders("/library/adaptive-waiter", 5);
-    let releaseHolders!: () => void;
-    const hold = new Promise<void>((resolve) => { releaseHolders = resolve; });
-    Date.now = actualNow;
-    const holders = [f1, f2, f3, f4].map((folder, idx) =>
-      withAlbumFolder(folder, retag(80 + idx), () => withHddIoPermit(retag(80 + idx), () => hold)),
-    );
-    await waitFor(() => diskAdmissionSnapshot().ioInUse === 4, "all 4 adaptive permits in use");
-    const waiter = withAlbumFolder(f5, retag(85), () => withHddIoPermit(retag(85), async () => "admitted"));
-    await waitFor(() => mediaIoWaiters() > 0, "5th caller waiting on IO permit");
-    assert.equal(effectiveIoLimit(), 1, "active IO waiters must drop effectiveIoLimit to 1 immediately");
-    releaseHolders();
-    assert.equal(await waiter, "admitted");
-    await Promise.all(holders);
-    assert.equal(mediaIoWaiters(), 0);
-    assert.equal(folderB.length > 0, true);
   } finally {
     Date.now = actualNow;
     if (previousEnv === undefined) delete process.env.DISCOGENIUS_HDD_IO_LIMIT;

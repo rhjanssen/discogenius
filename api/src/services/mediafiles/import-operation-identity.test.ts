@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -959,6 +960,40 @@ test("reconstructPlanTrackOffers refuses offers from a different provider or dif
   assert.equal(valid.length, 1);
   assert.equal(valid[0].provider, "apple-music");
   assert.equal(valid[0].providerTrackItemId, graph.providerTrackItemId);
+});
+
+test("an import cut off after it placed its files is finished, and a copy from another source is not taken for its result", async () => {
+  const libraryId = seedLibrary();
+  const root = path.join(tempDir, "cut-off");
+  const file = path.join(root, "01 - Plan Track.flac");
+  fs.mkdirSync(root, { recursive: true });
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=duration=1", "-c:a", "flac", file]);
+  db.prepare("UPDATE Libraries SET root_path = ? WHERE id = ?").run(root, libraryId);
+  const graph = seedPlanGraph({
+    provider: "tidal", providerReleaseId: "album-cut-off", providerTrackId: "track-cut-off", releaseGroupMbid: "rg-cut-off",
+    releaseMbid: "rel-cut-off", trackMbid: "trk-cut-off", recordingMbid: "rec-cut-off", libraryId,
+  });
+  const fileId = seedTrackFile({ provider: "deezer", provider_id: "from-elsewhere", library_id: libraryId, file_path: file, library_root: root });
+  db.prepare("UPDATE TrackFiles SET track_id = ?, file_class = 'audio' WHERE id = ?").run(graph.trackId, fileId);
+  const resume = () => DownloadedTracksImportService.process({
+    id: 8889,
+    name: "ImportDownload",
+    payload: {
+      type: "album", provider: "tidal", providerId: "album-cut-off", libraryId, slot: "stereo",
+      releaseGroupMbid: "rg-cut-off", releaseMbid: "rel-cut-off", acquisitionPlanId: graph.planId,
+      path: getDownloadWorkspacePath("album", "album-cut-off", "tidal"),
+      trackOffers: [{
+        provider: "tidal", providerTrackId: "track-cut-off", providerTrackItemId: graph.providerTrackItemId,
+        providerAudioVariantId: graph.variantId, canonicalTrackMbid: "trk-cut-off", canonicalRecordingMbid: "rec-cut-off",
+      }],
+    },
+  } as any, { updateState: () => {} });
+
+  await assert.rejects(resume, /Re-download the item/);
+
+  db.prepare("UPDATE TrackFiles SET provider = 'tidal', provider_id = 'track-cut-off' WHERE id = ?").run(fileId);
+  await resume();
+  assert.equal(db.prepare("SELECT provider_item_id FROM TrackFiles WHERE id = ?").pluck().get(fileId), graph.providerTrackItemId);
 });
 
 test("DownloadedTracksImportService.process rejects import before organizing files when acquisition plan cannot resolve offers", async () => {

@@ -68,7 +68,7 @@ export const READ_QUERIES = {
     })),
   }),
   staleReleases: readStaleReleases,
-  derivativeMatches: (after: number, to: number) => readDerivativeMatches(db, after, to),
+  derivativeMatches: (artistMbid: string) => readDerivativeMatches(db, artistMbid),
   libraryMixes: () => listLibraryMixes(),
   libraryMix: (listId: string) => readLibraryMix(listId),
   identifiedFiles,

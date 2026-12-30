@@ -5,7 +5,9 @@ import * as mm from "music-metadata";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "../mediafiles/import-discovery.js";
 import { distinctLibraryRoots, isReservedLibraryDirectory, libraryRootKeyForFile } from "../mediafiles/library-paths.js";
-import { isMediaRewriteTemporaryName } from "../mediafiles/media-file-rewrite.js";
+import { getConfigSection } from "../config/config.js";
+import { removeEmptyParents } from "../mediafiles/library-files.js";
+import { ABANDONED_AGE_MS, isMediaRewriteTemporaryName, removeAbandonedRewrite } from "../mediafiles/media-file-rewrite.js";
 import { registerUnmappedMedia } from "../mediafiles/library-scan-root-review.js";
 import { reconcileInventorySidecar } from "../mediafiles/inventory-sidecars.js";
 import { recordCleanupCandidate } from "../mediafiles/library-cleanup-plan.js";
@@ -137,13 +139,19 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
                 continue;
             }
             const entries = fs.readdirSync(next.directory, { withFileTypes: true });
+            if (entries.length === 0 && next.directory !== root.path && getConfigSection("monitoring").remove_stray_files
+                && Date.now() - fs.statSync(next.directory).mtimeMs > ABANDONED_AGE_MS) {
+                removeEmptyParents(next.directory, root.path);
+                processed++;
+                continue;
+            }
             assertDirectory(next.directory, root.path, identity, state.rootIdentities?.[next.root]);
             const files: string[] = [];
             for (const entry of entries) {
                 if (entry.isDirectory() && !isReservedLibraryDirectory(entry.name)) {
                     const directory = path.join(next.directory, entry.name);
                     if (!roots.some(other => other.path === directory)) state.pending.push({ root: next.root, directory });
-                } else if (entry.isFile()) files.push(entry.name);
+                } else if (entry.isFile() && !removeAbandonedRewrite(path.join(next.directory, entry.name))) files.push(entry.name);
             }
             state.current = { ...next, files, cursor: 0, identity };
             state.directories++;

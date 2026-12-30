@@ -73,7 +73,6 @@ import {
     type AcoustIdIdentificationResult,
 } from "./acoustid-identification-service.js";
 import { isAcoustIdConfigured } from "./fingerprint.js";
-import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { removeLibraryFile } from "./recycle-bin.js";
 
 const unmappedFileRepository = new UnmappedFileRepository(db);
@@ -272,15 +271,13 @@ export class UnmappedFilesService {
 
     async deleteFiles(ids: number[]): Promise<number> {
         const files = this.repository.findByIds(ids);
+        for (const file of files) this.assertDeletableUnmappedFile(file.file_path);
         for (const file of files) {
+            // An import may have linked this one while the others were removed.
             this.assertDeletableUnmappedFile(file.file_path);
-        }
-
-        for (const file of files) {
             removeLibraryFile(file.file_path);
-            await yieldToEventLoop();
+            await withSqliteWriteGate(() => this.repository.deleteByIds([file.id]), "route:unmapped");
         }
-        await withSqliteWriteGate(() => this.repository.deleteByIds(files.map((file) => file.id)), "route:unmapped");
         return files.length;
     }
 

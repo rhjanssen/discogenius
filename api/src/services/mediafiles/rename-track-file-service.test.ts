@@ -21,16 +21,6 @@ let libraryFilesModule: typeof import("./library-files.js");
 let renameTrackFileServiceModule: typeof import("./rename-track-file-service.js");
 let managedArtistsModule: typeof import("../music/managed-artists.js");
 
-function assertRetiredProviderCatalogTablesAbsent() {
-  const rows = dbModule.db.prepare(`
-    SELECT name
-    FROM sqlite_master
-    WHERE type = 'table'
-      AND name IN ('ProviderAlbums', 'ProviderMedia', 'ProviderAlbumArtists', 'ProviderMediaArtists')
-  `).all() as Array<{ name: string }>;
-  assert.deepEqual(rows, []);
-}
-
 function writeTestConfig() {
   const config = configModule.readConfig();
   config.path.music_path = path.join(tempDir, "library", "music");
@@ -966,181 +956,44 @@ const recording = dbModule.db.prepare(`
   assert.equal(trackedFile.providerId, "tidal-video-123");
 });
 
-test("RenameTrackFileService replicates canonical lyrics across separated roots without provider catalog rows", async () => {
+test("an album's own nfo and cover move with its tracks and leave no folder behind", async () => {
   seedCanonicalGraph();
-
   const musicRoot = configModule.Config.getMusicPath();
-  const spatialRoot = configModule.Config.getSpatialPath();
-  const sourceTrackPath = path.join(musicRoot, "Artist One", "Imports", "canonical-song.flac");
-  const expectedMusicTrackPath = path.join(musicRoot, "Artist One", "Canonical Album", "01 - Canonical Song.flac");
-  const spatialTrackPath = path.join(spatialRoot, "Artist One", "Canonical Album", "01 - Canonical Song.flac");
-  const sourceLyricPath = path.join(musicRoot, "Artist One", "Canonical Album", "01 - Canonical Song.lrc");
-  const expectedSpatialLyricPath = path.join(spatialRoot, "Artist One", "Canonical Album", "01 - Canonical Song.lrc");
-
-  fs.mkdirSync(path.dirname(sourceTrackPath), { recursive: true });
-  fs.writeFileSync(sourceTrackPath, "test-audio");
-  fs.mkdirSync(path.dirname(sourceLyricPath), { recursive: true });
-  fs.writeFileSync(sourceLyricPath, "[00:00.00]Canonical lyric");
-
-  upsertCanonicalAudioFile({
-    filePath: sourceTrackPath,
-    libraryRoot: musicRoot,
-    librarySlot: "stereo",
-  });
-  upsertCanonicalAudioFile({
-    filePath: spatialTrackPath,
-    libraryRoot: spatialRoot,
-    librarySlot: "spatial",
-    quality: "DOLBY_ATMOS",
-  });
-  libraryFilesModule.LibraryFilesService.upsertLibraryFile({
-    fileStat: null,
-    artistId: "1",
-    albumId: null,
-    mediaId: null,
-    filePath: sourceLyricPath,
-    libraryRoot: musicRoot,
-    fileType: "lyrics",
-    quality: "LOSSLESS",
-    librarySlot: "stereo",
-    canonicalArtistMbid: "artist-one-mbid",
-    canonicalReleaseGroupMbid: "release-group-mbid-1",
-    canonicalReleaseMbid: "release-mbid-1",
-    canonicalTrackMbid: "track-mbid-1",
-    canonicalRecordingMbid: "recording-mbid-1",
-  });
-
-  assertRetiredProviderCatalogTablesAbsent();
-
-  const result = await renameTrackFileServiceModule.RenameTrackFileService.executeRenameArtist({ artistId: "1" });
-
-  assert.equal(result.renamed, 1);
-  assert.equal(fs.existsSync(expectedMusicTrackPath), true);
-  assert.equal(fs.existsSync(expectedSpatialLyricPath), true);
-  assert.equal(fs.readFileSync(expectedSpatialLyricPath, "utf8"), "[00:00.00]Canonical lyric");
-
-  const replicatedLyric = dbModule.db.prepare(`
-    SELECT track_file_id AS trackFileId,
-           canonical_release_group_mbid AS canonicalReleaseGroupMbid,
-           canonical_track_mbid AS canonicalTrackMbid,
-           canonical_recording_mbid AS canonicalRecordingMbid,
-           library_slot AS librarySlot
-    FROM LyricFiles
-    WHERE file_path = ?
-  `).get(expectedSpatialLyricPath) as {
-    trackFileId: number | null;
-    canonicalReleaseGroupMbid: string | null;
-    canonicalTrackMbid: string | null;
-    canonicalRecordingMbid: string | null;
-    librarySlot: string;
-  };
-
-  assert.equal(replicatedLyric.canonicalReleaseGroupMbid, "release-group-mbid-1");
-  assert.equal(replicatedLyric.canonicalTrackMbid, "track-mbid-1");
-  assert.equal(replicatedLyric.canonicalRecordingMbid, "recording-mbid-1");
-  assert.equal(replicatedLyric.librarySlot, "spatial");
-  assert.ok(replicatedLyric.trackFileId);
-});
-
-test("RenameTrackFileService replicates album sidecars by ProviderItems release group, not provider titles", async () => {
-  seedCanonicalGraph();
-
-  const musicRoot = configModule.Config.getMusicPath();
-  const spatialRoot = configModule.Config.getSpatialPath();
-  const sourceTrackPath = path.join(musicRoot, "Artist One", "Imports", "canonical-song.flac");
-  const spatialTrackPath = path.join(spatialRoot, "Artist One", "Canonical Album", "01 - Canonical Song.flac");
-  const sourceCoverPath = path.join(musicRoot, "Artist One", "Canonical Album", "cover.jpg");
-  const expectedSpatialCoverPath = path.join(spatialRoot, "Artist One", "Canonical Album", "cover.jpg");
-
-  fs.mkdirSync(path.dirname(sourceTrackPath), { recursive: true });
-  fs.writeFileSync(sourceTrackPath, "test-audio");
-  fs.mkdirSync(path.dirname(sourceCoverPath), { recursive: true });
-  fs.writeFileSync(sourceCoverPath, "cover-bytes");
-
-  // Legacy rows exist only for TrackFiles foreign keys and deliberately have
-  // different titles. Replication should use ProviderItems release-group links.
-
-  // Both provider releases resolve to the SAME canonical release through accepted
-  // release matches — that shared canonical identity, not the provider titles, is
-  // what makes the cover replicable across the stereo and spatial copies.
-  for (const [providerEditionId, providerTrackId] of [["10", "100"], ["20", "200"]]) {
-    seedAcceptedProviderTrackMatch(dbModule.db, {
-      provider: "tidal",
-      providerEditionId,
-      providerTrackId,
-      releaseMbid: "release-mbid-1",
-      trackMbid: "track-mbid-1",
+  const oldFolder = path.join(musicRoot, "Artist One", "Canonical Album [old]");
+  const newFolder = path.join(musicRoot, "Artist One", "Canonical Album");
+  fs.mkdirSync(oldFolder, { recursive: true });
+  const track = path.join(oldFolder, "1 Canonical Song.flac");
+  fs.writeFileSync(track, "test-audio");
+  upsertCanonicalAudioFile({ filePath: track, libraryRoot: musicRoot, librarySlot: "stereo" });
+  for (const [name, fileType] of [["album.nfo", "nfo"], ["cover.jpg", "cover"]] as const) {
+    fs.writeFileSync(path.join(oldFolder, name), name);
+    libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+      fileStat: null, artistId: "1", albumId: "10", mediaId: null, filePath: path.join(oldFolder, name), libraryRoot: musicRoot,
+      fileType, librarySlot: "stereo", canonicalArtistMbid: "artist-one-mbid", canonicalReleaseGroupMbid: "release-group-mbid-1",
+      canonicalReleaseMbid: "release-mbid-1", provider: "tidal", providerEntityType: "album", providerId: "10",
     });
   }
 
-  upsertCanonicalAudioFile({
-    filePath: sourceTrackPath,
-    libraryRoot: musicRoot,
-    librarySlot: "stereo",
-    albumId: "10",
-    mediaId: "100",
-    providerId: "100",
-  });
-  upsertCanonicalAudioFile({
-    filePath: spatialTrackPath,
-    libraryRoot: spatialRoot,
-    librarySlot: "spatial",
-    quality: "DOLBY_ATMOS",
-    albumId: "20",
-    mediaId: "200",
-    providerId: "200",
-  });
-  libraryFilesModule.LibraryFilesService.upsertLibraryFile({
-    fileStat: null,
-    artistId: "1",
-    albumId: "10",
-    mediaId: null,
-    filePath: sourceCoverPath,
-    libraryRoot: musicRoot,
-    fileType: "cover",
-    librarySlot: "stereo",
-    canonicalArtistMbid: "artist-one-mbid",
-    canonicalReleaseGroupMbid: "release-group-mbid-1",
-    canonicalReleaseMbid: "release-mbid-1",
-    provider: "tidal",
-    providerEntityType: "album",
-    providerId: "10",
-  });
+  await renameTrackFileServiceModule.RenameTrackFileService.executeRenameArtist({ artistId: "1" });
 
-  const result = await renameTrackFileServiceModule.RenameTrackFileService.executeRenameArtist({ artistId: "1" });
+  assert.equal(fs.existsSync(oldFolder), false);
+  assert.deepEqual(fs.readdirSync(newFolder).sort(), ["01 - Canonical Song.flac", "album.nfo", "cover.jpg"]);
+  assert.deepEqual(dbModule.db.prepare("SELECT file_path FROM MetadataFiles ORDER BY file_path").pluck().all(),
+    [path.join(newFolder, "album.nfo"), path.join(newFolder, "cover.jpg")]);
 
-  assert.equal(result.renamed, 1);
-  assert.equal(fs.existsSync(expectedSpatialCoverPath), true);
-  assert.equal(fs.readFileSync(expectedSpatialCoverPath, "utf8"), "cover-bytes");
+  // Older versions left an nfo of another edition behind in a folder without music.
+  fs.mkdirSync(oldFolder);
+  fs.writeFileSync(path.join(oldFolder, "album.nfo"), "about another edition");
+  dbModule.db.prepare(`INSERT INTO MetadataFiles (artist_id, relative_path, file_path, library_root, extension, consumer, type, file_type,
+      provider, provider_entity_type, provider_id, library_slot, canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid)
+    SELECT artist_id, ?, ?, library_root, extension, consumer, type, file_type, provider, provider_entity_type, provider_id, library_slot,
+      canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid FROM MetadataFiles WHERE file_type = 'nfo'`)
+    .run(path.relative(musicRoot, path.join(oldFolder, "album.nfo")), path.join(oldFolder, "album.nfo"));
 
-  const replicatedCover = dbModule.db.prepare(`
-    SELECT canonical_release_group_mbid AS canonicalReleaseGroupMbid,
-           canonical_release_mbid AS canonicalReleaseMbid,
-           canonical_track_mbid AS canonicalTrackMbid,
-           canonical_recording_mbid AS canonicalRecordingMbid,
-           provider, provider_entity_type AS providerEntityType,
-           provider_id AS providerId, library_slot AS librarySlot
-    FROM MetadataFiles
-    WHERE file_path = ?
-  `).get(expectedSpatialCoverPath) as {
-    canonicalReleaseGroupMbid: string | null;
-    canonicalReleaseMbid: string | null;
-    canonicalTrackMbid: string | null;
-    canonicalRecordingMbid: string | null;
-    provider: string | null;
-    providerEntityType: string | null;
-    providerId: string | null;
-    librarySlot: string;
-  };
+  await renameTrackFileServiceModule.RenameTrackFileService.executeRenameArtist({ artistId: "1" });
 
-  assert.equal(replicatedCover.canonicalReleaseGroupMbid, "release-group-mbid-1");
-  assert.equal(replicatedCover.canonicalReleaseMbid, "release-mbid-1");
-  assert.equal(replicatedCover.canonicalTrackMbid, null);
-  assert.equal(replicatedCover.canonicalRecordingMbid, null);
-  assert.equal(replicatedCover.provider, "tidal");
-  assert.equal(replicatedCover.providerEntityType, "album");
-  assert.equal(replicatedCover.providerId, "20");
-  assert.equal(replicatedCover.librarySlot, "spatial");
+  assert.equal(fs.existsSync(oldFolder), false);
+  assert.equal(fs.readFileSync(path.join(newFolder, "album.nfo"), "utf8"), "album.nfo");
 });
 
 function seedInlineVideoTransferFixture(options: { stereoMonitored?: boolean } = {}) {

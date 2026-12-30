@@ -11,9 +11,7 @@ import {
   LibraryFilesService,
   createExpectedPathCache,
   preloadExpectedPathIdentities,
-  readLibraryFileStat,
   removeEmptyParents,
-  type ExpectedPathCache,
   type RenameApplyResult,
   type RenamePreviewItem,
   type RenameScopeOptions,
@@ -21,8 +19,7 @@ import {
 } from "./library-files.js";
 import { allowsInlineVideoPlacement } from "./video-folder-layout.js";
 import { normalizeResolvedPath } from "./path-utils.js";
-import { providerUnambiguousAlbumIdSql } from "../providers/provider-item-artist-scope.js";
-import { loadArtistMetadataIdentity, resolveArtistMbid } from "../music/managed-artists.js";
+import { loadArtistMetadataIdentity } from "../music/managed-artists.js";
 import { FileMutationJournal } from "./file-mutation-journal.js";
 import { libraryFoldersChanged } from "../media-servers/library-changes.js";
 import { artistLocaleAliasesPending } from "../metadata/artist-locale-names.js";
@@ -40,25 +37,13 @@ import {
   encodeSyntheticId,
   isSameScopeSidecarOccupant,
   isScopedSidecar,
+  METADATA_FILE_MEDIA_ID_SQL,
   tableIdColumn,
   tableTouchedAtColumn,
   type RenameFileEvent,
   type RenameLibraryFileRow,
   type RenameTableName,
 } from "./rename-track-file-paths.js";
-
-type RenamePhysicalMove = {
-  sourcePath: string;
-  destinationPath: string;
-  sourceRoot: string | null;
-};
-
-type StagedRenameDeletion = {
-  originalPath: string;
-  stagedPath: string;
-  sourceRoot: string | null;
-  id: number;
-};
 
 async function commitRenameRecords(
   dbUpdates: Array<{ sql: string; args: unknown[] }>,
@@ -162,7 +147,7 @@ export class RenameTrackFileService {
         UNION ALL
 
         SELECT id + 10000000 AS id, artist_id AS artist_metadata_id, COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
-               CASE WHEN provider_entity_type = 'video' THEN COALESCE(provider_id, canonical_recording_mbid) ELSE COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) END AS media_id,
+               ${METADATA_FILE_MEDIA_ID_SQL} AS media_id,
                canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid,
                NULL AS release_group_id, NULL AS album_edition_id,
                file_path AS file_path, relative_path AS relative_path, library_root AS library_root, file_type AS file_type, extension AS extension, library_slot AS library_slot,
@@ -550,12 +535,11 @@ export class RenameTrackFileService {
       .filter((item) => item.needs_rename || item.drop_duplicate)
       .map((item) => item.id);
 
-    return this.executeRenameFiles(ids, { reconcileSeparatedSidecars: true });
+    return this.executeRenameFiles(ids);
   }
 
   static async executeRenameFiles(
     ids: number[],
-    options: { reconcileSeparatedSidecars?: boolean; boundedSidecarReconciliation?: boolean } = {},
   ): Promise<RenameApplyResult> {
     const result: RenameApplyResult = { renamed: 0, skipped: 0, conflicts: 0, missing: 0, cleanedDirectories: 0, errors: [] };
     if (!ids || ids.length === 0) {
@@ -585,7 +569,7 @@ export class RenameTrackFileService {
       } else if (decoded.tableName === "MetadataFiles") {
         const row = db.prepare(`
           SELECT id AS id, artist_id AS artist_metadata_id, COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
-                 CASE WHEN provider_entity_type = 'video' THEN COALESCE(provider_id, canonical_recording_mbid) ELSE COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) END AS media_id,
+                 ${METADATA_FILE_MEDIA_ID_SQL} AS media_id,
                  canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid,
                  file_path AS file_path, relative_path AS relative_path, library_root AS library_root, file_type AS file_type, extension AS extension, library_slot AS library_slot,
                  provider AS provider, provider_entity_type AS provider_entity_type, provider_id AS provider_id,
@@ -630,14 +614,10 @@ export class RenameTrackFileService {
     preloadExpectedPathIdentities(rows, pathCache);
 
     const fileEvents: RenameFileEvent[] = [];
-    const physicalMoves: RenamePhysicalMove[] = [];
-    const stagedDeletions: StagedRenameDeletion[] = [];
 
     for (const id of effectiveIds) {
       const dbUpdates: Array<{ sql: string; args: unknown[] }> = [];
       const historyEvents: Array<Parameters<typeof recordHistoryEvent>[0]> = [];
-      let pendingMove: RenamePhysicalMove | null = null;
-      let pendingDeletion: StagedRenameDeletion | null = null;
       let pendingIntent: string | null = null;
       try {
         const row = rowMap.get(id);
@@ -672,6 +652,10 @@ export class RenameTrackFileService {
           reason: "rename file",
         };
         const renameFolders = [path.dirname(resolvedFilePath), path.dirname(expectedPath)];
+        const removeEmptySourceFolders = () => {
+          const sourceRoot = resolveLibraryRootPath(row.library_root, resolvedFilePath);
+          if (sourceRoot) result.cleanedDirectories += removeEmptyParents(path.dirname(resolvedFilePath), sourceRoot);
+        };
 
         // Checked before the same-path skip. Windows comparison folds case, so
         // a case-only difference would otherwise be stored and never renamed.
@@ -801,7 +785,7 @@ export class RenameTrackFileService {
               const occupant = db.prepare(`
                 SELECT artist_id AS artist_metadata_id,
                        COALESCE(canonical_release_group_mbid, canonical_release_mbid) AS album_id,
-                       COALESCE(canonical_track_mbid, canonical_recording_mbid, provider_id) AS media_id,
+                       ${METADATA_FILE_MEDIA_ID_SQL} AS media_id,
                        file_type
                 FROM ${tableName}
                 WHERE ${idCol} = ?
@@ -841,23 +825,20 @@ export class RenameTrackFileService {
           // cover already beside the audio, even when the row still names the
           // old edition. Different lyric text is not deleted here.
           const identicalLeftover = tableName !== "TrackFiles" && fsConflict && !staysWithAudio && bytesMatch;
-          if (audioProof || (duplicateOfSameScope && fsConflict && bytesMatch) || identicalLeftover) {
+          // The app writes an nfo from the catalogue, so the one beside the audio replaces it.
+          const outdatedNfo = tableName === "MetadataFiles" && row.file_type === "nfo" && isScopedSidecar(row)
+            && fsConflict && !staysWithAudio;
+          if (audioProof || (duplicateOfSameScope && fsConflict && bytesMatch) || identicalLeftover || outdatedNfo) {
             pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, null);
             const stagedPath = await FileMutationJournal.move(pendingIntent);
             // Admission may have yielded since the first comparison. Verify the
             // actual staged bytes and retain witnesses through the DB commit.
             if (audioProof) audioProof.assertUnchanged(stagedPath);
-            else if (!await sidecarContentsMatch(stagedPath, expectedPath)) {
+            else if (!outdatedNfo && !await sidecarContentsMatch(stagedPath, expectedPath)) {
               throw new Error("Duplicate sidecar changed before deletion; preserving the source");
             }
             const stagedIdentity = sidecarFileIdentity(stagedPath);
             const destinationIdentity = sidecarFileIdentity(expectedPath);
-            pendingDeletion = {
-              originalPath: resolvedFilePath,
-              stagedPath,
-              sourceRoot: resolveLibraryRootPath(row.library_root, resolvedFilePath),
-              id,
-            };
             if (audioProof) {
               // Preserve exact extra-file identities and all their library links.
               // The expanded rename selection will move these sidecars afterward.
@@ -895,12 +876,11 @@ export class RenameTrackFileService {
                 throw new Error("Duplicate sidecar changed before commit; preserving the source");
               }
             });
-            stagedDeletions.push(pendingDeletion);
-            pendingDeletion = null;
             result.renamed++;
             await FileMutationJournal.recoverOne(pendingIntent!);
             FileMutationJournal.releaseLiveOwner(pendingIntent!);
             pendingIntent = null;
+            removeEmptySourceFolders();
             return;
           }
 
@@ -941,18 +921,12 @@ export class RenameTrackFileService {
                 eventType: HISTORY_EVENT_TYPES.TrackFileRenamed,
                 data: { fromPath: resolvedFilePath, toPath: alternate, fileType: row.file_type, reason: "kept-different-lyric" },
               });
-              pendingMove = {
-                sourcePath: resolvedFilePath,
-                destinationPath: alternate,
-                sourceRoot: resolveLibraryRootPath(row.library_root, resolvedFilePath),
-              };
               await commitRenameRecords(dbUpdates, historyEvents, pendingIntent);
-              physicalMoves.push(pendingMove);
-              pendingMove = null;
               result.renamed++;
               await FileMutationJournal.recoverOne(pendingIntent);
               FileMutationJournal.releaseLiveOwner(pendingIntent);
               pendingIntent = null;
+              removeEmptySourceFolders();
               return;
             }
           }
@@ -981,11 +955,6 @@ export class RenameTrackFileService {
 
         pendingIntent = await FileMutationJournal.prepare(tableName, decoded.id, row.file_path, resolvedFilePath, expectedPath);
         await FileMutationJournal.move(pendingIntent);
-        pendingMove = {
-          sourcePath: resolvedFilePath,
-          destinationPath: expectedPath,
-          sourceRoot: resolveLibraryRootPath(row.library_root, resolvedFilePath),
-        };
 
         const root = resolveLibraryRootPath(null, expectedPath)
           || resolveLibraryRootPath(row.library_root, resolvedFilePath)
@@ -1051,12 +1020,11 @@ export class RenameTrackFileService {
 
         await commitRenameRecords(dbUpdates, historyEvents, pendingIntent);
         fileEvents.push(fileEvent);
-        physicalMoves.push(pendingMove);
-        pendingMove = null;
         result.renamed++;
         await FileMutationJournal.recoverOne(pendingIntent);
         FileMutationJournal.releaseLiveOwner(pendingIntent);
         pendingIntent = null;
+        removeEmptySourceFolders();
         } catch (error) {
           const rollbackErrors: string[] = [];
           if (pendingIntent) {
@@ -1086,25 +1054,6 @@ export class RenameTrackFileService {
       await yieldRenameLoop();
     }
 
-    for (const deletion of stagedDeletions) {
-      try {
-        if (deletion.sourceRoot) {
-          result.cleanedDirectories += removeEmptyParents(path.dirname(deletion.originalPath), deletion.sourceRoot);
-        }
-      } catch (error) {
-        result.errors.push({
-          id: deletion.id,
-          error: `Database committed but duplicate cleanup failed for ${deletion.stagedPath}: `
-            + `${error instanceof Error ? error.message : String(error)}`,
-        });
-      }
-    }
-    for (const move of physicalMoves) {
-      if (move.sourceRoot) {
-        result.cleanedDirectories += removeEmptyParents(path.dirname(move.sourcePath), move.sourceRoot);
-      }
-    }
-
     for (const event of fileEvents) {
       LibraryFilesService.emitFileUpgraded({
         libraryFileId: event.libraryFileId,
@@ -1116,17 +1065,6 @@ export class RenameTrackFileService {
         libraryRoot: event.libraryRoot,
         previousPath: event.previousPath,
       });
-    }
-
-    // Query/artist-wide renames may change every canonical media path and need
-    // a complete separated-root sidecar reconciliation. An explicit id-only
-    // rename already relocates its file and cleans its source parents above;
-    // running these library-wide passes made one-file jobs take minutes.
-    if (result.renamed > 0 && options.reconcileSeparatedSidecars === true) {
-      const artistIds = Array.from(new Set(rows.map((row) => String(row.artist_metadata_id || "")).filter(Boolean)));
-      await this.replicateSeparatedSidecars(artistIds, pathCache, options.boundedSidecarReconciliation
-        ? effectiveIds.map(decodeSyntheticId).filter(row => row.tableName === "TrackFiles").map(row => row.id)
-        : undefined);
     }
 
     return result;
@@ -1249,278 +1187,4 @@ export class RenameTrackFileService {
 
     return this.executeRenameFiles(relatedVideoFileIds);
   }
-
-  private static async replicateSeparatedSidecars(
-    artistIds: string[] = [],
-    pathCache?: ExpectedPathCache,
-    trackFileIds?: number[],
-  ) {
-    if (trackFileIds?.length === 0) return;
-    const musicRoot = Config.getMusicPath();
-    const spatialRoot = Config.getSpatialPath();
-    const videoRoot = Config.getVideoPath();
-    if (normalizeResolvedPath(musicRoot) === normalizeResolvedPath(spatialRoot) &&
-        normalizeResolvedPath(musicRoot) === normalizeResolvedPath(videoRoot)) {
-      return;
-    }
-
-    const artistFilter = artistIds.length > 0
-      ? `AND tf.artist_metadata_id IN (${artistIds.map(() => "?").join(",")})`
-      : "";
-    const tracks = db.prepare(`
-      SELECT tf.id, tf.artist_metadata_id,
-             ${providerUnambiguousAlbumIdSql("provider_track")} AS album_id,
-             tf.provider_id AS media_id, tf.library_slot, tf.quality, tf.file_type,
-             tf.canonical_artist_mbid, tf.canonical_release_group_mbid, tf.canonical_release_mbid,
-             tf.canonical_track_mbid, tf.canonical_recording_mbid,
-             tf.provider, tf.provider_entity_type, tf.provider_id
-      FROM TrackFiles tf
-      LEFT JOIN ProviderItems provider_track
-        ON provider_track.entity_type = tf.provider_entity_type
-       AND provider_track.provider = tf.provider
-       AND provider_track.provider_id = tf.provider_id
-      WHERE tf.file_type IN ('track', 'video')
-        AND (tf.library_slot IN ('stereo', 'spatial') OR tf.file_type = 'video')
-        ${artistFilter}
-        ${trackFileIds ? "AND tf.id IN (SELECT value FROM json_each(?))" : ""}
-    `).all(...artistIds, ...(trackFileIds ? [JSON.stringify(trackFileIds)] : [])) as Array<{
-      id: number;
-      artist_metadata_id: string;
-      album_id: string | null;
-      media_id: string | null;
-      library_slot: "stereo" | "spatial" | null;
-      file_type: string;
-      quality: string | null;
-      canonical_artist_mbid: string | null;
-      canonical_release_group_mbid: string | null;
-      canonical_release_mbid: string | null;
-      canonical_track_mbid: string | null;
-      canonical_recording_mbid: string | null;
-      provider: string | null;
-      provider_entity_type: string | null;
-      provider_id: string | null;
-    }>;
-
-    const copyTrackedAsset = async (source: any, target: {
-      artistId: string;
-      albumId?: string | null;
-      mediaId?: string | null;
-      trackFileId?: number | null;
-      librarySlot?: "stereo" | "spatial" | string | null;
-      libraryRoot: string;
-      quality?: string | null;
-      fileType: string;
-      canonicalArtistMbid?: string | null;
-      canonicalReleaseGroupMbid?: string | null;
-      canonicalReleaseMbid?: string | null;
-      canonicalTrackMbid?: string | null;
-      canonicalRecordingMbid?: string | null;
-      provider?: string | null;
-      providerEntityType?: string | null;
-      providerId?: string | null;
-    }) => {
-      const sourcePath = resolveStoredLibraryPath({
-        filePath: source.file_path,
-        libraryRoot: source.library_root,
-        relativePath: source.relative_path,
-      });
-      if (!fs.existsSync(sourcePath)) return;
-
-      const expectedPath = LibraryFilesService.computeExpectedPath({
-        id: -1,
-        artist_metadata_id: target.artistId as unknown as number,
-        album_id: target.albumId ? target.albumId as unknown as number : null,
-        media_id: target.mediaId ? target.mediaId as unknown as number : null,
-        file_path: sourcePath,
-        relative_path: null,
-        library_root: target.libraryRoot,
-        library_slot: target.librarySlot,
-        file_type: target.fileType,
-        extension: source.extension || path.extname(sourcePath).replace(".", ""),
-        quality: target.quality || null,
-        canonical_artist_mbid: target.canonicalArtistMbid || null,
-        canonical_release_group_mbid: target.canonicalReleaseGroupMbid || null,
-        canonical_release_mbid: target.canonicalReleaseMbid || null,
-        canonical_track_mbid: target.canonicalTrackMbid || null,
-        canonical_recording_mbid: target.canonicalRecordingMbid || null,
-        provider: target.provider || null,
-        provider_entity_type: target.providerEntityType || null,
-        provider_id: target.providerId || null,
-      }, pathCache).expectedPath;
-      if (!expectedPath) return;
-
-      const renameMeta = {
-        role: "rename" as const,
-        commandId: currentDiskAdmissionCommandId(),
-        reason: "rename sidecar copy",
-      };
-      await withAlbumFolders([path.dirname(sourcePath), path.dirname(expectedPath)], renameMeta, async () => {
-      if (normalizeResolvedPath(sourcePath) !== normalizeResolvedPath(expectedPath) && !fs.existsSync(expectedPath)) {
-        await withHddIoPermit(renameMeta, async () => {
-          fs.mkdirSync(path.dirname(expectedPath), { recursive: true });
-          fs.copyFileSync(sourcePath, expectedPath);
-        });
-      }
-      const fileStat = await readLibraryFileStat(expectedPath);
-      await withSqliteWriteGate(() => LibraryFilesService.upsertLibraryFile({
-        artistId: target.artistId,
-        albumId: target.albumId,
-        mediaId: target.mediaId,
-        trackFileId: target.trackFileId,
-        filePath: expectedPath,
-        libraryRoot: target.libraryRoot,
-        fileType: target.fileType,
-        quality: target.quality,
-        librarySlot: target.librarySlot,
-        canonicalArtistMbid: target.canonicalArtistMbid,
-        canonicalReleaseGroupMbid: target.canonicalReleaseGroupMbid,
-        canonicalReleaseMbid: target.canonicalReleaseMbid,
-        canonicalTrackMbid: target.canonicalTrackMbid,
-        canonicalRecordingMbid: target.canonicalRecordingMbid,
-        provider: target.provider,
-        providerEntityType: target.providerEntityType,
-        providerId: target.providerId,
-        fileStat,
-      }), "rename:sidecar");
-      });
-    };
-
-    for (const track of tracks) {
-      let targetRoot = musicRoot;
-      if (track.file_type === 'video') targetRoot = videoRoot;
-      else if (track.library_slot === "spatial") targetRoot = spatialRoot;
-      const sidecarArtistId = resolveArtistMbid(String(track.artist_metadata_id))
-        ?? String(track.artist_metadata_id);
-      const artistAssets = db.prepare(`
-        SELECT * FROM MetadataFiles
-        WHERE artist_id = ?
-          AND canonical_release_group_mbid IS NULL
-          AND canonical_release_mbid IS NULL
-          AND canonical_track_mbid IS NULL
-          AND canonical_recording_mbid IS NULL
-          AND file_type IN ('cover', 'artwork', 'nfo')
-      `).all(sidecarArtistId) as any[];
-      for (const asset of artistAssets) {
-        await copyTrackedAsset(asset, {
-          artistId: track.artist_metadata_id,
-          librarySlot: track.library_slot,
-          libraryRoot: targetRoot,
-          fileType: asset.file_type,
-          canonicalArtistMbid: track.canonical_artist_mbid,
-        });
-      }
-
-      const albumAssets = db.prepare(`
-        SELECT mf.*
-        FROM MetadataFiles mf
-        LEFT JOIN ProviderItems album_item
-          ON album_item.entity_type = 'release'
-         AND album_item.provider = mf.provider
-         AND album_item.provider_id = mf.provider_id
-        LEFT JOIN ProviderEditionMatches album_match
-          ON album_match.provider_edition_item_id = album_item.id
-         AND album_match.match_state = 'accepted'
-        LEFT JOIN AlbumEditions album_release ON album_release.id = album_match.edition_id
-        LEFT JOIN Albums album_group ON album_group.id = album_release.release_group_id
-        WHERE mf.artist_id = ?
-          AND (mf.canonical_release_group_mbid IS NOT NULL OR mf.canonical_release_mbid IS NOT NULL OR mf.provider_id IS NOT NULL)
-          AND mf.canonical_track_mbid IS NULL
-          AND mf.canonical_recording_mbid IS NULL
-          AND mf.file_type IN ('cover', 'artwork', 'nfo')
-          AND (
-            (? IS NOT NULL AND (mf.canonical_release_group_mbid = ? OR album_group.mbid = ?))
-            OR (? IS NOT NULL AND (mf.canonical_release_mbid = ? OR album_release.mbid = ?))
-            OR (? IS NULL AND ? IS NULL AND ? IS NOT NULL AND mf.provider_id = CAST(? AS TEXT))
-          )
-      `).all(
-        sidecarArtistId,
-        track.canonical_release_group_mbid,
-        track.canonical_release_group_mbid,
-        track.canonical_release_group_mbid,
-        track.canonical_release_mbid,
-        track.canonical_release_mbid,
-        track.canonical_release_mbid,
-        track.canonical_release_group_mbid,
-        track.canonical_release_mbid,
-        track.album_id,
-        track.album_id,
-      ) as any[];
-      for (const asset of albumAssets) {
-        await copyTrackedAsset(asset, {
-          artistId: track.artist_metadata_id,
-          albumId: track.album_id,
-          librarySlot: track.library_slot,
-          libraryRoot: targetRoot,
-          fileType: asset.file_type,
-          canonicalArtistMbid: track.canonical_artist_mbid,
-          canonicalReleaseGroupMbid: track.canonical_release_group_mbid,
-          canonicalReleaseMbid: track.canonical_release_mbid,
-          provider: asset.provider || track.provider || null,
-          providerEntityType: (track.album_id || asset.provider_id) ? "album" : (asset.provider_entity_type || null),
-          providerId: track.album_id || asset.provider_id || null,
-        });
-      }
-
-      const lyrics = db.prepare(`
-        SELECT lf.*
-        FROM LyricFiles lf
-        LEFT JOIN ProviderItems lyric_item
-          ON lyric_item.entity_type = 'track'
-         AND lyric_item.provider = lf.provider
-         AND lyric_item.provider_id = lf.provider_id
-        LEFT JOIN ProviderEditionMembers lyric_member
-          ON lyric_member.member_item_id = lyric_item.id
-        LEFT JOIN ProviderTrackMatches lyric_match
-          ON lyric_match.provider_edition_member_id = lyric_member.id
-         AND lyric_match.match_state = 'accepted'
-        LEFT JOIN Recordings lyric_recording ON lyric_recording.id = lyric_match.recording_id
-        LEFT JOIN Tracks lyric_track ON lyric_track.id = lyric_match.track_id
-        WHERE lf.artist_id = ?
-          AND (
-            (? IS NOT NULL AND lf.canonical_recording_mbid = ?)
-            OR (? IS NOT NULL AND lf.canonical_track_mbid = ?)
-            OR (? IS NOT NULL AND lyric_recording.mbid = ?)
-            OR (? IS NOT NULL AND lyric_track.mbid = ?)
-            OR (? IS NULL AND ? IS NULL AND ? IS NOT NULL AND lf.provider_id = CAST(? AS TEXT))
-          )
-      `).all(
-        sidecarArtistId,
-        track.canonical_recording_mbid,
-        track.canonical_recording_mbid,
-        track.canonical_track_mbid,
-        track.canonical_track_mbid,
-        track.canonical_recording_mbid,
-        track.canonical_recording_mbid,
-        track.canonical_track_mbid,
-        track.canonical_track_mbid,
-        track.canonical_recording_mbid,
-        track.canonical_track_mbid,
-        track.media_id,
-        track.media_id,
-      ) as any[];
-      for (const lyric of lyrics) {
-        await copyTrackedAsset(lyric, {
-          artistId: track.artist_metadata_id,
-          albumId: track.album_id,
-          mediaId: track.media_id,
-          trackFileId: track.id,
-          librarySlot: track.library_slot,
-          libraryRoot: targetRoot,
-          quality: track.quality,
-          fileType: "lyrics",
-          canonicalArtistMbid: track.canonical_artist_mbid,
-          canonicalReleaseGroupMbid: track.canonical_release_group_mbid,
-          canonicalReleaseMbid: track.canonical_release_mbid,
-          canonicalTrackMbid: track.canonical_track_mbid,
-          canonicalRecordingMbid: track.canonical_recording_mbid,
-          provider: track.provider || lyric.provider || null,
-          providerEntityType: (track.provider_id || track.media_id || lyric.provider_id)
-            ? (track.provider_entity_type === "track" ? "track" : (lyric.provider_entity_type || "track"))
-            : (lyric.provider_entity_type || null),
-          providerId: track.provider_id || track.media_id || lyric.provider_id || null,
-        });
-      }
-    }
-  }
-
 }

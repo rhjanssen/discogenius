@@ -368,7 +368,7 @@ export class MetadataIdentityService {
             await recordIdentityStatus(result, options.provider);
             return result;
         }
-        const offer = accepted[0];
+        const offer = accepted.at(0);
         if (offer?.recording_mbid) {
             const result = this.result("track", mediaId, "verified", 1, "typed-provider-track-match", undefined, {
                 recordingId: offer.recording_mbid,
@@ -377,7 +377,7 @@ export class MetadataIdentityService {
             return result;
         }
 
-        if (offer.recording_id) {
+        if (offer?.recording_id) {
             const result = this.result(
                 "track",
                 mediaId,

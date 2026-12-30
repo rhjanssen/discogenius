@@ -259,7 +259,7 @@ test("handleHousekeeping reports monotonic progress and stops promptly when canc
     await handleHousekeeping(cancelJob as any, {
       updateCommandDescription: (_job: any, options: { progress?: number; description?: string }) => {
         cancelUpdates.push(options);
-        if (options.progress === 4) {
+        if (options.progress === 2) {
           CommandQueueManager.updateState(cancelId, {
             workerId: cancelJob.worker_id ?? undefined,
             payloadPatch: { cancelRequested: true },

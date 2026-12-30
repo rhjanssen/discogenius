@@ -652,7 +652,7 @@ const TrackList = <T extends TrackListItem>({
         {
           key: "cover",
           header: "",
-          width: "52px",
+          width: "40px",
           media: true,
           render: (track) => (
             <TrackCoverButton
@@ -667,7 +667,7 @@ const TrackList = <T extends TrackListItem>({
         {
           key: "number",
           header: "#",
-          width: "44px",
+          width: "32px",
           align: "center",
           render: (track, index) => {
             return (
@@ -821,7 +821,7 @@ const TrackList = <T extends TrackListItem>({
     trackColumns.push({
       key: "actions",
       header: "",
-      width: "44px",
+      width: "32px",
       align: "right",
       render: (track) => {
         const isDownloaded = isDownloadedTrack(track);

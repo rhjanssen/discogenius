@@ -241,6 +241,19 @@ test("UnmappedFilesService.deleteFiles (bulk) refuses before unlinking when any 
     // Neither file must have been unlinked
     assert.equal(fs.existsSync(unmappedLinkedPath), true, "Linked file must be preserved");
     assert.equal(fs.existsSync(genuineUnmappedPath), true, "Stray file must be preserved when batch is refused");
+
+    fs.writeFileSync(path.join(testRoot, "second.flac"), "second");
+    const id3 = Number(
+      db.prepare(`
+        INSERT INTO UnmappedFiles (file_path, relative_path, library_root, filename, extension, file_size)
+        VALUES (?, 'second.flac', ?, 'second.flac', 'flac', 6)
+      `).run(path.join(testRoot, "second.flac"), testRoot).lastInsertRowid,
+    );
+    const removal = service.deleteFiles([id2, id3]);
+    db.prepare("UPDATE TrackFiles SET file_path = ? WHERE file_path = ?").run(path.join(testRoot, "second.flac"), linkedPath);
+    await assert.rejects(removal, /path matches linked track file/i);
+    assert.equal(fs.existsSync(genuineUnmappedPath), false);
+    assert.equal(fs.existsSync(path.join(testRoot, "second.flac")), true, "a file imported meanwhile stays");
   } finally {
     fs.rmSync(testRoot, { recursive: true, force: true });
   }

@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import {CommandModel} from "./command-model.js";
 import {
     CATALOG_HYDRATION_COMMAND_NAMES,
-    CommandNames,
     NON_DOWNLOAD_COMMAND_NAMES,
     DOWNLOAD_OR_IMPORT_COMMAND_NAMES,
     isCatalogHydrationCommand,
@@ -14,7 +13,6 @@ import {
 } from "./command-liveness-policy.js";
 import {CommandQueueManager} from "./command-queue-manager.js";
 import { isSqliteWriteGateContended, withSqliteWriteGate } from "../../database.js";
-import { sqliteWritePressure } from "../../database/sqlite-write-mutex.js";
 import { CommandManager } from "./command.js";
 import { isBackgroundWorkPaused } from "./runtime-control.js";
 import { readIntEnv } from "../../utils/env.js";
@@ -86,21 +84,6 @@ export function computeAvailableCommandSlots(input: AvailableCommandSlotsInput):
         ? 1
         : 0;
     return Math.max(0, Math.min(executorSlots, input.poolIdleWorkers - importReservation));
-}
-
-/**
- * When at least one RefreshArtist is already active, gate starting an
- * additional concurrent RefreshArtist on `!sqliteWritePressure()` so slow-DB
- * hosts auto-serialize to 1 while SSD-DB hosts scale up.
- */
-export function shouldDeferConcurrentRefreshArtist(input: {
-    candidateName: string;
-    activeRefreshArtistCount: number;
-    dbWritePressure: boolean;
-}): boolean {
-    return input.candidateName === CommandNames.RefreshArtist
-        && input.activeRefreshArtistCount >= 1
-        && input.dbWritePressure;
 }
 
 function retryDelayForAttempt(attempt: number, baseMs: number, maxMs: number): number {
@@ -350,27 +333,11 @@ export class CommandExecutor {
                         CATALOG_HYDRATION_COMMAND_NAMES,
                         ["started"],
                     ).length;
-                    let activeRefreshArtistCount = CommandQueueManager.listJobsByTypesAndStatuses(
-                        [CommandNames.RefreshArtist],
-                        ["started"],
-                    ).length;
 
                     for (const candidate of candidates) {
                         if (started >= slotsAvailable) break;
                         // Skip jobs already being processed
                         if (this.activeJobs.has(candidate.id)) continue;
-
-                        if (shouldDeferConcurrentRefreshArtist({
-                            candidateName: candidate.name,
-                            activeRefreshArtistCount,
-                            dbWritePressure: sqliteWritePressure(),
-                        })) {
-                            this.logBlocked(
-                                candidate.name,
-                                "Deferring additional RefreshArtist while SQLite write pressure is elevated",
-                            );
-                            continue;
-                        }
 
                         const remainingSlotsIncludingThis = slotsAvailable - started;
                         if (shouldDeferCatalogHydration({
@@ -411,9 +378,6 @@ export class CommandExecutor {
                             started++;
                             if (isCatalogHydrationCommand(candidate.name)) {
                                 activeCatalogHydrationCount += 1;
-                            }
-                            if (candidate.name === CommandNames.RefreshArtist) {
-                                activeRefreshArtistCount += 1;
                             }
                             canStartCache.clear();
                         } else {

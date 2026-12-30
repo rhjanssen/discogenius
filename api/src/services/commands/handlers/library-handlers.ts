@@ -225,7 +225,7 @@ export const handleRenameArtist: CommandHandler<"RenameArtist"> = async (job, ct
             await ctx.yieldToEventLoop();
         }
         return ids;
-    }, true);
+    });
     ctx.updateCommandDescription(job, {
         progress: 100,
         description: `Renamed ${result.renamed} file(s), ${result.conflicts} conflict(s), ${result.missing} missing, ${result.errors.length} error(s), ${result.cleanedDirectories} empty folder(s) cleaned`,
@@ -279,10 +279,8 @@ export const handleRenameFiles: CommandHandler<"RenameFiles"> = async (job, ctx)
         progress: Math.max(5, job.progress),
         description: renameResume ? `Rename Files - ${renameResume}applying rename plan` : "Rename Files - applying rename plan",
     });
-    const explicitIds = Boolean(ids);
-    const resolvedIds = explicitIds
-        ? ids!
-        : RenameTrackFileService.getRenameWorkIds({
+    const resolvedIds = ids
+        ?? RenameTrackFileService.getRenameWorkIds({
             artistId: job.payload.artistId,
             albumId: job.payload.albumId,
             editionId: job.payload.editionId,
@@ -290,7 +288,7 @@ export const handleRenameFiles: CommandHandler<"RenameFiles"> = async (job, ctx)
             libraryRoot: job.payload.libraryRoot,
             fileTypes: job.payload.fileTypes,
         });
-    const result = await runRenameWorkUnit(job, ctx, () => resolvedIds, !explicitIds);
+    const result = await runRenameWorkUnit(job, ctx, () => resolvedIds);
     // Renaming changes paths, not library counts or file sizes.
     ctx.updateCommandDescription(job, {
         progress: 100,

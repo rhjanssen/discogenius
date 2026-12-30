@@ -191,18 +191,19 @@ export function comesFromAnotherArtist(db: Database.Database, providerTrackItemI
   return releases.length > 0 && releases.every((releaseId) => imitatesEdition(db, releaseId, editionId));
 }
 
-/** Provider releases in one window of ids that are matched to a release they only imitate. */
-export function readDerivativeMatches(db: Database.Database, after: number, to: number): Array<{ releaseId: number; matchId: number }> {
+/** Provider releases that are matched to an album of this artist which they only imitate. */
+export function readDerivativeMatches(db: Database.Database, artistMbid: string): Array<{ releaseId: number; matchId: number }> {
   return (db.prepare(`
     SELECT edition_match.id AS match_id, ${COMPARISON_SQL}
-    FROM ProviderItems item
+    FROM Albums release_group
+    JOIN AlbumEditions edition ON edition.release_group_id = release_group.id
     JOIN ProviderEditionMatches edition_match
-      ON edition_match.provider_edition_item_id = item.id
+      ON edition_match.edition_id = edition.id
      AND edition_match.match_state = 'accepted'
      AND edition_match.decision_source = 'automatic'
-    JOIN AlbumEditions edition ON edition.id = edition_match.edition_id
-    WHERE item.id > ? AND item.id <= ? AND item.entity_type = 'release'
-  `).all(after, to) as Array<ComparisonRow & { match_id: number }>)
+    JOIN ProviderItems item ON item.id = edition_match.provider_edition_item_id AND item.entity_type = 'release'
+    WHERE release_group.artist_mbid = ?
+  `).all(artistMbid) as Array<ComparisonRow & { match_id: number }>)
     .filter((row) => markerOf(db, row) !== null)
     .map((row) => ({ releaseId: row.release_id, matchId: row.match_id }));
 }

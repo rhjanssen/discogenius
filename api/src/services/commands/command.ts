@@ -18,6 +18,8 @@
 import { db } from '../../database.js';
 import { FileMutationJournal } from '../mediafiles/file-mutation-journal.js';
 import { hasAgedImportHandoff } from './import-admission.js';
+import { isBackgroundWorkPaused } from './runtime-control.js';
+import { SQL_JSON_LIST, jsonList } from '../../utils/sql-id-list.js';
 import {CommandModel} from "./command-model.js";
 import {CommandNames, DOWNLOAD_COMMAND_NAMES, isCommandName} from "./command-names.js";
 import {type CommandName} from "./command-queue-manager.js";
@@ -26,8 +28,8 @@ import {
     commandWritesLibraryFiles,
     getCommandDefinition,
     getCommandTypesForQueueCategory,
+    RUN_ALONE_COMMAND_NAMES,
     type CommandDefinition,
-    
 } from './command-registry.js';
 import type { CommandBodyCommon } from './command-bodies.js';
 
@@ -36,6 +38,8 @@ export interface CanStartCommandOptions {
     /** Job types to ignore when evaluating running-job exclusivity (e.g. download types for the Scheduler). */
     excludeRunningTypes?: readonly string[];
 }
+
+const RUN_ALONE_PATIENCE_MINUTES = 10;
 
 const HEAVY_LIBRARY_FILE_PASSES: ReadonlySet<string> = new Set([
     CommandNames.ConvertLossless,
@@ -61,6 +65,8 @@ export class CommandManager {
     static canStartCommand(jobType: string, payload?: CommandBodyCommon, refId?: string | null, options?: CanStartCommandOptions): { canStart: boolean; reason?: string } {
         const definition = this.getDefinition(jobType);
         const diskScope = commandDiskScope(definition);
+        const goesFirst = this.goesBefore(jobType);
+        if (goesFirst) return { canStart: false, reason: `"${goesFirst}" has waited long and goes first` };
         // A pending journal is a half-finished rename. Folder-scoped retag and
         // import skip live-owned intents (another folder-scoped writer in flight)
         // and wait only for abandoned/global recovery; global commands wait on all.
@@ -72,7 +78,7 @@ export class CommandManager {
         }
         // An aged import waits ahead of backup and other global maintenance.
         // It does not park a library retag: that work locks one album folder.
-        if (diskScope === "global" && jobType !== CommandNames.ImportDownload && hasAgedImportHandoff()) {
+        if (diskScope === "global" && this.waitingToRunAlone()?.name !== jobType && hasAgedImportHandoff()) {
             return { canStart: false, reason: 'A completed download is imported first' };
         }
 
@@ -196,6 +202,35 @@ export class CommandManager {
         }
 
         return { canStart: true };
+    }
+
+    /**
+     * The command that needs the disk or the machine for itself and has waited
+     * longest. There is always another import, retag or refresh, so after a
+     * while nothing new starts before it, as with Lidarr's exclusive commands.
+     */
+    private static waitingToRunAlone(): { name: CommandName; exclusive: boolean } | null {
+        if (isBackgroundWorkPaused() || FileMutationJournal.hasPending({ ignoreLiveOwners: true })) return null;
+        const row = db.prepare(`
+            SELECT name FROM commands
+            WHERE status = 'queued'
+              AND (name IN ${SQL_JSON_LIST}
+                OR (name = '${CommandNames.RescanFolders}' AND json_extract(payload, '$.addNewArtists') = 1))
+              AND created_at <= datetime('now', ?)
+              AND (retry_after IS NULL OR julianday(retry_after) <= julianday('now'))
+            ORDER BY created_at, id LIMIT 1
+        `).get(jsonList(RUN_ALONE_COMMAND_NAMES), `-${RUN_ALONE_PATIENCE_MINUTES} minutes`) as { name: CommandName } | undefined;
+        return row
+            ? { name: row.name, exclusive: row.name === CommandNames.RescanFolders || this.getDefinition(row.name).isExclusive }
+            : null;
+    }
+
+    /** Name of the command that has waited long enough for this one to make way, running or not. */
+    static goesBefore(jobType: string): string | null {
+        if ((DOWNLOAD_COMMAND_NAMES as readonly string[]).includes(jobType)) return null;
+        const waiting = this.waitingToRunAlone();
+        if (!waiting || waiting.name === jobType) return null;
+        return waiting.exclusive || commandWritesLibraryFiles(this.getDefinition(jobType)) ? this.getDefinition(waiting.name).name : null;
     }
 
     /** Name of a running command that changes library files. */

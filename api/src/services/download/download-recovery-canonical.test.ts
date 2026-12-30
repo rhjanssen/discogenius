@@ -13,7 +13,6 @@ dbModule.initDatabase();
 const { db } = dbModule;
 const {
   getExistingLibraryFiles,
-  getExistingLibraryMediaIds,
   isMissingImportFilesError,
   shouldQueueRedownloadForFailedImport,
 } = await import("./download-recovery.js");
@@ -198,13 +197,10 @@ test("download recovery resolves existing album files through canonical provider
     "audio",
   );
 
-  const recovered = getExistingLibraryMediaIds("album", "provider-album", "tidal", library.id);
-
-  assert.deepEqual(recovered, [String(track.id)]);
   const stereoFiles = getExistingLibraryFiles("album", "provider-album", "tidal", library.id);
   const spatialFiles = getExistingLibraryFiles("album", "provider-album", "tidal", spatialLibrary.id);
-  assert.equal(stereoFiles.length, 1);
-  assert.equal(spatialFiles.length, 1);
+  assert.deepEqual(stereoFiles.map(({ providerId }) => providerId), ["provider-track"]);
+  assert.deepEqual(spatialFiles.map(({ providerId }) => providerId), ["provider-track-spatial"]);
   assert.notEqual(stereoFiles[0]?.trackFileId, spatialFiles[0]?.trackFileId);
 
   fs.rmSync(filePath);
@@ -318,14 +314,10 @@ test("download recovery scopes equal video IDs to the command provider", () => {
     path.dirname(applePath),
   );
 
-  assert.deepEqual(
-    getExistingLibraryMediaIds("video", "99", "tidal"),
-    [String(recordingByMbid.get("tidal-recording"))],
-  );
-  assert.deepEqual(
-    getExistingLibraryMediaIds("video", "99", "apple-music"),
-    [String(recordingByMbid.get("apple-recording"))],
-  );
+  const filesOf = (provider: string) => getExistingLibraryFiles("video", "99", provider)
+    .map(({ trackFileId }) => db.prepare("SELECT filename FROM TrackFiles WHERE id = ?").pluck().get(trackFileId));
+  assert.deepEqual(filesOf("tidal"), ["tidal.mp4"]);
+  assert.deepEqual(filesOf("apple-music"), ["apple.mp4"]);
 });
 
 test("isMissingImportFilesError matches typed, serialized, and hint errors only", () => {

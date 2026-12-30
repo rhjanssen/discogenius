@@ -306,18 +306,30 @@ export async function probeOfferStreamability(target: OfferFailureTarget): Promi
   }
 }
 
-function markOfferUnavailable(database: Database.Database, offer: OfferFailureTarget, detail: string): void {
+/** Remember what a service said of an offer, also of a playlist track that no artist refresh has stored yet. */
+export function storeOfferAvailability(
+  database: Database.Database,
+  offer: OfferFailureTarget,
+  availability: string,
+  reason: string,
+): void {
   database.prepare(`
-    UPDATE ProviderItems
-    SET availability = 'unavailable', availability_reason = ?, checked_at = ?
-    WHERE provider = ? AND entity_type = ? AND provider_id = ?
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, availability, availability_reason, checked_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(provider, entity_type, provider_id) DO UPDATE SET
+      availability = excluded.availability, availability_reason = excluded.availability_reason, checked_at = excluded.checked_at
   `).run(
-    `${CONFIRMED_UNAVAILABLE_PREFIX}${detail}`.slice(0, 500),
-    new Date().toISOString(),
     String(offer.provider || "").trim().toLowerCase(),
     normalizeOfferEntityType(offer.entityType),
     String(offer.providerId || "").trim(),
+    availability,
+    reason.slice(0, 500),
+    new Date().toISOString(),
   );
+}
+
+function markOfferUnavailable(database: Database.Database, offer: OfferFailureTarget, detail: string): void {
+  storeOfferAvailability(database, offer, "unavailable", `${CONFIRMED_UNAVAILABLE_PREFIX}${detail}`);
 }
 
 /** The service delivered other audio than it lists, so another source has to supply the track. */

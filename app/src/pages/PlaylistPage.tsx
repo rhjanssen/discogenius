@@ -140,8 +140,8 @@ export default function PlaylistPage() {
           onCheckedValueChange={(_, { checkedItems }) => follow.mutate(checkedItems[0] as PlaylistDownloadMode)}
         >
           <MenuItemRadio name="mode" value="off">Do not download</MenuItemRadio>
-          <MenuItemRadio name="mode" value="tracks">Download tracks of artists you have</MenuItemRadio>
-          <MenuItemRadio name="mode" value="artists">Download tracks and monitor new artists</MenuItemRadio>
+          <MenuItemRadio name="mode" value="tracks">Download the tracks of this playlist</MenuItemRadio>
+          <MenuItemRadio name="mode" value="artists">Also monitor artists you do not have</MenuItemRadio>
         </MenuList>
       </MenuPopover>
     </Menu>

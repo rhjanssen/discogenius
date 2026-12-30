@@ -11,7 +11,6 @@ import { queueUpdateLibraryMetadata } from "../scheduler.js";
 import { CommandQueueManager } from "../command-queue-manager.js";
 import { CommandTrigger } from "../command-trigger.js";
 import { refreshListenerCounts } from "../../metadata/listener-count-service.js";
-import { dropImitatingReleases } from "../../music/matcher-replay-service.js";
 import { requestNewMusic, syncFollowedPlaylists } from "../../music/playlist-service.js";
 import type {CommandModel} from "../command-model.js";
 import type { CommandHandler } from "./handler-context.js";
@@ -41,11 +40,6 @@ export const handleHousekeeping: CommandHandler<"Housekeeping"> = async (job, ct
     await yieldFn();
     ctx.updateCommandDescription(job, { progress: 2, description: "Refreshing listener counts" });
     await refreshListenerCounts(null, phaseOptions);
-
-    checkCancelled();
-    await yieldFn();
-    ctx.updateCommandDescription(job, { progress: 4, description: "Dropping imitating releases" });
-    await dropImitatingReleases(phaseOptions);
 
     checkCancelled();
     await yieldFn();

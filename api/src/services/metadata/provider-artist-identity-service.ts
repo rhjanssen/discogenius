@@ -225,15 +225,16 @@ export function bestCanonicalArtistMatch(providerArtist: ProviderArtistIdentityI
 
 /**
  * Album titles normalized for cross-catalog comparison: provider titles carry
- * edition noise MusicBrainz release-group titles don't ("Deluxe Edition",
- * "(Remastered)", "[Explicit]"), so strip bracketed segments before the usual
- * search normalization.
+ * edition noise MusicBrainz release-group titles don't ("(Remastered)",
+ * "[Explicit]", Apple's "- Single"), so strip that before the usual search
+ * normalization.
  */
 function normalizeAlbumTitleForOverlap(title: string): string {
   return normalizeSearchText(
     String(title || "")
       .replace(/\((?:[^)]*)\)/g, " ")
-      .replace(/\[(?:[^\]]*)\]/g, " "),
+      .replace(/\[(?:[^\]]*)\]/g, " ")
+      .replace(/\s+-\s+(?:Single|EP)\s*$/i, " "),
   );
 }
 
@@ -725,25 +726,22 @@ export class ProviderArtistIdentityService {
         match = bestCanonicalArtistMatch(artist, candidates, provider);
       }
 
-      if (match) {
-        return {
-          mbid: match.artist.id,
-          status: match.status,
-          confidence: match.confidence,
-          method: match.method,
-        };
-      }
-
-      // Name/alias/URL evidence was inconclusive. Before giving up, compare
-      // discographies: fetch the provider artist's album titles (one API call)
-      // and look for a candidate whose release groups clearly share them.
-      if (options?.listProviderAlbumTitles || options?.listProviderAlbums) {
+      // Without a verified name or URL, compare discographies: fetch the provider
+      // artist's album titles (one API call). A likely name holds when it shares
+      // an album; else look for a candidate whose release groups clearly do.
+      if (match?.status !== "verified" && (options?.listProviderAlbumTitles || options?.listProviderAlbums)) {
         try {
           const providerAlbums = options.listProviderAlbums ? (await options.listProviderAlbums()).slice(0, 50) : [];
           const providerAlbumTitles = providerAlbums.length > 0
             ? providerAlbums.map((album) => album.title).filter(Boolean)
             : (await options.listProviderAlbumTitles?.() ?? []).slice(0, 50);
-          const overlapMatch = bestDiscographyOverlapMatch(providerAlbumTitles, candidates);
+          if (match) {
+            // Not every search answer lists the albums of an artist.
+            const likely = match.artist.Albums?.length ? match.artist : await catalogProviderRegistry.getActive().getArtist(match.artist.id);
+            const overlap = scoreDiscographyOverlap(providerAlbumTitles, likely);
+            if (overlap.sampled > 0 && overlap.matched === 0) match = null;
+          }
+          const overlapMatch = match ? null : bestDiscographyOverlapMatch(providerAlbumTitles, candidates);
           if (overlapMatch) {
             return {
               mbid: overlapMatch.artist.id,
@@ -752,7 +750,7 @@ export class ProviderArtistIdentityService {
               method: overlapMatch.method,
             };
           }
-          if (providerAlbums.length > 0) {
+          if (!match && providerAlbums.length > 0) {
             const releaseEvidenceCandidates = await findArtistCandidatesByProviderReleaseEvidence(artist, providerAlbums, provider);
             const releaseEvidenceMatch = bestProviderReleaseEvidenceArtistMatch(releaseEvidenceCandidates);
             if (releaseEvidenceMatch) {
@@ -767,6 +765,14 @@ export class ProviderArtistIdentityService {
         } catch (error) {
           console.warn(`[ProviderArtistIdentityService] Discography comparison for ${artist.name} failed:`, error);
         }
+      }
+      if (match) {
+        return {
+          mbid: match.artist.id,
+          status: match.status,
+          confidence: match.confidence,
+          method: match.method,
+        };
       }
 
       const normalizedName = normalizeSearchText(artist.name);
