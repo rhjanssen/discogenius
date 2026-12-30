@@ -17,7 +17,7 @@ Status: pending | in progress | decided | revisit
 - **Deezer:** `arl` cookie; one Streamrip MP3/FLAC download.
 - pending: video download → import → placement, any provider, end to end.
 - pending: unmapped-file / manual import on a real root.
-- pending: restart / idempotence of a completed download+import (must be a no-op).
+- done (2.64.0): the app killed at random moments during download, import, rename, retag and conversion; see PR #510.
 - pending: live-verify Wave 4 rejected-offers disclosure and Wave 1–3 performance fixes on Bastille and Bakermat after deploying `fix/after-2.49.0`.
 
 ## Features and architecture, still open

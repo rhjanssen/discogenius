@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.64.0] - 2026-12-30
+
 ### Changed
 
 - **A followed playlist can download all of its own tracks, and nothing else.** Auto-download skipped the artists you do not have, unless you let it monitor them, which brought everything they made. It now looks up the album of each such track and downloads only the track. "Also monitor artists you do not have" is still there as a choice.
