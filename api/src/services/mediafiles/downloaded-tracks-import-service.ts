@@ -1165,30 +1165,35 @@ export function persistDownloadedProviderProvenance(
     })();
 }
 
+/**
+ * The result of an import that was cut off after it had placed its files: the
+ * same ids a fresh organize reports, and only files that came from this
+ * download. A copy the library has from another source is not its result.
+ */
 function recoverExistingLibraryImport(
     type: string,
     providerId: string,
     provider: string,
     libraryId?: number | null,
+    trackOffers?: readonly DownloadTrackOffer[],
 ): OrganizeResult | null {
-    const recovered = getExistingLibraryFiles(type as any, providerId, provider, libraryId);
-    if (recovered.length === 0) {
-        return null;
-    }
-
-    // Recovery reports the SAME exact operation identity a fresh organize would,
-    // so downstream per-file writes never fall back to id-shaped guessing.
+    const downloaded = type === "album"
+        ? trackOffers?.length ? new Set(trackOffers.map((offer) => String(offer.providerTrackId))) : null
+        : new Set([providerId]);
     const importedTrackFileIds: Record<string, number> = {};
-    for (const entry of recovered) {
-        importedTrackFileIds[entry.mediaId] = entry.trackFileId;
+    for (const file of getExistingLibraryFiles(type as any, providerId, provider, libraryId)) {
+        if (file.providerId === null || file.provider !== provider || downloaded?.has(file.providerId) === false) continue;
+        importedTrackFileIds[file.providerId] = file.trackFileId;
     }
+    const processedTrackIds = Object.keys(importedTrackFileIds);
+    if (processedTrackIds.length === 0) return null;
 
-    const expectedTracks = resolveExpectedRecoveredTracks(type, providerId, recovered.length, provider);
+    const expectedTracks = resolveExpectedRecoveredTracks(type, providerId, processedTrackIds.length, provider);
     return {
         type,
         providerId,
-        processedTrackIds: recovered.map((entry) => entry.mediaId),
-        totalTracksInStaging: recovered.length,
+        processedTrackIds,
+        totalTracksInStaging: processedTrackIds.length,
         expectedTracks,
         importedTrackFileIds,
     } as OrganizeResult;
@@ -1493,7 +1498,7 @@ export class DownloadedTracksImportService {
         }
         const workspaceHasMedia = workspaceExists && listWorkspaceFiles(downloadPath, MEDIA_EXTENSIONS).length > 0;
         if (!workspaceHasMedia) {
-            const recovered = recoverExistingLibraryImport(type, providerId, provider, job.payload.libraryId);
+            const recovered = recoverExistingLibraryImport(type, providerId, provider, job.payload.libraryId, job.payload.trackOffers);
             if (!recovered) {
                 throw new MissingImportFilesError(type, providerId);
             }

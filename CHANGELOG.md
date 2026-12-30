@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- An import that was cut off after its files were in place, for one by an update or a stop, is finished at the next start. It was reported as failed with "0 exact offer contexts", and the album was downloaded again.
 - A playlist asks again the next day for a track whose download failed, from another source when the first one turned out bad. It asked once and never again. A track you deleted yourself stays away.
 - Tracks on a playlist are recognised when MusicBrainz writes the artist's name in another way, such as a‐ha.
 - A single track you download of an artist you do not follow keeps its album in the catalogue until the file is imported. Housekeeping could remove it while the download was still waiting.
