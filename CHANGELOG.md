@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file.
 - A song that lasts 5 to 10 seconds longer or shorter than MusicBrainz lists was downloaded again and again, and
   sometimes a lossless file made way for a compressed one. The check before a download now follows the import,
   and an import never replaces a good file by one that sounds worse.
+- When a renumbered album made songs change places, "Rename files" deleted them and downloaded them again. The songs
+  now move to their new names. Of two files of the same song it keeps the better one instead of deleting both.
 - An album put together from several releases kept labels of those other releases in its files: a year, a
   disc name, a review or a sort name of another album. Downloads now drop what the catalogue does not fill.
 - When an album got another cover, files that were already in the library kept the old one, also after

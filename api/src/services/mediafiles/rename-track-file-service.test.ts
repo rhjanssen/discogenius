@@ -1775,6 +1775,52 @@ test("an Atmos file moves out of the stereo library only when the edition's trac
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM TrackFiles").get() as { n: number }).n, 2);
 });
 
+test("songs that change places after a renumbering all end up under their own name, with their lyrics", async () => {
+  seedCanonicalGraph();
+  const { db } = dbModule;
+  const root = configModule.Config.getMusicPath();
+  const service = renameTrackFileServiceModule.RenameTrackFileService;
+  const folder = path.join(root, "Artist One", "Canonical Album");
+  fs.mkdirSync(folder, { recursive: true });
+  db.prepare("UPDATE Tracks SET title = 'Song' WHERE mbid = 'track-mbid-1'").run();
+  for (const number of [2, 3, 4]) {
+    db.prepare("INSERT INTO Recordings (foreign_recording_id, mbid, artist_mbid, title) VALUES (?, ?, 'artist-one-mbid', 'Song')")
+      .run(`recording-mbid-${number}`, `recording-mbid-${number}`);
+    db.prepare(`INSERT INTO Tracks (foreign_track_id, mbid, release_mbid, recording_mbid, medium_position, position, number, title)
+      VALUES (?, ?, 'release-mbid-1', ?, 1, ?, ?, 'Song')`).run(`track-mbid-${number}`, `track-mbid-${number}`, `recording-mbid-${number}`, number, String(number));
+  }
+  // Song 1 and 2 swapped places; 3 must go to 4, which is still at 5.
+  const oldPosition: Record<number, number> = { 1: 2, 2: 1, 3: 4, 4: 5 };
+  for (const [song, position] of Object.entries(oldPosition)) {
+    const audio = path.join(folder, `0${position} - Song.flac`);
+    const lyric = path.join(folder, `0${position} - Song.lrc`);
+    fs.writeFileSync(audio, `audio ${song}`);
+    fs.writeFileSync(lyric, `lyrics ${song}`);
+    const fileId = libraryFilesModule.LibraryFilesService.upsertLibraryFile({
+      fileStat: null, artistId: "1", albumId: null, mediaId: null, filePath: audio, libraryRoot: root, fileType: "track", quality: "LOSSLESS",
+      librarySlot: "stereo", canonicalArtistMbid: "artist-one-mbid", canonicalReleaseGroupMbid: "release-group-mbid-1",
+      canonicalReleaseMbid: "release-mbid-1", canonicalTrackMbid: `track-mbid-${song}`, canonicalRecordingMbid: `recording-mbid-${song}`,
+      provider: null, providerEntityType: null, providerId: null,
+    });
+    db.prepare(`INSERT INTO LyricFiles (artist_id, track_file_id, file_path, relative_path, library_root, extension,
+        canonical_artist_mbid, canonical_release_group_mbid, canonical_release_mbid, canonical_track_mbid, canonical_recording_mbid)
+      VALUES ('1', ?, ?, ?, ?, 'lrc', 'artist-one-mbid', 'release-group-mbid-1', 'release-mbid-1', ?, ?)`)
+      .run(fileId, lyric, path.relative(root, lyric), root, `track-mbid-${song}`, `recording-mbid-${song}`);
+  }
+
+  assert.deepEqual(service.getRenamePreviews({ artistId: "1" }).map((item) => item.conflict), [false, false, false, false]);
+  const result = await service.executeRenameArtist({ artistId: "1" });
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.conflicts, 0);
+  assert.deepEqual(fs.readdirSync(folder).sort(), [1, 2, 3, 4].flatMap((song) => [`0${song} - Song.flac`, `0${song} - Song.lrc`]));
+  for (const song of [1, 2, 3, 4]) {
+    assert.equal(fs.readFileSync(path.join(folder, `0${song} - Song.flac`), "utf8"), `audio ${song}`);
+    assert.equal(fs.readFileSync(path.join(folder, `0${song} - Song.lrc`), "utf8"), `lyrics ${song}`);
+    assert.equal(db.prepare("SELECT file_path FROM TrackFiles WHERE canonical_track_mbid = ?").pluck().get(`track-mbid-${song}`), path.join(folder, `0${song} - Song.flac`));
+  }
+});
+
 test("a duplicate whose twin is gone from disk is the only copy and is not deleted", async () => {
   seedCanonicalGraph();
   const musicRoot = configModule.Config.getMusicPath();
