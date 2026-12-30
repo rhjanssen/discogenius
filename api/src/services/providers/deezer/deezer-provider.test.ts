@@ -435,7 +435,7 @@ const NON_STREAMABLE_TRACEBACK = `
 │   38 │   # uses retired e-cdns-proxy hosts. Preserve the acquisition quality │
 │ ❱ 40 │   raise NonStreamableError(                                          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-NonStreamableError: Deezer requested quality unavailable: no media URL for this track; legacy 128 kbps fallback disabled.`;
+_NoMediaUrl: Deezer requested quality unavailable: no media URL for this track; legacy 128 kbps fallback disabled.`;
 
 const REGION_BLOCK_TRACEBACK = `
 ╭───────────────────── Traceback (most recent call last) ──────────────────────╮
@@ -449,7 +449,10 @@ test("a single track that Deezer refuses ends as unavailable, whatever the reaso
     ["quality"],
   );
   saveDeezerCredentials({ arl: "h".repeat(192) });
-  for (const outputTail of [NON_STREAMABLE_TRACEBACK, REGION_BLOCK_TRACEBACK]) {
+  for (const [outputTail, availability] of [
+    [NON_STREAMABLE_TRACEBACK, "other_quality"],
+    [REGION_BLOCK_TRACEBACK, "unavailable"],
+  ] as const) {
     const backend = new StreamripDeezerBackend(deezerRunner(1, outputTail, { count: 0 }));
     const error = await backend.download({
       provider: "deezer",
@@ -459,6 +462,7 @@ test("a single track that Deezer refuses ends as unavailable, whatever the reaso
     }, { onProgress: () => undefined }).then(() => null, (failure: unknown) => failure);
     assert.ok(error instanceof ProviderUnavailableError, String(error));
     assert.equal(error.entityType, "track");
+    assert.equal(error.availability, availability);
   }
 });
 

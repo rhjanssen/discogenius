@@ -2,6 +2,7 @@ import { markAcquisitionPlanningStale } from "../music/acquisition-planning-cont
 import { AcquisitionPlanInUseError, isAcquisitionPlanOwnedByCommand } from "../music/acquisition-plan-ownership.js";
 import { resolveImportedCatalogIdentity } from "../mediafiles/downloaded-tracks-import-service.js";
 import { ProviderUnavailableError } from "./provider-unavailable-error.js";
+import { RefreshAlbumService } from "../music/refresh-album-service.js";
 import {
     assessOfferDownloadFailure,
     storeOfferAvailability,
@@ -3208,6 +3209,10 @@ export class DownloadProcessor {
         target: OfferFailureTarget,
         error: unknown,
     ): Promise<{ markedUnavailable: boolean; count: number }> {
+        if (error instanceof ProviderUnavailableError && error.availability === "other_quality"
+            && await RefreshAlbumService.refreshRefusedQuality(target).catch(() => false)) {
+            return { markedUnavailable: false, count: 0 };
+        }
         const result = await assessOfferDownloadFailure(db, { ...target, error });
         return { markedUnavailable: result.markedUnavailable, count: result.count };
     }

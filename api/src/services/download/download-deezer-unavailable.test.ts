@@ -76,6 +76,39 @@ test("a delisted Deezer album is tried once per job and marked unavailable after
   assert.notEqual(getPendingAcquisitionPlanningRevision(), null, "the next missing pass replans instead of requeueing this offer");
 });
 
+test("an album that Deezer has as MP3 only stays available, in that quality", async () => {
+  saveDeezerCredentials({ arl: "c".repeat(192) });
+  const { streamingProviderManager } = await import("../providers/index.js");
+  const insert = db.prepare("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability) VALUES ('deezer', ?, ?, 'What''d I Say', 'available') RETURNING id").pluck();
+  const album = insert.get("release", "373706");
+  const track = insert.get("track", "4006540");
+  db.prepare("INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, medium_position, position) VALUES (?, ?, 1, 1)").run(album, track);
+  db.prepare("INSERT INTO ProviderItemAudioVariants (provider_item_id, variant_key, quality_class, lossless, availability) VALUES (?, 'stereo:lossless', 'lossless', 1, 'available')").run(track);
+
+  const outputTail = "ERROR    Error getting downloadable data for track 1 [4006540]: Deezer requested quality unavailable: no media URL for this track; legacy 128 kbps fallback disabled.";
+  downloadBackendRegistry.register(new StreamripDeezerBackend(async () => (
+    { exitCode: 0, outputTail, classifiedErrors: classifyStreamripOutput(outputTail), producedFiles: [] })));
+  const deezer = streamingProviderManager.getStreamingProvider("deezer");
+  const getAlbumTracks = deezer.getAlbumTracks;
+  deezer.getAlbumTracks = (async () => [{ providerId: "4006540", quality: "MP3_320", qualityTags: ["MP3_320"] }]) as unknown as typeof getAlbumTracks;
+  const processor = new DownloadProcessor() as any;
+  const request = { provider: "deezer", providerId: "373706", type: "album" };
+  try {
+    for (const commandId of [93004, 93005, 93006]) {
+      await assert.rejects(processor.downloadItem(commandId, "373706", "album", request, {
+        ...request, workerId: "deezer-mp3-test", abortController: new AbortController(), cancelRequested: false, timer: new PhaseTimer(),
+      }), ProviderUnavailableError);
+    }
+  } finally {
+    deezer.getAlbumTracks = getAlbumTracks;
+  }
+  assert.equal(db.prepare("SELECT availability FROM ProviderItems WHERE id = ?").pluck().get(album), "available");
+  assert.deepEqual(
+    db.prepare("SELECT quality_class FROM ProviderItemAudioVariants WHERE provider_item_id = ? AND availability = 'available'").pluck().all(track),
+    ["lossy"],
+  );
+});
+
 test("Deezer _NoMediaUrl falls back immediately to another connected provider", async () => {
   saveDeezerCredentials({ arl: "b".repeat(192) });
   const { streamingProviderManager } = await import("../providers/index.js");
