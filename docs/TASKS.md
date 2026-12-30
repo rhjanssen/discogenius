@@ -47,6 +47,11 @@ Status: pending | in progress | decided | revisit
 - pending: measure broad one/two-character search and cold track-list filters separately from selective album searches.
 - pending: profile cold statistics reads and video-update transactions during concurrent catalogue refresh after the
   Wave 2–4 read-worker and query fixes land on Primula.
+- Look up catalogue rows by our own integer id where it is known, not by MBID: rows with nearby ids
+  are on the same disk pages. Still by `release_mbid`: `catalog-track-reconciliation.ts`,
+  `album-organize.ts`, `audio-tag-service.ts`, `library-scan-metadata-match.ts`,
+  `musicbrainz-release-group-read-service.ts`, `release-track-replacement.ts`, `organizer.ts`,
+  `metadata-files.ts`, `refresh-artist-service.ts`, `download-queue-query-service.ts`.
 
 ## Artwork storage and embedding acceptance
 
