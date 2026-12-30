@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 
 import { rewriteWithout } from "../../database/rewrite-without.js";
-import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
+import { db, runGatedChunkedWrite } from "../../database.js";
 import { getConfigSection } from "../config/config.js";
 import { getMusicBrainzReleaseGroupIncludeDecision } from "../metadata/musicbrainz-release-group-filter.js";
 import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
@@ -251,14 +251,17 @@ async function pruneUnselectedPlans(max: number, beforeRead: () => Promise<boole
     )
   `;
   const next = db.prepare(`SELECT id FROM AcquisitionPlans WHERE id > ? AND ${unselected} ORDER BY id LIMIT ?`).pluck();
-  const remove = db.prepare(`DELETE FROM AcquisitionPlans WHERE id IN (SELECT value FROM json_each(?)) AND ${unselected}`);
+  const remove = db.prepare(`DELETE FROM AcquisitionPlans WHERE id = ? AND ${unselected}`);
   let removed = 0;
   let cursor = 0;
   while (removed < max && await beforeRead()) {
     const ids = next.all(cursor, Math.min(PLAN_BATCH_SIZE, max - removed)) as number[];
     if (ids.length === 0) break;
     cursor = ids[ids.length - 1];
-    removed += await withSqliteWriteGate(() => remove.run(JSON.stringify(ids)).changes, "housekeeping:prune-plans");
+    // One at a time: the tracks of a plan go with it, and on a hard disk those add up.
+    await runGatedChunkedWrite(ids, (id) => {
+      removed += remove.run(id).changes;
+    }, PLAN_BATCH_SIZE, "housekeeping:prune-plans");
   }
   return removed;
 }
