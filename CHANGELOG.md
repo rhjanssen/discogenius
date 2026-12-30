@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- A playlist asks again the next day for a track whose download failed, from another source when the first one turned out bad. It asked once and never again. A track you deleted yourself stays away.
 - Tracks on a playlist are recognised when MusicBrainz writes the artist's name in another way, such as a‐ha.
 - A single track you download of an artist you do not follow keeps its album in the catalogue until the file is imported. Housekeeping could remove it while the download was still waiting.
 - An artist of a streaming service is no longer taken for a namesake because that one has more albums, or because the name begins the same. When the name leaves doubt, the two must have an album in common. Following a playlist with new artists could bring the wrong discography in.

@@ -4,6 +4,7 @@ import { resolveImportedCatalogIdentity } from "../mediafiles/downloaded-tracks-
 import { ProviderUnavailableError } from "./provider-unavailable-error.js";
 import {
     assessOfferDownloadFailure,
+    storeOfferAvailability,
     clearOfferFailureStateOnSuccess,
     clearOfferFailureStreak,
     hasOfferFailureStreakOrNeedsCookies,
@@ -3177,7 +3178,7 @@ export class DownloadProcessor {
         fallback?: { provider: string; entityType: "track" | "album" | "release" | "video"; providerId: string },
     ): Promise<void> {
         let provider = fallback?.provider;
-        let entityType: string | undefined = fallback?.entityType;
+        let entityType: OfferFailureTarget["entityType"] | undefined = fallback?.entityType;
         let providerId = fallback?.providerId;
         let reason = error instanceof Error ? error.message : String(error);
         let availability = "unavailable";
@@ -3192,18 +3193,10 @@ export class DownloadProcessor {
             return;
         }
 
-        if (entityType === "album") entityType = "release";
-
+        const offer = { provider, entityType, providerId };
         await withSqliteWriteGate(() => {
-            db.prepare(`
-            UPDATE ProviderItems SET availability = ?, availability_reason = ?, checked_at = ?
-            WHERE provider = ? AND entity_type = ? AND provider_id = ?
-        `).run(availability, reason, new Date().toISOString(), provider, entityType, providerId);
-            clearOfferFailureStreak(db, {
-                provider: provider!,
-                entityType: entityType as OfferFailureTarget["entityType"],
-                providerId: providerId!,
-            });
+            storeOfferAvailability(db, offer, availability, reason);
+            clearOfferFailureStreak(db, offer);
             markAcquisitionPlanningStale();
         }, 'download:unavailable-resource');
     }

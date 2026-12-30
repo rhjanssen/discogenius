@@ -17,6 +17,7 @@ const { streamingProviderManager } = await import("../../services/providers/inde
 const { resolveMediaCoverProxyUrl } = await import("../../services/metadata/media-cover-service.js");
 const { updateConfig } = await import("../../services/config/config.js");
 
+const { storeOfferAvailability } = await import("../../services/download/offer-availability.js");
 const { catalogProviderRegistry } = await import("../../services/catalog/index.js");
 
 /** What MusicBrainz knows of artists that are not in the library. */
@@ -290,6 +291,24 @@ test("a playlist can ask for new music by itself, each track and artist once", a
   tracks = () => [listed("Something else", "Dire Straits"), listed("Unknown song", "Somebody"), listed("Expresso Love", "Dire Straits")];
   await syncFollowedPlaylists();
   assert.deepEqual(asked(), ["test-service p-Something else"], "only what is new on the list");
+
+  const track = mbid(7).replace(/0$/, "5");
+  const downloadFailed = () => db.prepare("INSERT INTO commands (name, status, payload) VALUES ('DownloadTrack', 'failed', ?)")
+    .run(JSON.stringify({ canonicalTrackMbid: track }));
+  const nextDay = async () => {
+    db.exec("DELETE FROM DownloadQueue");
+    await syncFollowedPlaylists();
+    db.exec("DELETE FROM commands");
+    return asked();
+  };
+  downloadFailed();
+  assert.deepEqual(await nextDay(), ["test-service p-Expresso Love"], "a track whose download failed is asked for again");
+  assert.deepEqual(await nextDay(), [], "but not one that arrived, also when its file is gone");
+  downloadFailed();
+  storeOfferAvailability(db, { provider: "test-service", entityType: "track", providerId: "p-Expresso Love" }, "unavailable", "Other music");
+  assert.deepEqual(await nextDay(), [], "nor from a source that delivered something else");
+  storeOfferAvailability(db, { provider: "test-service", entityType: "track", providerId: "p-Expresso Love" }, "available", "");
+  assert.deepEqual(await nextDay(), ["test-service p-Expresso Love"], "it waits for a source that has it");
   assert.equal((await ask(MIX, "PUT", { downloadMode: "everything" })).status, 400);
 
   tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];

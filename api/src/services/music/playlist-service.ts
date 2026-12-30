@@ -25,6 +25,7 @@ import {
   imageContainerFromImagesColumn,
   mediaCoverProxyUrl,
 } from "../metadata/media-cover-service.js";
+import { providerItemAvailableSql } from "../download/offer-availability.js";
 import { ProviderArtistIdentityService } from "../metadata/provider-artist-identity-service.js";
 import {
   matchProviderAlbumToReleaseGroup,
@@ -967,10 +968,10 @@ async function addToCatalogue(service: StreamingProvider, track: TrackRow, looke
 }
 
 /**
- * Ask for what is new on the list, each thing once. A track is downloaded from
- * the best known source, else as the service of the playlist has it. One that
- * is not in the catalogue is looked up there first, unless its artist is to be
- * followed too: then that brings the album.
+ * Ask for what is new on the list, each thing once, and again for what failed.
+ * A track is downloaded from the best known source, else as the service of the
+ * playlist has it. One that is not in the catalogue is looked up there first,
+ * unless its artist is to be followed too: then that brings the album.
  */
 export async function requestNewMusic(
   playlistId: number,
@@ -978,14 +979,26 @@ export async function requestNewMusic(
 ): Promise<void> {
   const playlist = db.prepare("SELECT * FROM Playlists WHERE id = ?").get(playlistId) as PlaylistRow | undefined;
   if (!playlist || playlist.download_mode === "off" || playlist.provider === OWN_PLAYLISTS.id) return;
-  const rows = db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? AND requested IS NOT 'track' ORDER BY position")
-    .all(playlist.id) as TrackRow[];
+  // Housekeeping reads the lists before it clears yesterday's commands, so it sees each failure once.
+  // A track that did arrive and that somebody deleted is not asked for again.
+  const failed = new Set(db.prepare(`
+    SELECT json_extract(payload, '$.canonicalTrackMbid') FROM commands
+    WHERE name = 'DownloadTrack' AND status = 'failed' AND json_valid(payload)
+  `).pluck().all());
+  const all = db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? ORDER BY position").all(playlist.id) as TrackRow[];
+  const retry = new Set(describeTracks(playlist.provider, failed.size > 0 ? all.filter(({ requested }) => requested === "track") : [])
+    .filter(({ state, trackMbid }) => state === "available" && failed.has(trackMbid)).map(({ position }) => position));
+  const rows = all.filter(({ requested, position }) => requested !== "track" || retry.has(position));
   const described = describeTracks(playlist.provider, rows);
   const pause = sliceWork();
   const downloads: Array<{ track: PlaylistTrackContract; queue: () => void }> = [];
   const strangers: PlaylistTrackContract[] = [];
   const notFound: PlaylistTrackContract[] = [];
   const lookedUpArtists = new Set<string>();
+  const refusedOnList = db.prepare(`
+    SELECT 1 FROM ProviderItems
+    WHERE provider = ? AND entity_type = 'track' AND provider_id = ? AND NOT ${providerItemAvailableSql("availability", "provider")}
+  `);
   const followed = new Set(db.prepare(`
     SELECT artist.mbid FROM LibraryArtists member JOIN ArtistMetadata artist ON artist.id = member.artist_metadata_id
     WHERE member.library_origin IS NOT 'album'
@@ -1009,7 +1022,13 @@ export async function requestNewMusic(
     }
     if (track.state === "available") {
       const wanted = { releaseGroupMbid: track.albumMbid!, canonicalTrackMbid: track.trackMbid, canonicalRecordingMbid: null };
-      const offer = await findTrackOffer(wanted) ?? { provider: playlist.provider, providerTrackId: row.provider_track_id, quality: null };
+      const offer = await findTrackOffer(wanted)
+        ?? (refusedOnList.get(playlist.provider, row.provider_track_id) ? null
+          : { provider: playlist.provider, providerTrackId: row.provider_track_id, quality: null });
+      if (!offer) {
+        notFound.push(track);
+        continue;
+      }
       downloads.push({
         track,
         queue: () => queueTrackDownload(offer, { ...wanted, title: track.title, artist: track.artistName, albumId: track.albumMbid }),
