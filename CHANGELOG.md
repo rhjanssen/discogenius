@@ -22,6 +22,9 @@ All notable changes to this project are documented in this file.
 - An import and an artist refresh hold up other changes for less long. The app kept
   six indexes up to date that nothing reads; the database maintenance removes them.
   The popularity and video updates now let other changes in between.
+- The first start of a new version no longer sets the owner of every music file again.
+  With the library folders mounted one by one that happened at each update, and took
+  minutes to hours on a hard disk.
 - Searches and track lists of Apple Music failed with "fetch failed" while the app was
   busy, and those albums were skipped until the next refresh. A connection now gets
   5 seconds instead of a quarter of a second.

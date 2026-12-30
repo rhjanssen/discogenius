@@ -217,6 +217,28 @@ normalize_tree() {
   fi
 }
 
+# With only the folders below it mounted, /library itself is a new, root-owned
+# volume in every new container. Its owner says nothing about the music, so each
+# folder is judged on its own.
+normalize_library() {
+  local library="$1"
+  local want_uid="$2"
+  local want_gid="$3"
+  local subdirs=("$library/stereo-music/" "$library/spatial-music/" "$library/music-videos/")
+  local subdir
+
+  # Other folders are only taken over together with a library of another owner.
+  if [[ "$(stat -c '%u:%g' "$library" 2>/dev/null)" != "$want_uid:$want_gid" ]]; then
+    subdirs=("$library"/*/)
+  fi
+  chown "$want_uid:$want_gid" "$library" 2>/dev/null || true
+  chmod u+rwX,g+rwX "$library" 2>/dev/null || true
+  for subdir in "${subdirs[@]}"; do
+    [[ -d "$subdir" ]] || continue
+    normalize_tree "${subdir%/}" "$want_uid" "$want_gid"
+  done
+}
+
 prepare_writable_dirs() {
   local want_uid want_gid
   want_uid="$(lookup_uid "$TARGET_USER")"
@@ -227,7 +249,7 @@ prepare_writable_dirs() {
   # the managed roots first without shallow-chowning them so normalize_tree
   # sees each root's real pre-chown owner.
   local root
-  for root in /config "$DB_DIR" /downloads /library; do
+  for root in /config "$DB_DIR" /downloads /library/stereo-music /library/spatial-music /library/music-videos; do
     ensure_dir "$root"
   done
 
@@ -236,16 +258,7 @@ prepare_writable_dirs() {
     normalize_tree "$DB_DIR" "$want_uid" "$want_gid"
   fi
   normalize_tree /downloads "$want_uid" "$want_gid"
-  normalize_tree /library "$want_uid" "$want_gid"
-
-  # Known category subdirs must exist and stay shallow-owned even when /library
-  # already matched want_uid:want_gid and skipped recursion above.
-  local subdir
-  for subdir in /library/stereo-music /library/spatial-music /library/music-videos; do
-    ensure_dir "$subdir"
-    chown "$want_uid:$want_gid" "$subdir" 2>/dev/null || true
-    chmod u+rwX,g+rwX "$subdir" 2>/dev/null || true
-  done
+  normalize_library /library "$want_uid" "$want_gid"
 }
 
 print_config_diagnostics() {

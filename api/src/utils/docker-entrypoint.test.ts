@@ -430,6 +430,41 @@ fi
   }
 });
 
+test("a new container does not walk through a music folder that already has the right owner", (t) => {
+  if (!BASH_BIN) {
+    t.skip("bash not available");
+    return;
+  }
+
+  const fx = createFixture("dg-entrypoint-library-");
+  try {
+    const library = path.join(fx.root, "library");
+    for (const name of ["stereo-music", "spatial-music", "someone-elses"]) mkdirSync(path.join(library, name), { recursive: true });
+    const libraryPosix = toPosixPath(library);
+    const logPosix = toPosixPath(fx.logFile);
+    writeExecutable(fx.binDir, "stat", `case "\${@: -1}" in */stereo-music) echo 568:568 ;; */library) echo "$LIBRARY_OWNER" ;; *) echo 0:0 ;; esac`);
+    for (const command of ["chown", "chmod"]) writeExecutable(fx.binDir, command, `echo "${command} $*" >> "${logPosix}"`);
+
+    const walked = (libraryOwner: string) => {
+      writeFileSync(fx.logFile, "", "utf8");
+      const res = runBash(
+        BASH_BIN!,
+        `set -euo pipefail; source "${toPosixPath(ENTRYPOINT_PATH)}"; normalize_library "${libraryPosix}" 568 568`,
+        { LIBRARY_OWNER: libraryOwner },
+        fx.binDir,
+      );
+      assert.equal(res.status, 0, res.stderr);
+      return readLogLines(fx.logFile)
+        .filter((line) => line.startsWith("chown -R "))
+        .map((line) => path.posix.basename(line));
+    };
+    assert.deepEqual(walked("0:0"), ["someone-elses", "spatial-music"]);
+    assert.deepEqual(walked("568:568"), ["spatial-music"]);
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test("prepare_writable_dirs invokes normalize_tree before any shallow chown on managed roots", () => {
   const entrypoint = readFileSync(ENTRYPOINT_PATH, "utf8");
   const fnMatch = /prepare_writable_dirs\(\)\s*\{([\s\S]*?)\n\}/.exec(entrypoint);
