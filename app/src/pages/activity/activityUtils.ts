@@ -164,7 +164,6 @@ export function formatJobDescription(job: JobLike): string {
         case "Housekeeping":
             return "Library maintenance and cleanup";
         case "ConfigPrune":
-            if (payload?.cleanupArtworkCache === true) return desc || "Cleaning artwork cache";
             return desc || (payload?.refreshArtworkPreference === true
                 ? "Updating library artwork and embedded covers"
                 : "Reconciling library metadata files");

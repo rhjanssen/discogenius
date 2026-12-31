@@ -4,6 +4,8 @@ import { DiskScanService } from "../../mediafiles/library-scan.js";
 import { retireSupersededCleanupCandidates } from "../../mediafiles/library-cleanup-plan.js";
 import { parseScanFileFilter } from "../../mediafiles/scan-file-filter.js";
 import { MoveArtistService } from "../../mediafiles/move-artist-service.js";
+import { libraryMetadataBackfillService } from "../../mediafiles/library-metadata-backfill.js";
+import { OrganizerService } from "../../mediafiles/organizer.js";
 import { RenameTrackFileService } from "../../mediafiles/rename-track-file-service.js";
 import { AudioTagService } from "../../mediafiles/audio-tag-service.js";
 import { parseFileSelectionIds } from "../../mediafiles/file-selection.js";
@@ -21,7 +23,7 @@ import { addPhaseTimings, PhaseTimer } from "../phase-timer.js";
 import { runRenameWorkUnit } from "../rename-work.js";
 import { fileCheckpointResumePrefix } from "../command-file-checkpoint.js";
 import { runScanWorkUnit } from "../scan-work.js";
-import { listLibraryArtistIds, runLibraryFileMaintenance, type LibraryMaintenanceStep } from "../library-maintenance-work.js";
+import { listLibraryArtistIds, runLibraryFileMaintenance } from "../library-maintenance-work.js";
 import { runRootInventoryWorkUnit } from "../root-inventory-work.js";
 
 /**
@@ -48,20 +50,14 @@ function formatReconcileSummary(prefix: string, result: ScanResult, reviewFiles 
  * covers, thumbnails, and container tags remain import/Retag responsibilities.
  */
 async function fillSidecarMetadata(
-    artistIds: string[],
+    artistId: string,
     skip: boolean | undefined,
     onProgress: (description: string) => void,
     progressPrefix: string,
 ): Promise<void> {
     if (skip) return;
     onProgress(`${progressPrefix} - checking sidecar files`);
-    if (artistIds.length > 0) {
-        for (const artistId of artistIds) {
-            await DiskScanService.fillMissingMetadataFiles(artistId);
-        }
-        return;
-    }
-    await DiskScanService.fillMissingMetadataFilesForLibrary();
+    await DiskScanService.fillMissingMetadataFiles(artistId);
 }
 
 /** With "Remove stray files" on, a full scan is followed by the same cleanup the preview shows. */
@@ -102,7 +98,7 @@ export const handleRescanFolders: CommandHandler<"RescanFolders"> = async (job, 
                 }),
             }));
             timer.merge(result.phaseTimings);
-            await timer.time("sidecarBackfillMs", () => fillSidecarMetadata([artistId], job.payload.skipMetadataBackfill,
+            await timer.time("sidecarBackfillMs", () => fillSidecarMetadata(artistId, job.payload.skipMetadataBackfill,
                 description => ctx.updateCommandDescription(job, { progress: progress(0.85), description }), baseLabel));
             ctx.updateCommandDescription(job, {
                 progress: progress(0.95), description: `${baseLabel} - updating artist statistics (${cursor + 1}/${total})`,
@@ -233,37 +229,14 @@ export const handleRenameArtist: CommandHandler<"RenameArtist"> = async (job, ct
     throwOnFileErrors("Rename", result.errors, result.renamed + result.skipped + result.missing);
 };
 
-function previewRenameArtist(artistId: string): LibraryMaintenanceStep {
-    const files = RenameTrackFileService.getRenamePreviews({ artistId });
-    const actionable = files.filter((item) => item.needs_rename);
-    return {
-        checked: files.length,
-        actionable: actionable.length,
-        collisions: actionable.filter((item) => item.conflict).length,
-        sample: actionable.filter((item) => item.expected_path).slice(0, 8)
-            .map((item) => ({ artistId, from: item.file_path, to: item.expected_path! })),
-    };
-}
-
 export const handleRenameFiles: CommandHandler<"RenameFiles"> = async (job, ctx) => {
     if (job.payload.library === true) {
-        const preview = job.payload.dryRun === true;
         await runLibraryFileMaintenance(job, ctx, {
-            kind: "rename",
-            mode: preview ? "preview" : "apply",
+            title: "Rename library",
             listArtists: listLibraryArtistIds,
-            onStart: () => {
-                if (preview) RenameTrackFileService.clearStaleRenameFlags();
-            },
             step: async (artistId) => {
-                if (preview) return previewRenameArtist(artistId);
                 const result = await RenameTrackFileService.executeRenameFilesByQuery({ artistId });
-                return {
-                    checked: result.renamed + result.skipped + result.conflicts + result.missing,
-                    actionable: result.renamed,
-                    collisions: result.conflicts,
-                    sample: [],
-                };
+                return { checked: result.renamed + result.skipped + result.conflicts + result.missing, changed: result.renamed };
             },
         });
         return;
@@ -345,37 +318,47 @@ export const handleRetagArtist: CommandHandler<"RetagArtist"> = async (job, ctx)
     throwOnFileErrors("Retag", result.errors, result.retagged + result.skipped + result.missing);
 };
 
+/** Bring covers, NFO files and lyrics next to the music in line with the metadata settings. */
+export const handleConfigPrune: CommandHandler<"ConfigPrune"> = async (job, ctx) => {
+    const replaceArtwork = job.payload.refreshArtworkPreference === true;
+    const title = replaceArtwork ? "Update library artwork" : "Apply metadata settings";
+    await runLibraryFileMaintenance(job, ctx, {
+        title,
+        listArtists: listLibraryArtistIds,
+        step: async (artistId, progress) => {
+            if (progress.cursor === 0) await OrganizerService.pruneDisabledMetadata();
+            const result = await libraryMetadataBackfillService.fillMissingMetadataFiles(artistId, {
+                repairMissingOnly: !replaceArtwork,
+                writeEmbeddedMediaMetadata: replaceArtwork,
+                onProgress: (message) => ctx.updateCommandDescription(job, {
+                    description: `${title}: artist ${progress.cursor + 1} of ${progress.total}, ${message}`,
+                }),
+            });
+            return {
+                checked: result.downloaded + result.skipped + result.failed,
+                changed: result.downloaded,
+                failed: replaceArtwork ? result.failed : 0,
+            };
+        },
+    });
+};
+
 export const handleRetagFiles: CommandHandler<"RetagFiles"> = async (job, ctx) => {
     if (job.payload.library === true && job.payload.stripOnly !== true) {
-        const preview = job.payload.dryRun === true;
         await runLibraryFileMaintenance(job, ctx, {
-            kind: "retag",
-            mode: preview ? "preview" : "apply",
+            title: "Retag library",
             listArtists: listLibraryArtistIds,
             step: async (artistId, progress) => {
-                if (preview) {
-                    const actionable = AudioTagService.getRetagWorkIds({ artistId }).length;
-                    const total = db.prepare(`
-                        SELECT COUNT(*) AS count FROM TrackFiles
-                        WHERE artist_metadata_id = ? AND file_type IN ('track', 'video')
-                    `).get(artistId) as { count: number } | undefined;
-                    return { checked: Number(total?.count ?? 0), actionable, collisions: 0, sample: [] };
-                }
                 const result = await AudioTagService.applyByQuery({
                     artistId,
                     onProgress: (completed, total) => {
                         ctx.updateCommandDescription(job, {
                             progress: Math.max(1, Math.min(99, Math.round(((progress.cursor + completed / Math.max(total, 1)) / Math.max(progress.total, 1)) * 100))),
-                            description: `Retag library apply ${progress.cursor + 1}/${progress.total} · ${completed}/${total} files`,
+                            description: `Retag library: artist ${progress.cursor + 1} of ${progress.total}, ${completed} of ${total} files`,
                         });
                     },
                 });
-                return {
-                    checked: result.retagged + result.skipped + result.missing,
-                    actionable: result.retagged,
-                    collisions: 0,
-                    sample: [],
-                };
+                return { checked: result.retagged + result.skipped + result.missing, changed: result.retagged };
             },
         });
         return;

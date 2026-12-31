@@ -66,7 +66,7 @@ import {
   type AlbumPageData,
   type AlbumTrack,
 } from "@/hooks/useAlbumPage";
-import { useMonitoring } from "@/hooks/useMonitoring";
+import { useAlbumMonitoring } from "@/hooks/useAlbumMonitoring";
 import { useAlbumDownload } from "@/hooks/useAlbumDownload";
 import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import { useToast } from "@/hooks/useToast";
@@ -304,7 +304,8 @@ const AlbumPage = () => {
   const location = useLocation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { toggleMonitor, isTogglingMonitor } = useMonitoring();
+  const setAlbumMonitored = useAlbumMonitoring();
+  const [isTogglingMonitor, setIsTogglingMonitor] = useState(false);
   const { downloadingTracks, handleDownloadTrack } = useTrackQueueActions();
   const { playingTrackId, toggle: togglePlayback } = usePlayer();
   const refreshDeferredAction = useQueuedAction({
@@ -785,14 +786,13 @@ const AlbumPage = () => {
     );
   }, [albumId, queryClient]);
 
-  const handleToggleMonitor = () => {
+  const handleToggleMonitor = async () => {
     if (!album) return;
-    toggleMonitor({ id: album.id, type: 'album', currentStatus: isMonitored });
-    updateAlbumPageCache((current) => ({
-      ...current,
-      album: { ...current.album, is_monitored: !isMonitored },
-    }));
-    dispatchLibraryUpdated();
+    setIsTogglingMonitor(true);
+    if (await setAlbumMonitored(album.id, !isMonitored)) {
+      await queryClient.invalidateQueries({ queryKey: ["albumPage", album.id] });
+    }
+    setIsTogglingMonitor(false);
   };
 
   const handleBackToAutomatic = async () => {

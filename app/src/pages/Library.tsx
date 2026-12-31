@@ -31,7 +31,7 @@ import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
 import { albumQualities } from "@/utils/albumSelectedQualityOffers";
-import { albumCompletion, artistCompletion } from "@/utils/artistDisplay";
+import { albumCompletion, artistCompletion, artistSubtitle } from "@/utils/artistDisplay";
 import { NotScannedBadge } from "@/components/ui/StatusBadges";
 import { useGridStyles } from "@/components/cards/cardStyles";
 import { MediaCard } from "@/components/cards/MediaCard";
@@ -45,10 +45,11 @@ import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import { useInfiniteScroll } from "@/hooks/useInfiniteScroll";
 import { navigateToAlbumTrack } from "@/utils/albumNavigation";
 import VideoGrid from "@/components/VideoGrid";
-import { useLibrary } from "@/hooks/useLibrary";
+import { catalogSort, useLibrary } from "@/hooks/useLibrary";
 import { ImportArtistsModal } from "@/components/ui/ImportArtistsModal";
 import { useTracks } from "@/hooks/useTracks";
 import { useVideos } from "@/hooks/useVideos";
+import { describeRemovedFiles, useAlbumMonitoring } from "@/hooks/useAlbumMonitoring";
 import { useToast } from "@/hooks/useToast";
 import { useSelectableCollection } from "@/hooks/useSelectableCollection";
 import { DataGrid, useDataGridCellStyles } from "@/components/DataGrid";
@@ -73,7 +74,7 @@ import {
   useLibraryArtistColumns,
 } from "@/pages/library/LibraryArtistsTab";
 import { EmptyLibrary } from "@/pages/library/EmptyLibrary";
-import { LibraryToolbar } from "@/pages/library/LibraryToolbar";
+import { LibraryToolbar, type LibrarySortBy } from "@/pages/library/LibraryToolbar";
 import type { LibraryTabKey } from "@/pages/library/libraryTabs";
 import { useLibraryFileMaintenance } from "@/pages/library/LibraryFileTools";
 import {
@@ -272,7 +273,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
   );
 
   // Sorting - load from persisted settings
-  const [sortBy, setSortBy] = useState<'name' | 'releaseDate' | 'popularity' | 'scannedAt'>(
+  const [sortBy, setSortBy] = useState<LibrarySortBy>(
     persistedSettings?.sortBy ?? 'popularity'
   );
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(
@@ -319,7 +320,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     libraryFilter,
     provider: albumProviderFilter,
     qualityTier: albumQualityTierFilter,
-    sort: sortBy,
+    sort: catalogSort(sortBy),
     dir: sortDirection,
     enabled: selectedTab === 'tracks',
   });
@@ -340,7 +341,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     downloaded: downloadedFilter,
     locked: lockedFilter,
     provider: albumProviderFilter,
-    sort: sortBy,
+    sort: catalogSort(sortBy),
     dir: sortDirection,
     enabled: selectedTab === 'videos',
   });
@@ -559,8 +560,11 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
   };
 
   const setSelectedAlbumMonitoring = async (monitored: boolean) => {
+    const removed = { removedFiles: 0, recycleBinDays: 0 };
     const { succeeded, failed } = await runSelectionActionWithConcurrency(albumSelection.selectedItems, async (album: any) => {
-      await api.updateAlbum(album.id, { monitored }, { allLibraries: true });
+      const result = await api.setAlbumMonitored(album.id, monitored);
+      removed.removedFiles += result?.removedFiles ?? 0;
+      removed.recycleBinDays = result?.recycleBinDays ?? 0;
       dispatchMonitorStateChanged({ type: "album", providerId: album.id, monitored });
     });
 
@@ -568,7 +572,8 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
       dispatchLibraryUpdated();
     }
 
-    showBulkResult(monitored ? "Monitoring enabled" : "Monitoring disabled", succeeded, failed);
+    const removedText = describeRemovedFiles(removed);
+    showBulkResult(monitored ? "Albums monitored" : removedText ? `Albums unmonitored. ${removedText}` : "Albums unmonitored", succeeded, failed);
     albumSelection.clearSelection();
   };
 
@@ -799,7 +804,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         imageUrl={imageUrl}
         alt={artist.name}
         title={artist.name}
-        subtitle={typeof albumCount === "number" ? `${albumCount} ${albumCount === 1 ? "release" : "releases"}` : "Artist"}
+        subtitle={artistSubtitle(artist, sortBy)}
         completion={artistCompletion(artist)}
         monitored={artist.is_monitored}
         onMonitorToggle={() => void applyArtistLibraryChange(
@@ -872,21 +877,11 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
     showVideos: musicVideosEnabled,
   });
 
-  const handleToggleAlbumMonitored = useCallback(async (e: React.MouseEvent, album: any) => {
+  const setAlbumMonitored = useAlbumMonitoring();
+  const handleToggleAlbumMonitored = useCallback((e: React.MouseEvent, album: any) => {
     e.stopPropagation();
-    const nextMonitored = !album.is_monitored;
-    try {
-      await api.updateAlbum(album.id, { monitored: nextMonitored }, { allLibraries: true });
-      dispatchMonitorStateChanged({
-        type: 'album',
-        providerId: album.id,
-        monitored: nextMonitored,
-      });
-      dispatchLibraryUpdated();
-    } catch (error) {
-      console.error('Failed to toggle album monitoring:', error);
-    }
-  }, []);
+    void setAlbumMonitored(album.id, !album.is_monitored);
+  }, [setAlbumMonitored]);
 
   const handleToggleAlbumLock = useCallback(async (e: React.MouseEvent, album: any) => {
     e.stopPropagation();
@@ -1483,7 +1478,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
           onOpenImport={() => setImportModalOpen(true)}
           isSelectionMode={isSelectionMode}
           onToggleSelectionMode={toggleSelectionMode}
-          sortBy={sortBy}
+          sortBy={selectedTab === "artists" ? sortBy : catalogSort(sortBy)}
           sortDirection={sortDirection}
           onSortByChange={setSortBy}
           onSortDirectionChange={setSortDirection}

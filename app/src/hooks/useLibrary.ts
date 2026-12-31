@@ -11,7 +11,9 @@ import { chosenOf, defaultArtistStatusFilters, defaultStatusFilters, type Status
 
 export type { Album, Artist, LibraryStats };
 
-type SortKey = "name" | "releaseDate" | "popularity" | "scannedAt";
+export type SortKey = "name" | "releaseDate" | "popularity" | "scannedAt" | "size";
+/** Only artists carry their size; the other lists then keep their most useful order. */
+export const catalogSort = (sort: SortKey) => sort === "size" ? "popularity" : sort;
 type SortDir = "asc" | "desc";
 type ActiveLibraryTab = "artists" | "albums" | "tracks" | "videos";
 type LibraryFilter = "all" | "stereo" | "spatial" | "video";
@@ -141,7 +143,7 @@ export const useLibrary = (options?: { activeTab?: ActiveLibraryTab }) => {
     libraryFilter: albumLibraryFilter,
     provider: albumProviderFilter,
     qualityTier: albumQualityTierFilter,
-    sort: listSort.sort,
+    sort: catalogSort(listSort.sort),
     dir: listSort.dir,
     search: searchQuery,
     enabled: activeTab === "albums",

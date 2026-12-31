@@ -41,6 +41,8 @@ export interface ArtistContract {
   /** Exact per-library artist state. Singular policy is null when memberships differ. */
   memberships?: ArtistLibraryMembershipContract[];
   last_scanned: string | null;
+  user_date_added?: string | null;
+  size_on_disk?: number;
   album_count?: number;
   monitored_album_count?: number;
   downloaded_album_count?: number;
@@ -299,6 +301,8 @@ function parseArtistContract(value: unknown, index: number): ArtistContract {
     policy,
     memberships,
     last_scanned: expectNullableString(record.last_scanned, `${label}.last_scanned`) ?? null,
+    user_date_added: expectNullableString(record.user_date_added, `${label}.user_date_added`),
+    size_on_disk: expectOptionalNumber(record.size_on_disk, `${label}.size_on_disk`),
     album_count: expectOptionalNumber(record.album_count, `${label}.album_count`),
     monitored_album_count: expectOptionalNumber(record.monitored_album_count, `${label}.monitored_album_count`),
     downloaded_album_count: expectOptionalNumber(record.downloaded_album_count, `${label}.downloaded_album_count`),

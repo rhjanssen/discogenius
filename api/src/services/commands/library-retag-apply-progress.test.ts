@@ -36,17 +36,12 @@ test("library retag apply reports file progress inside the current artist", asyn
 
   const id = queue.CommandQueueManager.push(queue.CommandNames.RetagFiles, {
     library: true,
-    dryRun: false,
     libraryMaintenance: {
       version: 1,
-      kind: "retag",
-      mode: "apply",
       artistIds: ["11", "22"],
       cursor: 0,
       checked: 0,
-      actionable: 0,
-      collisions: 0,
-      sample: [],
+      changed: 0,
     },
   });
   const job = queue.CommandQueueManager.claimForExecution(id, "retag-progress", 60_000);
@@ -70,6 +65,6 @@ test("library retag apply reports file progress inside the current artist", asyn
   }
   assert.equal(await context.persistCommandOutcome(job, continuation), "requeued");
   assert.deepEqual(progressCalls, [{ completed: 3, total: 10 }, { completed: 10, total: 10 }]);
-  assert.ok(descriptions.some((line) => line === "Retag library apply 1/2 · 3/10 files"), descriptions.join(" | "));
-  assert.ok(descriptions.some((line) => line === "Retag library apply 1/2 · 10/10 files"), descriptions.join(" | "));
+  assert.ok(descriptions.some((line) => line === "Retag library: artist 1 of 2, 3 of 10 files"), descriptions.join(" | "));
+  assert.ok(descriptions.some((line) => line === "Retag library: artist 1 of 2, 10 of 10 files"), descriptions.join(" | "));
 });

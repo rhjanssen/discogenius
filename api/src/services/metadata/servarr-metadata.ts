@@ -15,7 +15,7 @@ import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import { VARIOUS_ARTISTS_MBID } from "./various-artists.js";
 import { moveEditionToAlbum } from "../catalog/catalog-edition-move.js";
 import { isDeferredEditionWrite, reconcileRecordingRedirects } from "../catalog/catalog-recording-reconciliation.js";
-import {reconcilePendingVideoMediaCoverFolders} from "./media-cover-cache-retirement.js";
+import {reconcilePendingVideoMediaCoverFolders} from "./media-cover-video-relocation.js";
 import { collectCatalogRedirects, followTrackRecordings, groupConnectedEditions, normalizeEditionTracks, prepareEditionTrackPositions, reconcileEditionTrackIdentities } from "../catalog/catalog-track-reconciliation.js";
 import { CATALOG_DETAIL_BATCH_SIZE, type CatalogTrackArtistCredit } from "../catalog/catalog-provider.js";
 import { selectRelationshipBundle, type RelationshipBundle } from "../catalog/relationship-credit-model.js";

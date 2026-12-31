@@ -4,6 +4,33 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.74.0] - 2026-12-31
+
+### Added
+- **Settings for tags and names can be applied to the music you already have.** Metadata has "Retag library" and Media
+  management has "Rename library". Both work artist by artist beside your downloads and go on after a restart. The other
+  settings already work through the whole library when you save them, and now say so.
+- Artists can be sorted by size on disk. The library shows under each artist how many albums you keep and the value you sort
+  by: listeners, size, last scan or date added. The list of artists has a column for the size.
+- Unmonitoring an album tells how many files went, and how many days the recycle bin keeps them. Unmonitoring an artist
+  tells that the albums and files you have stay.
+
+### Changed
+- Covers in the library are smaller: eight in a row on a Full HD screen instead of six.
+- Audio and video quality are chosen the same way, from low to maximum, and each choice is explained. The texts about album
+  artists, codecs, unmonitoring and newly found artists are clearer.
+- Longer tags are written into FLAC and MP3 files in one go. On a hard disk an import of an album spent minutes on it.
+- Applying metadata settings and the daily folder scan run beside downloads and imports. They used to wait until everything
+  else was quiet and held up all other tasks meanwhile.
+
+### Removed
+- "Clean up" for the artwork cache and the preview step of the library-wide rename and retag. The first was needed once, for
+  covers of early versions.
+
+### Fixed
+- A file that had to move to the edition you follow, but did not get there because the app stopped, was taken back to its old
+  edition by the next scan. The move is finished now.
+
 ## [2.73.0] - 2026-12-31
 
 ### Added

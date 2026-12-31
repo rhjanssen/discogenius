@@ -1,12 +1,8 @@
-import { Button, Spinner } from "@fluentui/react-components";
-import { ArrowSortDownLines20Regular } from "@fluentui/react-icons";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
-import { SettingsChecks, SettingsGroup, SettingsRow, SettingsToggle } from "@/components/settings/SettingsRow";
+import { SettingsChecks, SettingsGroup, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { useCurationConfig } from "@/hooks/useCurationConfig";
-import { useQueuedAction } from "@/hooks/useQueuedAction";
-import { api } from "@/services/api";
 import { CreditedAlbumsSetting } from "./CreditedAlbumsSetting";
 import { RELEASE_TYPES, SPECIAL_TYPES } from "./settingsOptions";
 
@@ -24,15 +20,11 @@ const STATUSES = [
 export function CurationSettingsSection() {
     const curation = useCurationConfig();
     const config = curation.data;
-    const curate = useQueuedAction({
-        queued: { title: "Curation queued", description: "Every followed artist is curated in the background." },
-        failed: "Couldn't queue curation",
-    });
     return (
         <SettingsSection
             id="curation"
             title="Filters"
-            description="Which music of the artists you follow to keep, and in which version. What you choose yourself on an album is never changed."
+            description="Which music of the artists you follow to keep, and in which version. A change works through your whole library in the background, also for music you already have. What you choose yourself on an album is never changed."
         >
             <SettingsLoaded queries={[curation]}>
                 {() => (
@@ -53,7 +45,7 @@ export function CurationSettingsSection() {
                                 />
                                 <SettingsToggle
                                     title="Skip shorter single versions"
-                                    description="A radio edit counts as the song on the album, so it is no reason to keep the single. Files you already have stay."
+                                    description="A radio edit counts as the song on the album, so it is no reason to keep the single."
                                     checked={config?.skip_single_versions === true}
                                     onChange={(skip_single_versions) => void curation.update({ skip_single_versions })}
                                 />
@@ -105,17 +97,6 @@ export function CurationSettingsSection() {
                                 />
                             </SettingsCard>
                         </SettingsGroup>
-                        <SettingsCard>
-                            <SettingsRow title="Curate library" description="Applies these filters now, instead of at the next check.">
-                                <Button
-                                    icon={curate.running ? <Spinner size="tiny" /> : <ArrowSortDownLines20Regular />}
-                                    disabledFocusable={curate.running}
-                                    onClick={() => void curate.run(() => api.queueCuration())}
-                                >
-                                    Curate now
-                                </Button>
-                            </SettingsRow>
-                        </SettingsCard>
                     </>
                 )}
             </SettingsLoaded>

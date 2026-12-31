@@ -469,9 +469,10 @@ export const COMMAND_DEFINITIONS = {
   [CommandNames.ConfigPrune]: {
     type: CommandNames.ConfigPrune,
     name: "Apply metadata settings",
-    requiresDiskAccess: true,
+    requiresDiskAccess: false,
+    diskScope: "folder",
     isTypeExclusive: true,
-    isExclusive: true,
+    isExclusive: false,
     isLongRunning: true,
   },
   [CommandNames.MoveArtist]: {
@@ -760,10 +761,7 @@ export function commandTitle(jobType: string, body?: object | null): string {
     return `Import ${payload?.type}`;
   }
   if (jobType === CommandNames.RescanFolders && payload?.addNewArtists) return "Scan library";
-  if (jobType === CommandNames.ConfigPrune) {
-    if (payload?.cleanupArtworkCache === true) return "Clean artwork cache";
-    if (payload?.refreshArtworkPreference === true) return "Update library artwork";
-  }
+  if (jobType === CommandNames.ConfigPrune && payload?.refreshArtworkPreference === true) return "Update library artwork";
   return getCommandDefinition(jobType).name;
 }
 

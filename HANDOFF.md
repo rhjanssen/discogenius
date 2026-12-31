@@ -1,7 +1,15 @@
 # Handoff
 
 ## State (31 December 2026)
-- 2.73.0 is the newest release. A followed playlist downloads nothing, its tracks, the albums they are on, or everything by
+- 2.74.0: settings apply to the existing library (`POST /retag/library`, `POST /mediaFile/rename/library`, one artist per
+  turn), `ConfigPrune` and the scan with `addNewArtists` no longer run alone (one import of a box set of an hour held up
+  every other task on the live server), artists sort by size, artwork cache clean-up is gone. Of 198,175 files on a copy of
+  31 December 6,675 stood in the folder of another edition than the followed one: new moves are finished, about 4,000 old
+  ones are put right by the library-wide rename.
+- Imports are the limit on the live server since downloads are limited per service: over 91 albums an import took 62 s in the
+  middle and 246 s for the slowest tenth, with two at a time. Writing longer tags moved the sound within the file; since
+  2.74.0 that is one copy. Measure again with `phaseTimings` in `/history/activity`, then decide about more imports at once.
+- 2.73.0 is live since 31 December 14:17. A followed playlist downloads nothing, its tracks, the albums they are on, or everything by
   the artists; the lists Discogenius makes itself can too (their unknown songs go through `FindTrack`). Download limits are per
   service only. Album cards count the songs you have of an album that is not monitored.
 - From here on: fewer and larger releases, and the design as a whole instead of small repairs (Robert, 31 December). His list

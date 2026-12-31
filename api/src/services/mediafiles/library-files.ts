@@ -4342,19 +4342,20 @@ export class LibraryFilesService {
   static async removeFilesUserUnmonitored(
     releaseGroupMbid: string,
     options: { libraryIds: readonly number[]; editionIds?: readonly number[] },
-  ): Promise<void> {
-    if (getConfigSection("monitoring")?.remove_unmonitored_files !== true) return;
+  ): Promise<number> {
+    if (getConfigSection("monitoring")?.remove_unmonitored_files !== true) return 0;
     const album = db.prepare(`
       SELECT artist_mbid, id FROM Albums WHERE mbid = ?
     `).get(releaseGroupMbid) as { artist_mbid: string | null; id: number } | undefined;
-    if (!album?.artist_mbid) return;
-    await this.pruneUnmonitoredFiles(album.artist_mbid, {
+    if (!album?.artist_mbid) return 0;
+    const { deleted } = await this.pruneUnmonitoredFiles(album.artist_mbid, {
       mode: "immediate",
       libraryIds: options.libraryIds,
       releaseGroupIds: [album.id],
       editionIds: options.editionIds,
       filesOnly: true,
     });
+    return deleted;
   }
 
   /**

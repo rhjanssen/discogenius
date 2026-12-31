@@ -15,6 +15,7 @@ import { clearUserExclusions, followersOfAlbum } from "./library-user-decisions.
 import { queueArtistWorkflow } from "./artist-workflow.js";
 import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
 import { queueChosenAlbumIntake } from "./artist-monitoring.js";
+import { getConfigSection } from "../config/config.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { ensureAlbumInCatalog } from "../metadata/album-hydration.js";
 
@@ -24,6 +25,9 @@ interface AlbumUpdateResult {
     monitored?: boolean;
     status?: number;
     message?: string;
+    /** What an unmonitor removed on disk, and for how many days the recycle bin keeps it. */
+    removedFiles?: number;
+    recycleBinDays?: number;
 }
 
 export class AlbumCommandService {
@@ -110,15 +114,16 @@ export class AlbumCommandService {
     }
 
     /** What follows an unmonitor on disk, so after the write gate is released. */
-    private static async removeUnmonitoredAlbumFiles(releaseGroupMbid: string, scope: AlbumLibraryScope): Promise<void> {
+    private static async removeUnmonitoredAlbumFiles(releaseGroupMbid: string, scope: AlbumLibraryScope): Promise<Pick<AlbumUpdateResult, "removedFiles" | "recycleBinDays">> {
         const releaseGroup = this.releaseGroupExists(releaseGroupMbid);
-        if (!releaseGroup) return;
+        if (!releaseGroup) return {};
         const libraryIds = resolveScopedLibraryIds(db, scope);
-        await LibraryFilesService.removeFilesUserUnmonitored(releaseGroupMbid, { libraryIds });
+        const removedFiles = await LibraryFilesService.removeFilesUserUnmonitored(releaseGroupMbid, { libraryIds });
         await withSqliteWriteGate(() => {
             removeArtistWithoutChosenAlbum(db, libraryIds, releaseGroup.id);
             ArtistStatisticsService.refreshForReleaseGroupMbids([releaseGroupMbid]);
         }, "album:unmonitored-files");
+        return { removedFiles, recycleBinDays: getConfigSection("monitoring").recycle_bin_days };
     }
 
     /** Set release-group wanted state in the Libraries the caller named. */
@@ -127,11 +132,10 @@ export class AlbumCommandService {
         monitored: boolean,
         scope: AlbumLibraryScope,
         intake?: Parameters<typeof queueChosenAlbumIntake>[1],
-    ): Promise<{ success: boolean; albumId: string; monitored: boolean; message?: string; status?: number }> {
+    ): Promise<AlbumUpdateResult> {
         if (monitored) await this.ensureListedAlbumInCatalog(albumId);
         if (await withSqliteWriteGate(() => this.setReleaseGroupMonitored(albumId, monitored, scope, intake), "route:v1:album")) {
-            if (!monitored) await this.removeUnmonitoredAlbumFiles(albumId, scope);
-            return { success: true, albumId, monitored };
+            return { success: true, albumId, monitored, ...(monitored ? {} : await this.removeUnmonitoredAlbumFiles(albumId, scope)) };
         }
 
         return { success: false, albumId, monitored, message: 'Release group not found', status: 404 };
@@ -194,8 +198,8 @@ export class AlbumCommandService {
         const result = await withSqliteWriteGate(
             () => this.applyAlbumUpdate(albumId, monitored, monitoredLock, scope), "route:v1:album",
         );
-        if (monitored === false && result.status !== 404) await this.removeUnmonitoredAlbumFiles(albumId, scope);
-        return result;
+        if (monitored !== false || result.status === 404) return result;
+        return { ...result, ...await this.removeUnmonitoredAlbumFiles(albumId, scope) };
     }
 
     private static applyAlbumUpdate(

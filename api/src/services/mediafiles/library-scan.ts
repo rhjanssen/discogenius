@@ -1706,13 +1706,6 @@ export class DiskScanService {
         });
     }
 
-    static async fillMissingMetadataFilesForLibrary(): Promise<MetadataFillResult> {
-        return libraryMetadataBackfillService.fillMissingMetadataFilesForLibrary({
-            writeEmbeddedMediaMetadata: false,
-            repairMissingOnly: true,
-        });
-    }
-
     // ==========================================================================
     // Private: File matching and indexing helpers
     // ==========================================================================

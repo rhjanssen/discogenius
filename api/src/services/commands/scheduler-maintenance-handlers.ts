@@ -6,9 +6,7 @@ import {
     collectHealthDiagnosticsSnapshot,
     type HealthDiagnosticsSnapshot,
 } from "./health.js";
-import { libraryMetadataBackfillService, type MetadataFillOptions } from "../mediafiles/library-metadata-backfill.js";
-import { OrganizerService } from "../mediafiles/organizer.js";
-import { CommandModel, type CommandModelOf } from "./command-model.js";
+import { CommandModel } from "./command-model.js";
 import { CommandNames } from "./command-names.js";
 import { getConfigSection } from "../config/config.js";
 import { CommandQueueManager } from "./command-queue-manager.js";
@@ -29,56 +27,6 @@ export interface SchedulerJobDescriptionUpdate {
 export interface SchedulerMaintenanceHandlerContext {
     updateCommandDescription: (options: SchedulerJobDescriptionUpdate) => void;
     yieldToEventLoop?: () => Promise<void>;
-}
-
-export interface ConfigPruneMaintenanceDependencies {
-    pruneDisabledMetadata: () => Promise<void>;
-    reconcileLibraryMetadata: (options: MetadataFillOptions) => Promise<{
-        downloaded: number;
-        failed: number;
-        skipped: number;
-    }>;
-}
-
-const CONFIG_PRUNE_DEPENDENCIES: ConfigPruneMaintenanceDependencies = {
-    pruneDisabledMetadata: () => OrganizerService.pruneDisabledMetadata(),
-    reconcileLibraryMetadata: options => libraryMetadataBackfillService.fillMissingMetadataFilesForLibrary(options),
-};
-
-/** Reconcile actual library owners once. The backfill resolves selected
- * edition/artist artwork before replacing sidecars and embedded covers. */
-export async function runConfigPruneMaintenance(
-    job: CommandModelOf<typeof CommandNames.ConfigPrune>,
-    context: SchedulerMaintenanceHandlerContext,
-    dependencies: ConfigPruneMaintenanceDependencies = CONFIG_PRUNE_DEPENDENCIES,
-): Promise<void> {
-    if (job.payload.cleanupArtworkCache === true) {
-        if (job.payload.refreshArtworkPreference === true) throw new Error("Complete library artwork replacement before starting cache cleanup");
-        const { runArtworkCacheWork } = await import("./artwork-cache-work.js");
-        return runArtworkCacheWork(job,context);
-    }
-    const refreshArtworkPreference = job.payload.refreshArtworkPreference === true;
-    if (refreshArtworkPreference) {
-        context.updateCommandDescription({ progress: 1, description: "Applying library artwork settings" });
-    }
-    const fillOptions: MetadataFillOptions = {
-        repairMissingOnly: !refreshArtworkPreference,
-        writeEmbeddedMediaMetadata: refreshArtworkPreference,
-        onProgress: refreshArtworkPreference ? description => context.updateCommandDescription({
-            description: `Applying selected artwork - ${description}`,
-        }) : undefined,
-    };
-    await dependencies.pruneDisabledMetadata();
-    const reconciliation = await dependencies.reconcileLibraryMetadata(fillOptions);
-    if (refreshArtworkPreference && reconciliation.failed > 0) {
-        throw new Error(`Artwork preference update incomplete: ${reconciliation.failed} library metadata operation(s) failed`);
-    }
-    if (refreshArtworkPreference) {
-        context.updateCommandDescription({
-            progress: 100,
-            description: `Artwork preference applied; reconciled ${reconciliation.downloaded} library metadata file(s), 0 failed`,
-        });
-    }
 }
 
 export function formatHealthCheckDescription(snapshot: HealthDiagnosticsSnapshot): string {
@@ -201,9 +149,6 @@ export async function runLowCouplingMaintenanceJob(
                     : 'Library metadata index is current',
             });
             return;
-        }
-        case CommandNames.ConfigPrune: {
-            return runConfigPruneMaintenance(job, context);
         }
         case CommandNames.ConvertLossless: {
             const { runConvertLossless } = await import("./audio-file-maintenance.js");

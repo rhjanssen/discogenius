@@ -1,7 +1,7 @@
 import { Accordion, AccordionHeader, AccordionItem, AccordionPanel, SpinButton, makeStyles } from "@fluentui/react-components";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
-import { SettingsChoices, SettingsRow, SettingsToggle } from "@/components/settings/SettingsRow";
+import { SettingsRow, SettingsSegments, SettingsToggle } from "@/components/settings/SettingsRow";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { useCurationConfig } from "@/hooks/useCurationConfig";
 import { useUserSettings } from "@/hooks/useUserSettings";
@@ -16,20 +16,20 @@ export function AudioQualitySettingsSection() {
     const styles = useStyles();
     const { query, qualitySettings, updateQualitySettings } = useUserSettings();
     const curation = useCurationConfig();
+    const quality = qualitySettings?.audio_quality ?? "max";
     return (
         <SettingsSection id="audio-quality" title="Audio" description="The quality to download and keep.">
             <SettingsLoaded queries={[query, curation]}>
                 {() => (
                     <>
                         <SettingsCard>
-                            <SettingsChoices
-                                label="Audio quality"
-                                value={qualitySettings?.audio_quality ?? "max"}
+                            <SettingsSegments
+                                title="Audio quality"
+                                description={QUALITIES.find(({ value }) => value === quality)?.description}
+                                value={quality}
                                 options={QUALITIES}
                                 onChange={(audio_quality) => void updateQualitySettings({ audio_quality })}
                             />
-                        </SettingsCard>
-                        <SettingsCard>
                             <SettingsToggle
                                 title="Spatial audio"
                                 description="Also keep a separate Dolby Atmos library, next to the stereo one."

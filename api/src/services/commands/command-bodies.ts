@@ -149,8 +149,6 @@ export interface FileWorkRestartResume {
 }
 
 export interface CommandBodyCommon {
-  artworkCacheWork?: { version: 1; stage?: "adopt" | "retire"; root: string; rootIdentity: string; family: number; after: string;
-    current?: {name:string;after:string}; directories?:number };
   cancelRequested?: boolean;
   retagWork?: RetagWorkCheckpoint;
   renameWork?: { version: 1 };
@@ -162,14 +160,11 @@ export interface CommandBodyCommon {
   /** Library-wide rename or retag, one artist per queue turn. */
   libraryMaintenance?: {
     version: 1;
-    kind: "rename" | "retag";
-    mode: "preview" | "apply";
     artistIds: string[];
     cursor: number;
     checked: number;
-    actionable: number;
-    collisions: number;
-    sample: Array<{ artistId: string; from: string; to: string }>;
+    changed: number;
+    failed?: number;
   };
   id?: string;
   ids?: number[];
@@ -349,7 +344,6 @@ export interface ConfigPruneCommand extends CommandBodyCommon {
    * Explicit library artwork replacement; ordinary repair remains missing-only.
    */
   refreshArtworkPreference?: boolean;
-  cleanupArtworkCache?: boolean;
 }
 
 export interface MoveArtistCommand extends CommandBodyCommon {
@@ -370,8 +364,6 @@ export interface RenameFilesCommand extends CommandBodyCommon {
   applyAll?: boolean;
   /** Whole library, one artist per queue turn. */
   library?: boolean;
-  dryRun?: boolean;
-  previewCommandId?: number;
 }
 
 export interface RenameArtistCommand extends CommandBodyCommon {
@@ -483,8 +475,6 @@ export interface RetagFilesCommand extends CommandBodyCommon {
   stripOnly?: boolean;
   /** Whole library, one artist per queue turn. */
   library?: boolean;
-  dryRun?: boolean;
-  previewCommandId?: number;
 }
 
 export interface RetagArtistCommand extends CommandBodyCommon {

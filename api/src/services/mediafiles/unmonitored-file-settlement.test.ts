@@ -743,6 +743,21 @@ test("repeated settlements coalesce moved-file RetagFiles jobs into a single que
   assert.deepEqual(JSON.parse(rows[0].payload).ids, [firstMove, secondMove]);
 });
 
+test("unmonitoring an album says how many files went, and how long the recycle bin keeps them", async () => {
+  const { AlbumCommandService } = await import("../music/album-command-service.js");
+  const unmonitor = () => AlbumCommandService.updateAlbum("group-1", false, undefined, { kind: "all-audio-libraries" });
+  await CurationService.processAll(ARTIST);
+  file(102, CD, "2018");
+  updateConfig("monitoring", { remove_unmonitored_files: false, recycle_bin_days: 7 });
+  assert.equal((await unmonitor()).removedFiles, 0);
+  assert.deepEqual(onDisk(), on(102, "2018"), "with the setting off, files stay");
+
+  updateConfig("monitoring", { remove_unmonitored_files: true });
+  const { removedFiles, recycleBinDays } = await unmonitor();
+  assert.deepEqual({ removedFiles, recycleBinDays }, { removedFiles: 1, recycleBinDays: 7 });
+  assert.equal(db.prepare("SELECT COUNT(*) FROM TrackFiles").pluck().get(), 0);
+});
+
 function captureMoveGateSql(
   t: TestContext,
   holdsWriteMutex: () => boolean,

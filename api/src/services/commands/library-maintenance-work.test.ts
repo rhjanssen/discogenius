@@ -21,7 +21,7 @@ beforeEach(() => {
 });
 after(() => closeActiveSchemaDb(database.dbModule, tempDir));
 
-function claim(workerId: string, payload: Record<string, unknown> = { library: true, dryRun: true }): CommandModelOf<"RenameFiles"> {
+function claim(workerId: string, payload: Record<string, unknown> = { library: true }): CommandModelOf<"RenameFiles"> {
   const id = queue.CommandQueueManager.push(queue.CommandNames.RenameFiles, payload);
   const job = queue.CommandQueueManager.claimForExecution(id, workerId, 60_000)!;
   assert.equal(job.name, "RenameFiles");
@@ -45,76 +45,70 @@ async function checkpoint(job: CommandModelOf<"RenameFiles">, callback: () => Pr
   assert.equal(queue.CommandQueueManager.get(job.id)?.status, "queued");
 }
 
-test("library rename preview walks one artist per turn and keeps the event loop free", async () => {
+test("a library pass takes one artist per turn and resumes after the last one", async () => {
   const job = claim("rename-one");
   const visited: string[] = [];
-  const started: number[] = [];
   const yields = { count: 0 };
   const options = {
-    kind: "rename" as const,
-    mode: "preview" as const,
+    title: "Rename library",
     listArtists: () => ["1", "2", "1"],
-    onStart: () => { started.push(1); },
     step: async (artistId: string) => {
       visited.push(artistId);
-      return {
-        checked: 10,
-        actionable: artistId === "1" ? 3 : 1,
-        collisions: artistId === "1" ? 1 : 0,
-        sample: artistId === "1"
-          ? [{ artistId, from: "/old/a.flac", to: "/new/a.flac" }]
-          : [],
-      };
+      return { checked: 10, changed: artistId === "1" ? 3 : 1 };
     },
   };
 
   await checkpoint(job, () => work.runLibraryFileMaintenance(job, handlerContext(yields), options));
   assert.deepEqual(visited, ["1"]);
-  assert.equal(started.length, 1);
   assert.equal(yields.count, 1);
 
   const second = queue.CommandQueueManager.claimForExecution(job.id, "rename-two", 60_000)! as CommandModelOf<"RenameFiles">;
-  const finished = await work.runLibraryFileMaintenance(second, handlerContext(yields), {
+  const descriptions: string[] = [];
+  await work.runLibraryFileMaintenance(second, {
+    ...handlerContext(yields),
+    updateCommandDescription(_job, options) { if (options.description) descriptions.push(options.description); },
+  }, {
     ...options,
     listArtists: () => { throw new Error("Artist list must be taken from the checkpoint"); },
-    onStart: () => { started.push(2); },
   });
-  assert.equal(finished, undefined);
   assert.deepEqual(visited, ["1", "2"]);
-  assert.deepEqual(started, [1]);
-  assert.equal(yields.count, 2);
-
-  const report = work.readLibraryMaintenanceCommand(job.id, queue.CommandNames.RenameFiles);
-  assert.equal(report?.mode, "preview");
-  assert.equal(report?.progress?.cursor, 2);
-  assert.equal(report?.progress?.total, 2);
-  assert.equal(report?.progress?.checked, 20);
-  assert.equal(report?.progress?.actionable, 4);
-  assert.equal(report?.progress?.collisions, 1);
-  assert.deepEqual(report?.sample, [{ artistId: "1", from: "/old/a.flac", to: "/new/a.flac" }]);
+  assert.equal(descriptions.at(-1), "Rename library finished: 4 of 20 files changed, 2 artists");
   assert.equal(await context.persistCommandOutcome(second, null), "completed");
 });
 
-test("an empty library maintenance run finishes in one turn", async () => {
+test("an empty library finishes in one turn", async () => {
   const job = claim("rename-empty");
   const yields = { count: 0 };
   await work.runLibraryFileMaintenance(job, handlerContext(yields), {
-    kind: "rename",
-    mode: "preview",
+    title: "Rename library",
     listArtists: () => [],
     step: async () => { throw new Error("Must not step"); },
   });
-  const report = work.readLibraryMaintenanceCommand(job.id, queue.CommandNames.RenameFiles);
-  assert.equal(report?.progress?.cursor, 0);
-  assert.equal(report?.progress?.total, 0);
-  assert.equal(report?.progress?.checked, 0);
   assert.equal(yields.count, 0);
 });
 
-test("readLibraryMaintenanceCommand returns apply status for a library apply command", () => {
-  const job = claim("rename-apply", { library: true, dryRun: false });
-  const report = work.readLibraryMaintenanceCommand(job.id, queue.CommandNames.RenameFiles);
-  assert.equal(report?.mode, "apply");
-  assert.equal(report?.kind, "rename");
-  assert.equal(work.readLibraryMaintenanceCommand(job.id, queue.CommandNames.RetagFiles), null);
+test("work that failed is not reported as finished", async () => {
+  const job = claim("artwork-failed");
+  await assert.rejects(work.runLibraryFileMaintenance(job, handlerContext({ count: 0 }), {
+    title: "Update library artwork",
+    listArtists: () => ["1"],
+    step: async () => ({ checked: 5, changed: 3, failed: 2 }),
+  }), /Update library artwork incomplete: 2 files failed/);
+});
+
+test("a folder scan and the metadata settings go on beside an import, and hold nothing up while they wait", async () => {
+  const { CommandManager } = await import("./command.js");
+  const { CommandNames } = queue;
+  const album = queue.CommandQueueManager.push(CommandNames.DownloadAlbum, { providerId: "1", provider: "tidal" } as never);
+  database.db.prepare("UPDATE commands SET status = 'started', progress_phase = 'importing' WHERE id = ?").run(album);
+  const scan = { addNewArtists: true };
+  assert.deepEqual(CommandManager.canStartCommand(CommandNames.ConfigPrune), { canStart: true });
+  assert.deepEqual(CommandManager.canStartCommand(CommandNames.RescanFolders, scan), { canStart: true });
+
+  queue.CommandQueueManager.push(CommandNames.ConfigPrune, {});
+  queue.CommandQueueManager.push(CommandNames.RescanFolders, scan);
+  database.db.prepare("UPDATE commands SET created_at = datetime('now', '-1 hour') WHERE status = 'queued'").run();
+  for (const name of [CommandNames.ImportDownload, CommandNames.EnrichImportedFiles, CommandNames.ConvertLossless]) {
+    assert.deepEqual(CommandManager.canStartCommand(name), { canStart: true }, name);
+  }
 });

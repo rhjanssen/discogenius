@@ -32,6 +32,7 @@ import { classifyLyricsForSidecar, isSynchronizedLyricContent } from "../extras/
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { TAG_STANDARD_ID, resolveAlbumArtistMode, type AlbumArtistMode } from "./album-artist-mode.js";
 import { CREDIT_TAG_KEYS, relationshipCreditRemovalTags, relationshipManagedTags } from "./relationship-credit-tags.js";
+import { currentDiskAdmissionCommandId, withAlbumFolder, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
 import type { RecordingWorkLink, RelationshipCredit } from "../catalog/relationship-credit-model.js";
 import { loadCreditSnapshot } from "../metadata/relationship-credit-store.js";
 import { MusicBrainzArtistCreditService, type CanonicalArtistCreditPart } from "../metadata/musicbrainz-artist-credit-service.js";
@@ -3931,6 +3932,7 @@ export class AudioTagService {
     };
     if (uniqueIds.length === 0) return result;
 
+    const diskMeta: DiskAdmissionMeta = { role: "retag", commandId: currentDiskAdmissionCommandId(), reason: "update embedded covers" };
     const config = getConfigSection("metadata") as MetadataConfig;
     const rowsById = new Map(this.getTrackRowsByIds(uniqueIds).map((row) => [row.id, row]));
     const context: EmbeddedCoverContext = {
@@ -3958,7 +3960,8 @@ export class AudioTagService {
           continue;
         }
         try {
-          const outcome = await this.syncEmbeddedCoverForRow(row, config, mediaPath, context);
+          const outcome = await withAlbumFolder(path.dirname(mediaPath), diskMeta, () =>
+            withHddIoPermit(diskMeta, () => this.syncEmbeddedCoverForRow(row, config, mediaPath, context)));
           if (outcome === "embedded") {
             const coverPath = await resolvePreferredEmbeddedCover(row, config, mediaPath, context);
             const verified = coverPath

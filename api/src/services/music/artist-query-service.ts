@@ -535,6 +535,8 @@ export class ArtistQueryService {
             switch (sortParam) {
                 case "popularity":
                     return ` ORDER BY COALESCE(a.popularity, 0) ${sortDir}, a.name ASC, a.id ASC`;
+                case "size":
+                    return ` ORDER BY size_on_disk ${sortDir}, a.name ASC, a.id ASC`;
                 case "scannedAt":
                     return ` ORDER BY (last_scanned IS NULL) ASC, last_scanned ${sortDir}, a.id ASC`;
                 case "addedAt":
@@ -579,7 +581,8 @@ export class ArtistQueryService {
         a.status,
         managed.last_scanned,
         managed.user_date_added,
-        managed.followed AS effective_monitor
+        managed.followed AS effective_monitor,
+        COALESCE((SELECT MAX(size_on_disk) FROM ArtistStatistics WHERE artist_metadata_id = a.id), 0) AS size_on_disk
       FROM managed
       JOIN ArtistMetadata a ON a.id = managed.artist_metadata_id
       ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}

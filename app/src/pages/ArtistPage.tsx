@@ -51,6 +51,7 @@ import { useAlbumDownload } from "@/hooks/useAlbumDownload";
 import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import type { TrackListItem } from "@/types/track-list";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
+import { useAlbumMonitoring } from "@/hooks/useAlbumMonitoring";
 import { useToast } from "@/hooks/useToast";
 import {
   useHorizontalScrollRestore,
@@ -513,7 +514,9 @@ const ArtistPage = () => {
             : "Artist monitored",
         description: action === "monitor"
           ? "Stereo is included, with Spatial and Video included when enabled in Settings."
-          : undefined,
+          : action === "unmonitor"
+            ? "The albums and files you have stay. New music is no longer added."
+            : undefined,
       });
     } catch (error) {
       toast({
@@ -592,17 +595,11 @@ const ArtistPage = () => {
     queryClient.invalidateQueries({ queryKey: ["artistPage", artistId] })
   ));
 
+  const setAlbumMonitored = useAlbumMonitoring();
   const toggleAlbumMonitored = useCallback(async (e: React.MouseEvent, albumId: string, nextMonitored: boolean) => {
     e.stopPropagation();
-    try {
-      await api.updateAlbum(albumId, { monitored: nextMonitored }, { allLibraries: true });
-      dispatchMonitorStateChanged({ type: 'album', providerId: albumId, monitored: nextMonitored });
-      dispatchLibraryUpdated();
-      refetchPage();
-    } catch (error) {
-      console.error("Error toggling album monitoring:", error);
-    }
-  }, [refetchPage]);
+    if (await setAlbumMonitored(albumId, nextMonitored)) refetchPage();
+  }, [refetchPage, setAlbumMonitored]);
 
   const toggleVideoMonitored = async (e: React.MouseEvent, videoId: string, nextMonitored: boolean) => {
     e.stopPropagation();

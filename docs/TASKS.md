@@ -74,7 +74,6 @@ Status: pending | in progress | decided | revisit
 - decided: catalog browsing retains only 250/500 proxies. Selected full-quality
   artwork is fetched or migrated into a tracked library sidecar. Finish legacy
   source/link migration and validate source switching across all roles and embeds.
-- pending: define retention for unimported artwork cache (storage breakdown by originals, proxies, database, and backups shipped in 2.51.0). Do not treat archival library covers as disposable cache files.
 
 ## Live library readiness and conflict review
 
@@ -91,8 +90,6 @@ Status: pending | in progress | decided | revisit
 
 ## Managed-library cleanup
 - decided (31 December): files of artists who are not followed stay, also when a monitored edition has the same music.
-
-Evidence and boundaries: `MANAGED_LIBRARY_CLEANUP.md`.
 
 - pending: automatic canonical identification of media in unknown folders, grouped unmapped album review, exact sidecar ownership and bounded journaled strict cleanup before enabling that policy. An empty mount point must not count as a healthy root.
 - pending: after Discogenius reconciliation, snapshot Lidarr and test read-only rescans on Bastille/Bakermat before library-wide edition reassignment.

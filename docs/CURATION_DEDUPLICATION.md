@@ -29,7 +29,7 @@ Two recordings are the same music (one coverage unit, `coverage-identity.ts`) wh
 
 Deciding about files is stricter (`unsureIsDifferent`): an unknown length, a mono recording without a stereo twin, or another credited artist is then different music, so the file stays. The rules for compilations and for one place on an album do hold there (`sameSongAcrossReleases`), or curation would leave a compilation of which half the files stay. They do not hold when a hole in an album is filled from another recording.
 
-With `skip_single_versions` on, a shorter version that is only on a single counts as the song on the album. That option decides what is monitored only: file cleanup never uses it, so no file is removed because of it.
+With `skip_single_versions` on, a shorter version that is only on a single counts as the song on the album. Curation and file cleanup both use it: with Remove unmonitored files on, the single goes when the album has the song.
 
 ## Runtime
 

@@ -30,6 +30,7 @@ import { LibrarySelectionBar } from "@/components/library/LibrarySelectionBar";
 import type { DataGridColumn } from "@/components/DataGrid";
 import { useDataGridCellStyles } from "@/components/DataGrid";
 import { artistCompletion, formatArtistLastScanned } from "@/utils/artistDisplay";
+import { formatFileSize } from "@/utils/format";
 
 const ArrowSync24 = bundleIcon(ArrowSync24Filled, ArrowSync24Regular);
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
@@ -269,6 +270,15 @@ export function useLibraryArtistColumns({
           )
           : <span className={dgCell.statSecondary}>—</span>;
       },
+    },
+    {
+      key: "size",
+      header: "Size",
+      width: "90px",
+      align: "right",
+      minWidth: 1024,
+      className: dgCell.hideOnTablet,
+      render: (artist: any) => <Text size={200}>{formatFileSize(artist.size_on_disk)}</Text>,
     },
     {
       key: "scanned",

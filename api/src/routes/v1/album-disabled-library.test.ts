@@ -18,13 +18,13 @@ before(async () => {
 
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
-function getHandler(method: "get" | "post", pathName: string): (req: any, res: any) => Promise<void> {
+function getHandler(method: "get", pathName: string): (req: any, res: any) => Promise<void> {
   const layer = (albumRouter as any).stack.find((entry: any) => entry.route?.path === pathName && entry.route?.methods?.[method]);
   assert.ok(layer, `Expected ${method.toUpperCase()} ${pathName}`);
   return layer.route.stack[0].handle;
 }
 
-async function call(method: "get" | "post", pathName: string, req: any) {
+async function call(method: "get", pathName: string, req: any) {
   const res = {
     statusCode: 200,
     body: undefined as any,
@@ -77,11 +77,9 @@ test("a user unmonitor reads as unmonitored even when a disabled library still h
   assert.equal(before.statusCode, 200);
   assert.equal(before.body.album.is_monitored, true);
 
-  const unmonitor = await call("post", "/:albumId/monitor", {
-    params: { albumId: releaseGroupMbid },
-    body: { monitored: false, allLibraries: true },
-  });
-  assert.equal(unmonitor.statusCode, 200, JSON.stringify(unmonitor.body));
+  const { AlbumCommandService } = await import("../../services/music/album-command-service.js");
+  const unmonitor = await AlbumCommandService.updateAlbum(releaseGroupMbid, false, undefined, { kind: "all-audio-libraries" });
+  assert.equal(unmonitor.success, true, JSON.stringify(unmonitor));
   assert.equal(
     (db.prepare("SELECT COUNT(*) AS count FROM LibraryAlbums WHERE library_id = ?").get(spatialId) as { count: number }).count,
     1,

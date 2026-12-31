@@ -36,8 +36,6 @@ test("a start puts the backup back, without its unfinished work, and keeps the d
     .filter((column) => column.name === "id" || (column.notnull && column.dflt_value == null));
   db.prepare(`INSERT OR IGNORE INTO FileMutationJournal (${columns.map(({ name }) => name).join()}) VALUES (${columns.map(() => "?").join()})`)
     .run(...columns.map(() => "1"));
-  db.prepare(`INSERT INTO ArtworkCacheRetirement (command_id, source_path, file_identity, source_snapshot, byte_size, phase)
-    SELECT id, 'cover.jpg', '1', '{}', 1, 'prepared' FROM commands WHERE status = 'started'`).run();
   const { backupPath } = await backupDatabase();
   addArtist("Bakermat");
 
@@ -50,7 +48,7 @@ test("a start puts the backup back, without its unfinished work, and keeps the d
 
   assert.deepEqual(artists(), ["Bastille"]);
   assert.deepEqual(db.prepare("SELECT status FROM commands WHERE name = 'RefreshArtist'").pluck().all(), ["completed"]);
-  assert.equal(db.prepare("SELECT (SELECT COUNT(*) FROM DownloadQueue) + (SELECT COUNT(*) FROM FileMutationJournal) + (SELECT COUNT(*) FROM ArtworkCacheRetirement)").pluck().get(), 0);
+  assert.equal(db.prepare("SELECT (SELECT COUNT(*) FROM DownloadQueue) + (SELECT COUNT(*) FROM FileMutationJournal)").pluck().get(), 0);
   assert.equal(getRestoreRequest(), null);
   addArtist("New");
   restart();
