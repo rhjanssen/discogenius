@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- A download whose import failed lost its album name in the history and showed the error text twice.
+
 ## [2.72.6] - 2026-12-31
 
 ### Fixed

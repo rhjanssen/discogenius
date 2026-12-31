@@ -1133,7 +1133,6 @@ export class DownloadProcessor {
                     console.error(`[DOWNLOAD-PROCESSOR] Failed to import command #${commandId}:`, error);
                     const failed = await this.failAttempt(commandId, error?.message || 'Unknown import error', {
                         progress: command.progress,
-                        description: `Import: ${error?.message || 'Import failed'}`,
                         statusMessage: error?.message || 'Import failed',
                         state: 'importFailed',
                     }, workerId);
@@ -1365,7 +1364,6 @@ export class DownloadProcessor {
 
     private persistDownloadState(commandId: number, state: {
         progress?: number | null;
-        description?: string;
         currentFileNum?: number;
         totalFiles?: number;
         currentTrack?: string;
@@ -1481,7 +1479,6 @@ export class DownloadProcessor {
     /** Compute the next state update outside the SQLite write gate. */
     private buildDownloadStateUpdate(commandId: number, state: {
         progress?: number | null;
-        description?: string;
         currentFileNum?: number;
         totalFiles?: number;
         currentTrack?: string;
@@ -1593,10 +1590,6 @@ export class DownloadProcessor {
                 fallbackProvider: state.fallbackProvider ?? currentDownloadState.fallbackProvider,
             },
         };
-
-        if (state.description) {
-            payloadPatch.description = state.description;
-        }
 
         const phase = state.state === 'importPending'
             ? 'waiting to import'
