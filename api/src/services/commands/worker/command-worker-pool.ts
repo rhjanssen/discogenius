@@ -14,6 +14,7 @@ import {
 } from "../../../database/sqlite-write-mutex.js";
 import { appEvents, type AppEvent } from "../app-events.js";
 import type {CommandModel} from "../command-model.js";
+import type { PageDeletionName } from "../../mediafiles/page-deletions.js";
 import { libraryFoldersChanged, libraryVideoArtistChanged } from "../../media-servers/library-changes.js";
 import {
     COMMAND_WORKER_MARKER,
@@ -101,6 +102,7 @@ interface QueuedJob extends JobSettle {
 export class CommandWorkerPool {
     private static workers: PoolWorker[] = [];
     private static queue: QueuedJob[] = [];
+    private static pageDeletionThreads = new Set<Worker>();
     private static started = false;
     private static testWorkerEntryUrl: string | null = null;
 
@@ -160,6 +162,8 @@ export class CommandWorkerPool {
             queued.reject(new Error(POOL_SHUTDOWN_MESSAGE));
         }
 
+        // The file journal finishes or undoes a deletion that this interrupts.
+        for (const thread of this.pageDeletionThreads) void thread.terminate();
         const workers = this.workers.splice(0);
         await Promise.all(workers.map(async (entry) => {
             try {
@@ -253,7 +257,33 @@ export class CommandWorkerPool {
         }
     }
 
-    private static spawnWorker(): void {
+    /**
+     * Run a deletion that a page waits for. It gets an extra thread, because
+     * commands can keep the pool busy for minutes.
+     */
+    static async runPageDeletion(name: PageDeletionName, args: unknown[]): Promise<unknown> {
+        let thread: Worker | undefined;
+        try {
+            return await new Promise<unknown>((resolve, reject) => {
+                thread = this.createWorker(reject).worker;
+                this.pageDeletionThreads.add(thread);
+                thread.on("message", (message: WorkerToMainMessage) => {
+                    if (message.kind === "pageDeletionDone") resolve(message.value);
+                    else if (message.kind === "pageDeletionFailed") {
+                        reject(Object.assign(new Error(message.message), { status: message.status }));
+                    }
+                });
+                thread.postMessage({ kind: "pageDeletion", name, args } satisfies MainToWorkerMessage);
+            });
+        } finally {
+            if (thread) {
+                this.pageDeletionThreads.delete(thread);
+                void thread.terminate();
+            }
+        }
+    }
+
+    private static createWorker(onExit: (error: Error, entry: PoolWorker) => void): PoolWorker {
         const workerId = `command-worker:${process.pid}:${randomUUID()}`;
         const { entry, workerData } = this.resolveSpawn(workerId);
         const worker = new Worker(entry, { workerData });
@@ -270,23 +300,26 @@ export class CommandWorkerPool {
         };
 
         worker.on("message", (message: WorkerToMainMessage) => this.handleMessage(poolWorker, message));
-        worker.on("error", (error) => this.handleWorkerExit(poolWorker, error));
+        worker.on("error", (error) => onExit(error, poolWorker));
         worker.on("exit", (code) => {
             markThreadInPlaceUndosOrphaned(workerThreadId);
             releaseExitedMediaFileOwner(poolWorker.mediaFileLockOwnerToken);
             releaseExitedDiskAdmissionOwner(poolWorker.diskAdmissionOwnerToken);
             forceReleaseSqliteWriteMutexOwner(poolWorker.sqliteWriteMutexOwnerToken);
-            this.handleWorkerExit(
-                poolWorker,
+            onExit(
                 new Error(
                     code === 0
                         ? "Job worker exited unexpectedly with code 0"
                         : `Job worker exited with code ${code}`,
                 ),
+                poolWorker,
             );
         });
+        return poolWorker;
+    }
 
-        this.workers.push(poolWorker);
+    private static spawnWorker(): void {
+        this.workers.push(this.createWorker((error, entry) => this.handleWorkerExit(entry, error)));
     }
 
     private static handleMessage(entry: PoolWorker, message: WorkerToMainMessage): void {

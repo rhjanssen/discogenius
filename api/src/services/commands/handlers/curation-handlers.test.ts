@@ -194,6 +194,7 @@ test("a restarted ApplyCuration goes on after the artists it had finished", asyn
     db.prepare("INSERT INTO LibraryArtists(library_id,artist_metadata_id,policy) VALUES(?,?,'all')").run(library, artist);
   }
   const id = queueModule.CommandQueueManager.push(queueModule.CommandNames.ApplyCuration, {});
+  db.prepare("UPDATE commands SET attempt = 2 WHERE id = ?").run(id);
   const job = queueModule.CommandQueueManager.claimForExecution(id, "restart-test", 60000)!;
   const context = { updateCommandDescription: () => undefined, yieldToEventLoop: async () => undefined } as any;
   const original = curationModule.CurationService.processAll;
@@ -210,6 +211,9 @@ test("a restarted ApplyCuration goes on after the artists it had finished", asyn
   try {
     await assert.rejects(handlerModule.handleApplyCuration(job as any, context), /failed for 1 of 12 artists/);
     assert.equal(curated.length, 12);
+    assert.deepEqual(queueModule.CommandQueueManager.recoverInterruptedJobsByTypes({
+      types: [queueModule.CommandNames.ApplyCuration], reason: "process restarted", maxAttempts: 3,
+    }), { requeued: 1, failed: 0 }, "a third restart does not stop a curation that gets on");
 
     curated = [];
     await assert.rejects(

@@ -8,7 +8,7 @@ import {
   deletionScopeFromRequest,
   scopeToOptions,
 } from "../../services/mediafiles/library-deletion-scope.js";
-import { deleteVideoLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
+import { runPageDeletion } from "../../services/mediafiles/page-deletions.js";
 import {
   applyManualVideoPlacement,
   keepLibraryVideo,
@@ -152,7 +152,7 @@ router.delete("/:videoId/files", async (req, res) => {
       libraryId: req.query.libraryId,
       allLibraries: req.query.allLibraries,
     });
-    const result = await deleteVideoLibraryFiles(req.params.videoId, scopeToOptions(scope));
+    const result = await runPageDeletion("video", req.params.videoId, scopeToOptions(scope));
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (error?.status === 400) {

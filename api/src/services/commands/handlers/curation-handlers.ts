@@ -54,7 +54,7 @@ export const handleApplyCuration: CommandHandler<"ApplyCuration"> = async (job, 
                 await ArtistStatisticsService.refreshAsync(pendingStatsArtistIds.splice(0));
                 const checkpoint: Partial<ApplyCurationCommand> = { curatedThrough: artistId, curationFailures: failures };
                 await withSqliteWriteGate(() => CommandQueueManager.updateState(job.id, {
-                    workerId: job.worker_id ?? undefined, payloadPatch: checkpoint,
+                    workerId: job.worker_id ?? undefined, payloadPatch: checkpoint, checkpoint: true,
                 }), "curation:checkpoint");
             }
             await ctx.yieldToEventLoop();

@@ -14,6 +14,7 @@ after(() => closeActiveSchemaDb(dbModule, tempDir));
 
 const { CurationService } = await import("./curation-service.js");
 const { LibraryCurationService } = await import("./library-curation-service.js");
+const { AcquisitionPlanningService } = await import("./acquisition-planning-service.js");
 const { LibraryCurationRepository } = await import("./library-curation-repository.js");
 const {
   isSqliteWriteMutexHeld,
@@ -23,25 +24,25 @@ const {
 const ARTIST_MBID = "bastille-curation-locks";
 const EDITIONS = [201, 202, 203];
 
-function seedAndResolveScope(): { libraryId: number; libraryArtistId: number } {
-  seedArtistWithTidalEditions(db, ARTIST_MBID, EDITIONS);
-  seedLibraryArtistMonitoring(db, ARTIST_MBID);
-  const row = db.prepare(`
+function stereoScope(): { libraryId: number; libraryArtistId: number } {
+  return db.prepare(`
     SELECT library_artist.library_id AS libraryId, library_artist.id AS libraryArtistId
     FROM LibraryArtists library_artist
     JOIN Libraries library ON library.id = library_artist.library_id
     JOIN ArtistMetadata artist ON artist.id = library_artist.artist_metadata_id
     WHERE library.name = 'Stereo' AND artist.mbid = ?
   `).get(ARTIST_MBID) as { libraryId: number; libraryArtistId: number };
-  return row;
 }
 
 function totalChanges(): number {
   return db.prepare("SELECT total_changes()").pluck().get() as number;
 }
 
+seedArtistWithTidalEditions(db, ARTIST_MBID, EDITIONS);
+seedLibraryArtistMonitoring(db, ARTIST_MBID);
+
 test("curateLibraryArtists never invokes decideCuration inside curation:audio-library across retries", async () => {
-  const { libraryId, libraryArtistId } = seedAndResolveScope();
+  const { libraryId, libraryArtistId } = stereoScope();
 
   const origDecide = LibraryCurationService.prototype.decideCuration;
   const origIsCurrent = LibraryCurationService.prototype.isCurrent;
@@ -81,14 +82,36 @@ test("curateLibraryArtists never invokes decideCuration inside curation:audio-li
   assert.ok(monitoredCount > 0, "curation still persisted once snapshot stabilized");
 });
 
+test("curating works out the plans of the chosen editions while others can write", async () => {
+  const { libraryId, libraryArtistId } = stereoScope();
+  db.prepare("UPDATE LibraryEditions SET preferred_plan_key = NULL WHERE library_id = ?").run(libraryId);
+  db.prepare("DELETE FROM AcquisitionPlans WHERE library_id = ?").run(libraryId);
+  const originalPrepare = AcquisitionPlanningService.prototype.preparePlan;
+  const heldWhilePlanning: boolean[] = [];
+  AcquisitionPlanningService.prototype.preparePlan = function (input) {
+    heldWhilePlanning.push(isSqliteWriteMutexHeld());
+    return originalPrepare.call(this, input);
+  };
+  try {
+    await CurationService.curateLibraryArtists(libraryId, [libraryArtistId]);
+  } finally {
+    AcquisitionPlanningService.prototype.preparePlan = originalPrepare;
+  }
+
+  assert.ok(heldWhilePlanning.length > 0);
+  assert.ok(heldWhilePlanning.every((held) => !held), "reading a plan's sources must not keep the writer");
+  const editionsWithoutPlan = db.prepare(`
+    SELECT COUNT(*) FROM LibraryEditions monitored
+    WHERE monitored.library_id = ? AND NOT EXISTS (
+      SELECT 1 FROM AcquisitionPlans plan
+      WHERE plan.library_id = monitored.library_id AND plan.edition_id = monitored.edition_id
+    )
+  `).pluck().get(libraryId);
+  assert.equal(editionsWithoutPlan, 0);
+});
+
 test("curateLibraryArtists never invokes decideCuration inside curation:audio-library when retries exhaust", async () => {
-  const row = db.prepare(`
-    SELECT library_artist.library_id AS libraryId, library_artist.id AS libraryArtistId
-    FROM LibraryArtists library_artist
-    JOIN Libraries library ON library.id = library_artist.library_id
-    JOIN ArtistMetadata artist ON artist.id = library_artist.artist_metadata_id
-    WHERE library.name = 'Stereo' AND artist.mbid = ?
-  `).get(ARTIST_MBID) as { libraryId: number; libraryArtistId: number };
+  const row = stereoScope();
 
   const origDecide = LibraryCurationService.prototype.decideCuration;
   const origIsCurrent = LibraryCurationService.prototype.isCurrent;
@@ -121,13 +144,7 @@ test("curateLibraryArtists never invokes decideCuration inside curation:audio-li
 });
 
 test("replaceAutomaticCuration and applyCuration perform 0 writes when monitored state is unchanged", async () => {
-  const row = db.prepare(`
-    SELECT library_artist.library_id AS libraryId, library_artist.id AS libraryArtistId
-    FROM LibraryArtists library_artist
-    JOIN Libraries library ON library.id = library_artist.library_id
-    JOIN ArtistMetadata artist ON artist.id = library_artist.artist_metadata_id
-    WHERE library.name = 'Stereo' AND artist.mbid = ?
-  `).get(ARTIST_MBID) as { libraryId: number; libraryArtistId: number };
+  const row = stereoScope();
 
   const curation = new LibraryCurationService(db);
   const repository = new LibraryCurationRepository(db);

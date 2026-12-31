@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+## [2.72.2] - 2026-12-31
+
+### Fixed
+- A curation of the whole library stopped for good at the third restart of the app, also when it was getting on well.
+  Only restarts without any finished artists count now.
+- Deleting files from a page, or no longer monitoring an album, stopped every other page while a busy disk was read:
+  up to 13 seconds on a large library. It runs on a thread of its own now.
+- After a scan, putting files back on the edition of their folder kept every other write waiting: 19 seconds for 44 files
+  on a busy disk. It makes room after every tenth of a second now.
+- Curating an artist looked up the sources of every chosen album while no download or import could write. For an artist
+  with hundreds of albums that held up the rest of the app for minutes. It looks them up first and only then writes.
+
+### Changed
+- The totals of an artist, counted after every import, scan, curation and deletion, read six to eight times fewer places
+  on the disk.
+
 ## [2.72.1] - 2026-12-31
 
 ### Fixed

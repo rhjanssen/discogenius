@@ -617,8 +617,14 @@ test("release statistics stay equal across service, API, cache, projection, and 
     libraryIds: [library.video.id],
   });
   await assertAllTruth("selected video is incomplete", fixture);
-  addVideoFile(fixture, library.video);
+  const videoFileId = addVideoFile(fixture, library.video);
   await assertAllTruth("selected video completion", fixture);
+
+  // A file that only names its recording by MBID still counts for the artist.
+  dbModule.db.prepare("UPDATE TrackFiles SET recording_id = NULL WHERE id = ?").run(videoFileId);
+  artistStatsModule.ArtistStatisticsService.refresh([fixture.artistId]);
+  assert.equal(artistStatsModule.ArtistStatisticsService.getStatisticsMap([fixture.artistId]).get(fixture.artistId)?.video_count, 1);
+  dbModule.db.prepare("UPDATE TrackFiles SET recording_id = ? WHERE id = ?").run(fixture.videoId, videoFileId);
 
   // The real manual-delete service removes bytes and rows, emits FILE_DELETED,
   // and must refresh ArtistStatistics before the browser's immediate refetch.

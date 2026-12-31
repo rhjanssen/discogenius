@@ -15,6 +15,7 @@ import {
   planQualityRank,
 } from "./acquisition-plan-optimizer.js";
 import { AcquisitionPlanRepository } from "./acquisition-plan-repository.js";
+import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { AcquisitionPlanInUseError } from "./acquisition-plan-ownership.js";
 import { enterWriteGate } from "../commands/disk-admission.js";
 import { withGlobalSqliteWriteLock } from "../commands/worker/sqlite-write-lock.js";
@@ -1344,6 +1345,8 @@ export async function replanMonitoredEditionsAsync(
     const key = `${edition.libraryId}:${edition.editionId}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    // An unchanged plan never waits for the gate, and one artist can have hundreds.
+    await yieldToEventLoop();
     if (!isMonitored.get(edition.libraryId, edition.editionId)) continue;
 
     const prepared = planner.preparePlan({

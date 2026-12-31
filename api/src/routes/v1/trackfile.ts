@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { deleteLibraryFilesByIds } from "../../services/mediafiles/library-file-delete-service.js";
+import { runPageDeletion } from "../../services/mediafiles/page-deletions.js";
 import {
   deletionScopeFromRequest,
   scopeToOptions,
@@ -23,7 +23,7 @@ router.delete("/:fileId", async (req, res) => {
       libraryId: req.query.libraryId,
       allLibraries: req.query.allLibraries,
     });
-    const result = await deleteLibraryFilesByIds([fileId], scopeToOptions(scope));
+    const result = await runPageDeletion("files", [fileId], scopeToOptions(scope));
     const accounted = result.deleted + result.missing + result.errors + result.skippedOutsideRoot;
     if (accounted === 0) {
       return res.status(404).json({ detail: "Track file not found" });

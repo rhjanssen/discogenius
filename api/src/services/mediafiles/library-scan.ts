@@ -612,7 +612,7 @@ export class DiskScanService {
         }
 
         await timer.time("pruneDuplicatesMs", () => LibraryFilesService.pruneDuplicateTrackedAssetsAsync(scanArtistId));
-        await timer.time("rebindMonitoredEditionsMs", () => LibraryFilesService.rebindFilesToMonitoredEditionsAsync(scanArtistId));
+        await timer.time("rebindMonitoredEditionsMs", () => LibraryFilesService.rebindFilesToMonitoredEditions(scanArtistId));
         timer.finish();
 
         if (result.orphansRemoved > 0 || result.filesIndexed > 0 || result.filesUpdated > 0) {

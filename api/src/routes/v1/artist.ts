@@ -18,8 +18,7 @@ import {
   deletionScopeFromRequest,
   scopeToOptions,
 } from "../../services/mediafiles/library-deletion-scope.js";
-import { deleteArtistLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
-import { deleteArtistFromLibrary } from "../../services/music/artist-delete-service.js";
+import { runPageDeletion } from "../../services/mediafiles/page-deletions.js";
 import { runRead } from "../../services/database/read-workers.js";
 import { loadArtist, loadArtistPage } from "../../services/music/artist-page.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
@@ -474,7 +473,7 @@ router.delete("/:artistId/files", async (req, res) => {
       libraryId: body.libraryId ?? req.query.libraryId,
       allLibraries: body.allLibraries ?? req.query.allLibraries,
     });
-    const result = await deleteArtistLibraryFiles(req.params.artistId, {
+    const result = await runPageDeletion("artistFiles", req.params.artistId, {
       ...scopeToOptions(scope),
       unmonitor,
     });
@@ -500,7 +499,7 @@ router.delete("/:artistId", async (req, res) => {
     rejectUnknownKeys(body, ["deleteFiles"], "Artist delete");
     const deleteFiles = getOptionalBoolean(body, "deleteFiles") === true
       || parseOptionalQueryBoolean(req.query.deleteFiles) === true;
-    const result = await deleteArtistFromLibrary(req.params.artistId, { deleteFiles });
+    const result = await runPageDeletion("artist", req.params.artistId, { deleteFiles });
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (isRequestValidationError(error)) {

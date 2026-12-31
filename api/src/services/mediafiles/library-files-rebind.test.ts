@@ -40,7 +40,7 @@ after(() => {
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-test("rebind leaves a linked file on its edition instead of remapping it onto the selected sibling", () => {
+test("rebind leaves a linked file on its edition instead of remapping it onto the selected sibling", async () => {
   const { db } = dbModule;
   db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run("artist-mbid", "Bastille");
   db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, ?)")
@@ -110,7 +110,7 @@ test("rebind leaves a linked file on its edition instead of remapping it onto th
     )
   `).run(library.id, siblingEdition.id, siblingTrack.id, path.join(tempDir, "stereo"), filePath);
 
-  const result = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  const result = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
   assert.equal(result.rebound, 0);
 
   const rebound = db.prepare(`
@@ -130,14 +130,14 @@ test("rebind leaves a linked file on its edition instead of remapping it onto th
   db.prepare("INSERT INTO Recordings (mbid, title, artist_mbid, is_video) VALUES ('rec-relinked', 'Pompeii MMXXIII', 'artist-mbid', 0)").run();
   db.prepare("UPDATE Tracks SET recording_mbid = 'rec-relinked' WHERE id = ?").run(siblingTrack.id);
   db.prepare("UPDATE TrackFiles SET recording_id = (SELECT id FROM Recordings WHERE mbid = 'rec-mmxxiii') WHERE file_path = ?").run(filePath);
-  libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
   assert.deepEqual(db.prepare(`
     SELECT track_id, canonical_recording_mbid, (SELECT mbid FROM Recordings WHERE id = recording_id) AS recording
     FROM TrackFiles WHERE file_path = ?
   `).get(filePath), { track_id: siblingTrack.id, canonical_recording_mbid: "rec-relinked", recording: "rec-relinked" });
 });
 
-test("rebind does not move a linked file onto a monitored provider edition named only by identity", () => {
+test("rebind does not move a linked file onto a monitored provider edition named only by identity", async () => {
   const { db } = dbModule;
   db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run("artist-mbid", "Billie Eilish");
   db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, ?)")
@@ -212,7 +212,7 @@ test("rebind does not move a linked file onto a monitored provider edition named
     )
   `).run(library.id, japaneseEdition.id, japaneseTrack.id, path.join(tempDir, "stereo"), filePath);
 
-  const result = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  const result = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
   assert.equal(result.rebound, 0);
   const rebound = db.prepare(`
     SELECT album_edition_id, track_id, canonical_release_mbid, canonical_track_mbid
@@ -229,7 +229,7 @@ test("rebind does not move a linked file onto a monitored provider edition named
   assert.equal(rebound.canonical_track_mbid, "t-skinny-japanese");
 });
 
-test("rebind keeps a file on the monitored edition named in its folder", () => {
+test("rebind keeps a file on the monitored edition named in its folder", async () => {
   const { db } = dbModule;
   db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run("artist-mbid", "Lost Frequencies");
   db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, ?)")
@@ -309,7 +309,7 @@ test("rebind keeps a file on the monitored edition named in its folder", () => {
     )
   `).run(library.id, shortEdition.id, shortTrack.id, path.join(tempDir, "stereo"), filePath);
 
-  const result = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  const result = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
   assert.equal(result.rebound, 1);
   const rebound = db.prepare(`
     SELECT album_edition_id, track_id, canonical_release_mbid, canonical_track_mbid
@@ -326,7 +326,7 @@ test("rebind keeps a file on the monitored edition named in its folder", () => {
   assert.equal(rebound.canonical_track_mbid, "t-extended");
 });
 
-test("rebind splits two disc files onto the folder edition tracks they are named for", () => {
+test("rebind splits two disc files onto the folder edition tracks they are named for", async () => {
   const { db } = dbModule;
   db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run("artist-mbid", "The Kinks");
   db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, ?)")
@@ -402,7 +402,7 @@ test("rebind splits two disc files onto the folder edition tracks they are named
   insert.run(library.id, singleEdition.id, singleTrack.id, path.join(tempDir, "stereo"), disc1Path, "kinks/101.flac", "101 - Party Line.flac");
   insert.run(library.id, singleEdition.id, singleTrack.id, path.join(tempDir, "stereo"), disc2Path, "kinks/201.flac", "201 - Party Line.flac");
 
-  const result = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  const result = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
   assert.equal(result.rebound, 2);
   const bound = db.prepare(`
     SELECT file_path, album_edition_id, track_id, canonical_track_mbid
@@ -418,7 +418,7 @@ test("rebind splits two disc files onto the folder edition tracks they are named
   assert.equal(bound[1].canonical_track_mbid, "t-party-d2");
 });
 
-test("rebind uses the filename position when one monitored edition lists the recording twice", () => {
+test("rebind uses the filename position when one monitored edition lists the recording twice", async () => {
   const { db } = dbModule;
   db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)").run("artist-mbid", "The Supremes");
   db.prepare("INSERT INTO Albums (mbid, artist_mbid, title) VALUES (?, ?, ?)")
@@ -482,7 +482,7 @@ test("rebind uses the filename position when one monitored edition lists the rec
   insert.run(library.id, edition.id, stereo.id, path.join(tempDir, "stereo"), stereoPath, "supremes/108.flac", "108 - I'll Try Something New (stereo version).flac");
   insert.run(library.id, edition.id, stereo.id, path.join(tempDir, "stereo"), singlePath, "supremes/211.flac", "211 - I'll Try Something New.flac");
 
-  const result = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  const result = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
   assert.equal(result.rebound, 1);
   const moved = db.prepare(`
     SELECT track_id, canonical_track_mbid FROM TrackFiles WHERE file_path = ?
@@ -496,7 +496,7 @@ test("rebind uses the filename position when one monitored edition lists the rec
   assert.equal(stayed.canonical_track_mbid, "t-try-stereo");
 });
 
-test("restore and rename preview keep a 1987 edition file off a selected 1985 sibling", () => {
+test("restore and rename preview keep a 1987 edition file off a selected 1985 sibling", async () => {
   const { db } = dbModule;
   const album1987 = "79301bcf-518b-4467-81c4-85673d400dbb";
   const single1985 = "e7db3916-0b57-40cd-9f64-cebab85987d2";
@@ -567,7 +567,7 @@ test("restore and rename preview keep a 1987 edition file off a selected 1985 si
   `);
   insert.run(library.id, edition1985.id, track1985.id, path.join(tempDir, "stereo"), filePath, single1985, "t-wol-1985");
 
-  const restored = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  const restored = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
   assert.equal(restored.rebound, 1);
   const row = db.prepare(`
     SELECT album_edition_id, track_id, canonical_release_mbid, canonical_track_mbid
@@ -605,6 +605,6 @@ test("restore and rename preview keep a 1987 edition file off a selected 1985 si
   assert.doesNotMatch(planned.expectedPath!, new RegExp(`\\{mbid-${single1985}\\}`));
   assert.doesNotMatch(planned.expectedPath!, /101/);
 
-  const again = libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  const again = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
   assert.equal(again.rebound, 0);
 });
