@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The address of Plex, Jellyfin or a notification service also works without `http://` in front.
+
 ## [2.74.4] - 2026-12-31
 
 ### Fixed
