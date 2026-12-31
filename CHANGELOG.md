@@ -4,8 +4,6 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
-## [Unreleased]
-
 ### Fixed
 
 - "Apply metadata settings" no longer reads the whole list of files while it holds the database. On a large library on a
