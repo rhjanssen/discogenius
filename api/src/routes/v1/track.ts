@@ -4,7 +4,7 @@ import {
   scopeToOptions,
 } from "../../services/mediafiles/library-deletion-scope.js";
 import { readInParts, runRead } from "../../services/database/read-workers.js";
-import { deleteTrackLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
+import { runPageDeletion } from "../../services/mediafiles/page-deletions.js";
 import {
   parseBoundedQueryInteger,
 } from "../../utils/request-validation.js";
@@ -102,7 +102,7 @@ router.delete("/:trackId/files", async (req, res) => {
       libraryId: req.query.libraryId,
       allLibraries: req.query.allLibraries,
     });
-    const result = await deleteTrackLibraryFiles(req.params.trackId, scopeToOptions(scope));
+    const result = await runPageDeletion("track", req.params.trackId, scopeToOptions(scope));
     res.json({ success: true, ...result });
   } catch (error: any) {
     if (error?.status === 400) {

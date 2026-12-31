@@ -1,5 +1,6 @@
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 
+import type { PageDeletionName } from "../../mediafiles/page-deletions.js";
 import type {CommandModel} from "../command-model.js";
 
 /**
@@ -42,11 +43,14 @@ export type WorkerToMainMessage =
     | { kind: "importProgress"; commandId: number; state: unknown }
     | { kind: "mediaServerChange"; folders?: string[]; videoArtist?: { name: string; mbid: string | null } }
     | { kind: "done"; commandId: number }
-    | { kind: "error"; commandId: number; message: string };
+    | { kind: "error"; commandId: number; message: string }
+    | { kind: "pageDeletionDone"; value: unknown }
+    | { kind: "pageDeletionFailed"; message: string; status?: number };
 
 /** main → worker messages. */
 export type MainToWorkerMessage =
     | { kind: "run"; job: CommandModel; leaseMs?: number; heartbeatMs?: number }
+    | { kind: "pageDeletion"; name: PageDeletionName; args: unknown[] }
     | { kind: "shutdown" };
 
 /**

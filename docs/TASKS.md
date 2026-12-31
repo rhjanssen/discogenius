@@ -46,8 +46,6 @@ Status: pending | in progress | decided | revisit
 
 ## Performance and metadata refresh
 
-- pending: deleting files from a page writes on the main thread and first reads about 40 blocks for the 34 indexes of
-  `TrackFiles`: up to 13 seconds on the live server while its disks are busy. Imports and clean-up already write on a worker.
 - pending: measure broad one/two-character search and cold track-list filters separately from selective album searches.
 - pending: profile cold statistics reads and video-update transactions during concurrent catalogue refresh after the
   Wave 2–4 read-worker and query fixes land on Primula.

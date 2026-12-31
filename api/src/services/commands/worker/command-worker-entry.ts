@@ -10,6 +10,7 @@ import {
 } from "../../mediafiles/downloaded-tracks-import-service.js";
 import { catalogProviderRegistry } from "../../catalog/index.js";
 import { withSqliteWriteGate } from "../../../database.js";
+import { PAGE_DELETIONS } from "../../mediafiles/page-deletions.js";
 import { initCurationListeners } from "../../music/curation.listener.js";
 import { startExecutionHeartbeat } from "./execution-heartbeat.js";
 import {
@@ -104,6 +105,15 @@ async function runJob(message: Extract<MainToWorkerMessage, { kind: "run" }>): P
     }
 }
 
+async function runPageDeletion(message: Extract<MainToWorkerMessage, { kind: "pageDeletion" }>): Promise<void> {
+    try {
+        const run = PAGE_DELETIONS[message.name] as (...args: unknown[]) => Promise<unknown>;
+        post({ kind: "pageDeletionDone", value: await run(...message.args) });
+    } catch (error: any) {
+        post({ kind: "pageDeletionFailed", message: error?.message || String(error), status: error?.status });
+    }
+}
+
 port.on("message", (message: MainToWorkerMessage) => {
     switch (message.kind) {
         case "run":
@@ -112,6 +122,9 @@ port.on("message", (message: MainToWorkerMessage) => {
             void runJob(message).catch((error: any) => {
                 post({ kind: "error", commandId: message.job.id, message: error?.message || "Unknown command worker error" });
             });
+            break;
+        case "pageDeletion":
+            void runPageDeletion(message);
             break;
         case "shutdown":
             port.close();

@@ -6,7 +6,7 @@ import {
   deletionScopeFromRequest,
   scopeToOptions,
 } from "../../services/mediafiles/library-deletion-scope.js";
-import { deleteReleaseGroupLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
+import { runPageDeletion } from "../../services/mediafiles/page-deletions.js";
 import { LibraryReleaseSelectionService } from "../../services/music/library-release-selection-service.js";
 import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
 import {
@@ -357,7 +357,9 @@ router.patch("/:albumId", async (req, res) => {
     }
     const scope = parseAlbumLibraryScope(body);
 
-    const result = await AlbumCommandService.updateAlbum(albumId, monitored, monitoredLock, scope);
+    const result = monitored === false
+      ? await runPageDeletion("updateAlbum", albumId, monitored, monitoredLock, scope)
+      : await AlbumCommandService.updateAlbum(albumId, monitored, monitoredLock, scope);
 
     if (result.status === 404 || result.status === 409) {
       return res.status(result.status).json({ detail: result.message || "Album not found" });
@@ -385,7 +387,7 @@ router.delete("/:albumId/files", async (req, res) => {
       libraryId: req.query.libraryId,
       allLibraries: req.query.allLibraries,
     });
-    const result = await deleteReleaseGroupLibraryFiles(albumId, {
+    const result = await runPageDeletion("album", albumId, {
       ...scopeToOptions(scope),
       slot,
       unmonitor,

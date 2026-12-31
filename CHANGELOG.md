@@ -7,6 +7,8 @@ All notable changes to this project are documented in this file.
 ### Fixed
 - A curation of the whole library stopped for good at the third restart of the app, also when it was getting on well.
   Only restarts without any finished artists count now.
+- Deleting files from a page, or no longer monitoring an album, stopped every other page while a busy disk was read:
+  up to 13 seconds on a large library. It runs on a thread of its own now.
 
 ## [2.72.1] - 2026-12-31
 
