@@ -171,7 +171,7 @@ test.describe('Content state surfaces', () => {
 
     await page.goto(`${baseURL}/artist/artist-mobile-loading`, { waitUntil: 'domcontentloaded' });
 
-    const loadingStatus = page.getByRole('status', { name: 'Loading artist details...' });
+    const loadingStatus = page.getByRole('main').getByRole('progressbar', { name: 'Loading…' });
     await expect(loadingStatus).toBeVisible();
 
     const mainBox = await page.locator('main').boundingBox();
@@ -237,7 +237,7 @@ test.describe('Content state surfaces', () => {
     await page.goto(`${baseURL}/artist/artist-loading`, { waitUntil: 'domcontentloaded' });
 
     await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
-    await expect(page.getByRole('status', { name: 'Loading artist details...' })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('progressbar', { name: 'Loading…' })).toBeVisible();
 
     releaseArtistPage?.();
 

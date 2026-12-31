@@ -1198,7 +1198,7 @@ test.describe('Queue, history and tasks pages', () => {
     await expect(liveQueue.getByText('From A Bakermat Point Of View')).toBeVisible();
     await expect(liveQueue.getByText('Discovery')).toBeVisible();
     await expect(liveQueue.getByText('Homework')).toBeVisible();
-    await expect(liveQueue.getByText('Bakermat - Dreamreacher')).toBeVisible();
+    await expect(liveQueue.getByText('Bakermat - Dreamreacher')).toHaveCount(0);
     await expect(liveQueue.getByRole('button', { name: /Queue actions for Discovery/i })).toBeVisible();
     await expect(liveQueue.getByRole('button', { name: /Queue actions for Homework/i })).toBeVisible();
 

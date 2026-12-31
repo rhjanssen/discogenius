@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   baseURL,
   createSearchResponse,
+  monitoredArtistMembership,
   stubShellApis,
   stubVideoDetail,
 } from '../utils/mockShell';
@@ -67,6 +68,7 @@ async function setupSearchFixtures(page: Page) {
           id: artistId,
           name: artistName,
           is_monitored: monitored,
+          memberships: monitored ? [monitoredArtistMembership] : [],
           files: [],
         },
         rows: [],
