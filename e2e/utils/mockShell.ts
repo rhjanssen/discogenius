@@ -258,6 +258,20 @@ export function createSearchResponse(options?: {
   };
 }
 
+/** The library row of an artist you follow; an artist without one is not in the library. */
+export const monitoredArtistMembership = {
+  id: 1,
+  library_id: 1,
+  library_name: 'Stereo',
+  root_path: '/library/stereo-music',
+  policy: 'all',
+  path: null,
+  library_origin: 'user',
+  metadata_status: null,
+  metadata_last_checked_at: null,
+  added_at: '2026-01-01T00:00:00.000Z',
+};
+
 export async function stubArtistPage(
   page: Page,
   options: {
@@ -285,7 +299,7 @@ export async function stubArtistPage(
           name: options.artistName,
           is_monitored: options.monitored ?? false,
           policy: options.monitored ? 'all' : null,
-          memberships: [],
+          memberships: options.monitored ? [monitoredArtistMembership] : [],
           picture: null,
           cover_image_url: null,
           last_scanned: null,

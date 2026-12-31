@@ -22,7 +22,6 @@ import { deleteArtistLibraryFiles } from "../../services/mediafiles/library-file
 import { deleteArtistFromLibrary } from "../../services/music/artist-delete-service.js";
 import { runRead } from "../../services/database/read-workers.js";
 import { loadArtist, loadArtistPage } from "../../services/music/artist-page.js";
-import { ArtistQueryService } from "../../services/music/artist-query-service.js";
 import { CommandQueueManager } from "../../services/commands/command-queue-manager.js";
 import { CommandNames } from "../../services/commands/command-names.js";
 import { appEvents, AppEvent, type ImportArtistsProgressEventPayload, type CommandEventPayload } from "../../services/commands/app-events.js";
@@ -363,9 +362,9 @@ router.post("/:artistId/path", async (req, res) => {
   }
 });
 
-router.get("/:artistId/activity", (req, res) => {
+router.get("/:artistId/activity", async (req, res) => {
   try {
-    res.json(ArtistQueryService.getArtistActivity(req.params.artistId));
+    res.json(await runRead("artistActivity", req.params.artistId));
   } catch (error: any) {
     console.error("Error fetching artist activity:", error);
     res.status(500).json({ detail: error.message });
@@ -387,9 +386,9 @@ router.get("/:artistId", async (req, res) => {
 
 
 
-router.get("/:artistId/albums", (req, res) => {
+router.get("/:artistId/albums", async (req, res) => {
   try {
-    res.json(ArtistQueryService.getArtistAlbums(req.params.artistId));
+    res.json(await runRead("artistAlbums", req.params.artistId));
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

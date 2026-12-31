@@ -8,7 +8,6 @@ import { VARIOUS_ARTISTS_MBID } from "../metadata/various-artists.js";
 import { isMusicBrainzMbid } from "../../utils/mbid.js";
 import { withTimeout } from "../../utils/timeout.js";
 import {
-    ArtistQueryService,
     mapReleaseGroupCard,
     releaseGroupModuleRows,
     type ArtistPageSections,
@@ -62,7 +61,7 @@ export async function loadArtistPage(artistId: string, sections: ArtistPageSecti
 }
 
 export async function loadArtist(artistId: string): Promise<ArtistContract | null> {
-    const local = ArtistQueryService.getArtistById(artistId);
+    const local = await runRead("artist", artistId);
     if (local?.memberships?.length && local.last_scanned) return local;
 
     const catalog = await catalogArtist(local?.id ?? artistId);

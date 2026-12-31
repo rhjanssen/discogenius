@@ -18,6 +18,7 @@ import {
   withHddIoPermit,
   type DiskAdmissionMeta,
 } from "../commands/disk-admission.js";
+import { HISTORY_EVENT_TYPES, recordHistoryEvent } from "../commands/history-events.js";
 import { AlbumCommandService } from "../music/album-command-service.js";
 import { ArtistStatisticsService } from "../music/artist-statistics-service.js";
 import { resolveEnabledArtistLibraryIds, setArtistLibraryPolicy } from "../music/managed-artists.js";
@@ -536,6 +537,21 @@ async function deleteTrackFileRows(
           await rollbackPreparedFileMutations(rollbackIntentIds);
         }
         await finalizeCommittedFileMutations(committedMutations, diskMeta);
+        try {
+          await withSqliteWriteGate(() => {
+            for (const { row, resolvedPath, existed } of committedRows) {
+              recordHistoryEvent({
+                artistId: row.artist_metadata_id,
+                libraryFileId: row.id,
+                eventType: HISTORY_EVENT_TYPES.TrackFileDeleted,
+                quality: row.quality,
+                data: { deletedPath: resolvedPath, fileType: row.file_type, missing: !existed, reason: "manual-delete" },
+              });
+            }
+          }, "library-delete:history");
+        } catch (error) {
+          console.warn(`[LibraryDelete] Failed to record deleted files in ${folder}:`, error);
+        }
 
         for (const committed of committedRows) {
           folderDeletedRows.push(committed);

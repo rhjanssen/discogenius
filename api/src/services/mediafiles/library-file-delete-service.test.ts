@@ -369,6 +369,29 @@ test("deleting one track file by id keeps the other file of the same track", asy
     (dbModule.db.prepare("SELECT COUNT(*) AS c FROM TrackFiles WHERE id = ?").get(drop.id) as { c: number }).c,
     0,
   );
+  const { listFileHistory } = await import("../commands/history-events.js");
+  assert.deepEqual(
+    listFileHistory({ events: ["deleted"], limit: 10, offset: 0 }).items
+      .filter((item) => item.path === drop.filePath || item.path === keep.filePath)
+      .map(({ path: deletedPath, wasMissing }) => ({ deletedPath, wasMissing })),
+    [{ deletedPath: drop.filePath, wasMissing: false }],
+  );
+});
+
+test("a file is deleted even when the history cannot be written", async () => {
+  seedArtist();
+  const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
+  const file = seedTrackFile({ libraryId, relativePath: path.join("Artist", "Album", "01 Song.flac") });
+  dbModule.db.exec("CREATE TRIGGER history_full BEFORE INSERT ON history_events BEGIN SELECT RAISE(ABORT, 'full'); END");
+  try {
+    const result = await deleteModule.deleteLibraryFilesByIds([file.id], { allLibraries: true });
+    assert.equal(result.deleted, 1);
+    assert.equal(result.errors, 0);
+  } finally {
+    dbModule.db.exec("DROP TRIGGER history_full");
+  }
+  assert.equal(fs.existsSync(file.filePath), false);
+  assert.equal(countTrackFiles(), 0);
 });
 
 test("an unknown track file id deletes nothing", async () => {

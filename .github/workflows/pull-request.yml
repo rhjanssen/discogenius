@@ -70,8 +70,8 @@ jobs:
       - name: Build
         run: yarn build
 
-  playwright-smoke:
-    name: Playwright Smoke
+  playwright:
+    name: Playwright
     runs-on: ubuntu-24.04 # Playwright 1.58 cannot install chromium on ubuntu-latest (26.04)
     needs: checks
     if: needs.checks.result == 'success'
@@ -101,10 +101,10 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
-      - name: Run Playwright smoke tests
+      - name: Run Playwright tests
         env:
           CI: true
-        run: yarn test:e2e:smoke
+        run: yarn test:e2e
 
       - name: Upload Playwright report
         if: failure()

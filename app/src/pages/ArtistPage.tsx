@@ -535,7 +535,7 @@ const ArtistPage = () => {
       dispatchActivityRefresh();
       toast({
         title: "Refresh & scan queued",
-        description: result?.message || "Refreshing catalog metadata, streaming availability, and local files and sidecars (does not rewrite tags or download upgrades).",
+        description: result?.message || "The catalogue, what the services have, and the files on disk are checked.",
       });
       dispatchLibraryUpdated();
       refetchPage();
@@ -1067,7 +1067,7 @@ const ArtistPage = () => {
       key: "refresh-scan",
       label: isScanBusy ? "Scanning..." : "Refresh & scan",
       icon: isScanBusy ? <Spinner size="tiny" /> : <ArrowSync24 />,
-      tooltip: "Refresh catalog metadata, check streaming availability, and reconcile local files and sidecars (does not rewrite tags or download upgrades)",
+      tooltip: "Check the catalogue, what the services have, and the files on disk",
       primary: inLibrary && !hasBeenScanned,
       disabled: isScanBusy,
       onClick: syncArtist,

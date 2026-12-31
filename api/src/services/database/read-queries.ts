@@ -1,12 +1,13 @@
 import { creditedAlbums } from "../music/credited-scope.js";
 import { listLibraryMixes, readLibraryMix } from "../music/library-mixes.js";
+import { LibraryReleaseSelectionService } from "../music/library-release-selection-service.js";
 import { listMissingEditions } from "../music/missing-editions-service.js";
 import { readLibraryStats } from "../music/library-stats-reader.js";
 import { AlbumQueryService } from "../music/album-query-service.js";
 import { ArtistQueryService } from "../music/artist-query-service.js";
 import { readStaleReleases } from "../music/matcher-replay-service.js";
-import { readTracks, selectTrackPage } from "../music/track-query-service.js";
-import { listVideos } from "../music/video-query-service.js";
+import { getTrackDetail, getTrackFiles, readTracks, selectTrackPage } from "../music/track-query-service.js";
+import { getAlbumAssociatedVideos, getVideoDetail, getVideoFiles, listVideos } from "../music/video-query-service.js";
 import { resolveRemoteSearchLocalStatus, runLocalSearch } from "../music/search-query-service.js";
 import { DownloadQueueQueryService } from "../download/download-queue-query-service.js";
 import { getActivityPage, getActivitySummary, getCommandHistory, mapJob } from "../commands/command-history.js";
@@ -31,13 +32,26 @@ export const READ_QUERIES = {
   libraryStats: () => readLibraryStats(db),
   missingEditions: listMissingEditions,
   artists: ArtistQueryService.listArtists.bind(ArtistQueryService),
+  artist: ArtistQueryService.getArtistById.bind(ArtistQueryService),
+  artistAlbums: ArtistQueryService.getArtistAlbums.bind(ArtistQueryService),
+  artistActivity: ArtistQueryService.getArtistActivity.bind(ArtistQueryService),
   artistPage: ArtistQueryService.getArtistPage.bind(ArtistQueryService),
   selectAlbums: AlbumQueryService.selectAlbumPage.bind(AlbumQueryService),
   readAlbums: AlbumQueryService.readAlbums.bind(AlbumQueryService),
+  album: AlbumQueryService.getAlbum.bind(AlbumQueryService),
+  albumTracks: AlbumQueryService.getAlbumTracks.bind(AlbumQueryService),
+  albumVersions: AlbumQueryService.getAlbumVersions.bind(AlbumQueryService),
+  albumAvailability: (releaseGroupMbid: string) => new LibraryReleaseSelectionService(db).getAvailability(releaseGroupMbid),
+  editionTracks: AlbumQueryService.getEditionTracks.bind(AlbumQueryService),
+  editionVideos: getAlbumAssociatedVideos,
   albumPage: AlbumQueryService.getAlbumPage.bind(AlbumQueryService),
   selectTracks: selectTrackPage,
   readTracks,
+  track: getTrackDetail,
+  trackFiles: getTrackFiles,
   videos: listVideos,
+  video: getVideoDetail,
+  videoFiles: getVideoFiles,
   localSearch: runLocalSearch,
   remoteSearchLocalStatus: resolveRemoteSearchLocalStatus,
   queuePage: DownloadQueueQueryService.getQueue.bind(DownloadQueueQueryService),

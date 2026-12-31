@@ -484,7 +484,7 @@ test.describe('Library page tabs & filtering', () => {
       localStorage.setItem('discogenius_library_settings', JSON.stringify({
         settingsVersion: 2,
         selectedTab: 'artists',
-        statusFilters: {
+        artistStatusFilters: {
           onlyMonitored: true,
           onlyUnmonitored: false,
           onlyLocked: false,

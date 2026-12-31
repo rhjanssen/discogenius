@@ -14,6 +14,6 @@ it("scans the music folder of a new user and says where to follow it", async () 
   render(<FluentProvider theme={webLightTheme}><Toaster /><ScanLibraryButton /></FluentProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Scan your music folder" }));
   expect(await screen.findByText("Scan library files queued")).toBeTruthy();
-  expect(screen.getByText(/^Reconciles library folders and sidecars on disk \(does not rewrite tags or download upgrades\)\./)).toBeTruthy();
+  expect(screen.getByText(/^Finds new music in your library folders\. Albums it recognises get your folder names and tags/)).toBeTruthy();
   expect(scan).toHaveBeenCalledOnce();
 });

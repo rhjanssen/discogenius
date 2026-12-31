@@ -51,7 +51,7 @@ test.describe('Shell loading states', () => {
     });
   };
 
-  test('keeps the auth screen stable while app auth status is loading', async ({ page }) => {
+  test('shows one loading page while app auth status is loading, then the shell', async ({ page }) => {
     let releaseAppAuthCheck: (() => void) | null = null;
     const appAuthGate = new Promise<void>((resolve) => {
       releaseAppAuthCheck = resolve;
@@ -83,7 +83,7 @@ test.describe('Shell loading states', () => {
 
     await stubQueueApis(page);
 
-    await page.goto(`${baseURL}/auth`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseURL}/`, { waitUntil: 'domcontentloaded' });
 
     await expect(page.getByRole('status', { name: /loading discogenius/i })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Discogenius' })).toBeVisible();
@@ -93,7 +93,7 @@ test.describe('Shell loading states', () => {
     releaseAppAuthCheck?.();
 
     await expect(page.getByRole('status', { name: /loading discogenius/i })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^tidal\b/i })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
   });
 
   test('does not block the shell while provider auth status is loading', async ({ page }) => {

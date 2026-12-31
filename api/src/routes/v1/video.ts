@@ -18,7 +18,6 @@ import {
   VideoPlacementError,
 } from "../../services/music/library-video-monitoring.js";
 import { runRead } from "../../services/database/read-workers.js";
-import { getVideoDetail, getVideoFiles } from "../../services/music/video-query-service.js";
 import {
   getObjectBody,
   getOptionalBoolean,
@@ -85,7 +84,7 @@ router.get("/", async (req, res) => {
 
 router.get("/:videoId", async (req, res) => {
   try {
-    const video = getVideoDetail(req.params.videoId);
+    const video = await runRead("video", req.params.videoId);
 
     if (!video) {
       return res.status(404).json({ detail: "Video not found" });
@@ -136,9 +135,9 @@ router.post("/", async (req, res) => {
 });
 
 
-router.get("/:videoId/files", (req, res) => {
+router.get("/:videoId/files", async (req, res) => {
   try {
-    res.json({ items: getVideoFiles(req.params.videoId) });
+    res.json({ items: await runRead("videoFiles", req.params.videoId) });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
