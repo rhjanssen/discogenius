@@ -34,8 +34,8 @@
   All nine artists are scanned: 28 are linked, "Guitar Man" is unmapped because its sound is another recording. 9 songs that
   came from an unmonitored album should move to the monitored one at the next curation.
 - Removals by curation and clean-up, 29 to 31 December, checked with the app's own rule for the same music: of 2,305 songs
-  1,756 still have a file of the same recording, 420 of the same music, 96 are wanted, and of the other 33 all but four
-  (three club mixes on a Boney M. album from YouTube, one intro of a David Guetta mix) are there in another mix or edition.
+  1,756 still have a file of the same recording, 420 of the same music, 96 are wanted, and of the other 33 all but five
+  (four club mixes on a Boney M. album from YouTube, one intro of a David Guetta mix) are there in another mix or edition.
 - 3,017 files stand on 430 editions that are not monitored. 2,046 belong to artists who are not followed, whose files stay.
   685 hold music that no monitored edition has, and stay. The other files of followed artists wait for a download to end.
 - 2.72.3: the curation of all 610 artists (command 62182) ended on 31 December at 07:59. On the busy server it did 28
