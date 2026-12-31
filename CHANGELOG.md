@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.72.3] - 2026-12-31
+
+### Fixed
+- The message after a partly imported album called every other song "still wanted", also one that the library already had
+  in a better copy.
+
+### Changed
+- Choosing the next download read up to two hundred waiting downloads with everything they carry, 7 to 9 seconds on a
+  busy disk. It reads their order from an index and then only the one that is next.
+- A page far down the download queue took 15 seconds on a busy disk, to count how many downloads go before it.
+- Curating an artist read the plans of the whole library to see which songs other artists already bring in, 60%
+  of all reads for that step. The check for better versions did the same for every track. SQLite now knows how
+  many plans a library has, and starts from the songs.
+
 ## [2.72.2] - 2026-12-31
 
 ### Fixed
@@ -2192,8 +2206,6 @@ Note: 2.26.0 was tagged but never published. This release contains everything li
 - **Audio tag query performance & deduplication.** Aligned audio tag retrieval with canonical catalog architecture, removing correlated Cartesian joins across `ProviderEditionMembers` and `ProviderTrackMatches` that caused 50+ second query slowdowns and duplicate track rows.
 - **MusicBrainz release date precision.** Fixed date comparison in `PostgresMusicBrainzCatalogProvider` (`earlierDate`) so full ISO dates (`YYYY-MM-DD`) are preserved and never downgraded to year-only strings (`YYYY`).
 - **Application logger.** Decoupled initial UI log streaming listener and added size-based log file rotation with comprehensive test coverage.
-
-## [Unreleased]
 
 ## [2.14.0] - 2026-09-02
 

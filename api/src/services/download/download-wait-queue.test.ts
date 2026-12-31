@@ -349,11 +349,6 @@ test("admission cursor traverses equal ranks by exact row identity using the pro
   assert.ok(first.nextCursor);
   const last = admitNextPage(new Set(), first.nextCursor);
   assert.equal(last.claimed?.wait.id, ready.id);
-  const details = dbModule.db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM DownloadQueue INDEXED BY idx_download_queue_provider_order
-    WHERE LOWER(provider) IS ? AND command_id IS NULL AND (queue_order,id)>(?,?) ORDER BY queue_order,id LIMIT 40`)
-    .all("tidal", 0, first.nextCursor.id) as Array<{ detail: string }>;
-  assert.ok(details.some(row => row.detail.includes("idx_download_queue_provider_order")));
-  assert.equal(details.some(row => row.detail.includes("TEMP B-TREE")), false);
 });
 
 test("removing a wait row does not require a command", () => {

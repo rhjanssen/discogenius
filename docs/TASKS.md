@@ -14,6 +14,10 @@ Status: pending | in progress | decided | revisit
 - pending: YouTube Music marks some old albums as explicit (gospel of Johnny Cash). "Prefer explicit" then picks it
   over a lossless copy: 8 of 4,997 editions.
 
+- pending: after the library-wide rename, compare the song of each file with the title in its name before the rename. On
+  31 December 346 of 198,154 differed in version (live, mono, mix); mostly another spelling, a few dozen are swapped
+  (Harvest Years by ELO and Captain Fantastic by Elton John: an alternate or Atmos mix sits on the ordinary song).
+
 ## Manual validation (needs Robert)
 
 - **Spatial audio:** turn Spatial audio ON if Atmos chips are missing on albums with matched Atmos offers, then confirm TIDAL + Apple Atmos on Bastille.

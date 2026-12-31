@@ -20,6 +20,8 @@ const { DiskScanService } = await import("../services/mediafiles/library-scan.js
 const { RefreshArtistService } = await import("../services/music/refresh-artist-service.js");
 const { ArtistStatisticsService } = await import("../services/music/artist-statistics-service.js");
 const { CurationService } = await import("../services/music/curation-service.js");
+const { LibraryCurationService } = await import("../services/music/library-curation-service.js");
+const { UpgraderService } = await import("../services/mediafiles/upgrader.js");
 const { DownloadMissingService } = await import("../services/music/download-missing-service.js");
 const { AudioTagService, readTrackArtistCreditNames, readRecordingArtistCreditNames } = await import("../services/mediafiles/audio-tag-service.js");
 const { CommandQueueManager } = await import("../services/commands/command-queue-manager.js");
@@ -259,6 +261,13 @@ const HOT_PATHS: Array<{ path: string; run: () => unknown }> = [
     countReleaseTracks("tidal", ["1", "2"]);
     for (const type of ["album", "track", "video"] as const) getExistingLibraryFiles(type, "1", "tidal", libraryId);
   } },
+  { path: "songs that other artists already bring in", run: () => {
+    const suspect = { libraryArtistId: 1, editionId: 1, releaseGroupId: 1, contributedUnitIds: [1] };
+    new LibraryCurationService(db)["dropAlbumsForSongsOfOthers"](
+      libraryId, [suspect] as never, [{ editionId: 1, attainableUnitIds: new Set([1, 2]) }] as never,
+      new Map([[1, 1]]), new Map([[1, new Set([2])]]), new Set(), [1],
+    );
+  } },
   { path: "clean-up of unmonitored files", run: () => classifyUnmonitoredFiles(db, [1], { mode: "coverage", recordingIds: [1] }) },
   { path: "system status", run: () => {
     collectHealthDiagnosticsSnapshot();
@@ -323,7 +332,7 @@ function fullScans(sql: string, plan: string[]): string[] {
 }
 
 /**
- * An index search that still reads most of the table: all files or editions of a library,
+ * An index search that still reads most of the table: all files, editions or plans of a library,
  * all provider items of a type, or every waiting download. A plain list of the
  * library's own albums or editions is exempt.
  */
@@ -333,7 +342,7 @@ function wholeTableSearches(sql: string, plan: string[]): string[] {
   return plan.filter((detail) => {
     if (/command_id IS NULL/.test(sql) && /^SEARCH .*\(command_id=\?\)/.test(detail)) return true;
     const [, target, columns] = /^SEARCH (\w+) USING .*\((library_id|entity_type|match_state|file_type|is_video|provider=\? AND entity_type)=\?\)/.exec(detail) ?? [];
-    return columns && ["TrackFiles", ...(/\bJOIN\b/i.test(sql) ? ["LibraryAlbums", "LibraryEditions"] : []), "ProviderItems", "ProviderEditionMatches", "ProviderTrackMatches", "Recordings"]
+    return columns && ["TrackFiles", ...(/\bJOIN\b/i.test(sql) ? ["LibraryAlbums", "LibraryEditions", "AcquisitionPlans", "SelectedAcquisitionPlans"] : []), "ProviderItems", "ProviderEditionMatches", "ProviderTrackMatches", "Recordings"]
       .includes(realTable(sql, plan, target) ?? "");
   });
 }
@@ -398,6 +407,13 @@ test("a curation reads the user's own choices, not every monitored album", async
     assert.equal(reads.length, 1);
     assert.match(explain(reads[0]).join("\n"), index);
   }
+});
+
+test("the check for better versions finds the plan of a track through that track", async () => {
+  const statements = await captureStatements(() => UpgraderService.checkUpgrades(true));
+  const lookups = [...statements].filter((sql) => /plan_track\.track_id = \?/.test(sql));
+  assert.ok(lookups.length > 0);
+  for (const sql of lookups) assert.deepEqual(wholeTableSearches(sql, explain(sql)), []);
 });
 
 test("queueing an album looks for its waiting row by plan, not through the whole queue", async () => {
@@ -669,6 +685,50 @@ function tableHeapReads(table: string, sql: string): string[] {
     .filter((op) => (op.opcode === "Column" || op.opcode === "Rowid" || op.opcode === "DeferredSeek" || op.opcode === "SeekRowid") && cursors.has(op.p1))
     .map((op) => `${op.opcode}(p1=${op.p1},p2=${op.p2})`);
 }
+
+test("choosing the next download reads the order from an index, not every waiting row with its payload", async () => {
+  db.exec("DELETE FROM DownloadQueue");
+  db.prepare(`
+    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, title, queue_order, command_id, payload)
+    VALUES ('order-running', 'track', 'DownloadTrack', 'tidal', 'Running', 1, 999, '{}'),
+           ('order-later', 'track', 'DownloadTrack', 'tidal', 'Later', 3, NULL, '{}'),
+           ('order-next', 'track', 'DownloadTrack', 'Deezer', 'Next', 2, NULL, '{}')
+  `).run();
+  const statements = await captureStatements(() => {
+    assert.equal(DownloadWaitQueue.planNextPage().winner?.wait.title, "Next");
+  });
+  const orderSql = [...statements].find((sql) => /FROM DownloadQueue INDEXED BY idx_download_queue_provider_order\s+WHERE LOWER\(provider\) IS/.test(sql));
+  assert.ok(orderSql, "expected the query that reads the order");
+  const plan = explain(orderSql).join("\n");
+  assert.doesNotMatch(plan, /TEMP B-TREE/);
+  assert.deepEqual(tableHeapReads("DownloadQueue", orderSql), [], plan);
+  db.exec("DELETE FROM DownloadQueue");
+});
+
+test("a queue page works out the positions without opening the waiting rows ahead of it", async () => {
+  const { readQueuePage } = await import("../services/download/download-queue-reader.js");
+  db.exec("DELETE FROM DownloadQueue");
+  const insert = db.prepare(`
+    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, title, queue_order, payload)
+    VALUES (?, 'track', 'DownloadTrack', 'tidal', ?, ?, '{}')
+  `);
+  [1, 2, 2, 2, 3].forEach((order, index) => insert.run(`page-${index}`, `Song ${index}`, order));
+  const statements = await captureStatements(() => {
+    const first = readQueuePage(db, { limit: 2, offset: 0 });
+    const second = readQueuePage(db, { limit: 2, offset: 2 });
+    assert.deepEqual(second.queuePositionEntries.map(([, position]) => position), [3, 4]);
+    const next = readQueuePage(db, { limit: 2, cursor: first.nextCursor ?? undefined });
+    assert.deepEqual(next.rows.map((row) => row.id), second.rows.map((row) => row.id));
+    assert.deepEqual(
+      readQueuePage(db, { limit: 5, offset: 0, provider: "tidal" }).queuePositionEntries.map(([, position]) => position),
+      [1, 2, 3, 4, 5],
+    );
+  });
+  const positionSql = [...statements].find((sql) => /SELECT COUNT\(\*\) AS pos/.test(sql));
+  assert.ok(positionSql, "expected the query that counts the rows ahead");
+  assert.deepEqual(tableHeapReads("DownloadQueue", positionSql), []);
+  db.exec("DELETE FROM DownloadQueue");
+});
 
 test("provider auth heldCount uses idx_download_queue_unclaimed_provider without opening the DownloadQueue heap", async () => {
   db.exec("DELETE FROM ProviderAuthState");

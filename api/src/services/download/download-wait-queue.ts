@@ -579,8 +579,9 @@ export class DownloadWaitQueue {
       command: { name: CommandName; body: AnyCommandBody; refId: string };
     }> = [];
 
-    for (const { raw } of candidates) {
-      const wait = hydrateWaitRow(raw);
+    for (const { id } of candidates) {
+      const wait = this.get(id);
+      if (!wait || wait.command_id != null) continue;
       const provider = (wait.provider || String(wait.payload.provider || "")).toLowerCase();
       if (provider && (excludeProviders.has(provider) || providerNeedsReauth(provider))) {
         continue;
@@ -808,7 +809,7 @@ export class DownloadWaitQueue {
     excludeProviders: ReadonlySet<string>,
     after: QueueRankRow | null,
   ): {
-    candidates: Array<{ raw: Record<string, unknown>; rank: QueueRankRow }>;
+    candidates: QueueRankRow[];
     bound: QueueRankRow | null;
   } {
     const groups = (db.prepare(`
@@ -822,33 +823,33 @@ export class DownloadWaitQueue {
       )
       SELECT name FROM grouped WHERE name IS NOT NULL
     `).all() as Array<{ name: string }>).map((row) => row.name);
+    // From the indexes alone: a row carries about 12 kB of payload, and mostly
+    // the first one is claimed.
     const page = db.prepare(`
-      SELECT *
+      SELECT id, queue_order
       FROM DownloadQueue INDEXED BY idx_download_queue_provider_order
       WHERE LOWER(provider) IS ?
-        AND command_id IS NULL
+        AND id NOT IN (SELECT id FROM DownloadQueue WHERE command_id IS NOT NULL)
         ${after ? "AND (queue_order, id) > (?, ?)" : ""}
       ORDER BY queue_order ASC, id ASC
       LIMIT ${CLAIM_PAGE_SIZE}
     `);
     let bound: QueueRankRow | null = null;
-    const pages: Array<Record<string, unknown>[]> = [];
+    const pages: QueueRankRow[][] = [];
     for (const group of [null, ...groups]) {
       if (group != null && (excludeProviders.has(group) || providerNeedsReauth(group))) continue;
-      const rows = page.all(group, ...(after ? [after.queue_order, after.id] : [])) as Array<Record<string, unknown>>;
+      const rows = page.all(group, ...(after ? [after.queue_order, after.id] : [])) as QueueRankRow[];
       pages.push(rows);
       const last = rows.at(-1);
       if (rows.length === CLAIM_PAGE_SIZE && last) {
-        const rank = { id: Number(last.id), queue_order: Number(last.queue_order) };
-        if (!bound || compareRank(rank, bound) < 0) bound = rank;
+        if (!bound || compareRank(last, bound) < 0) bound = last;
       }
     }
     // Rows past the shortest full page are not yet comparable with the rows
     // that page left unread; they come back on the next turn.
     const candidates = pages.flat()
-      .map((raw) => ({ raw, rank: { id: Number(raw.id), queue_order: Number(raw.queue_order) } }))
-      .filter(({ rank }) => !bound || compareRank(rank, bound) <= 0)
-      .sort((left, right) => compareRank(left.rank, right.rank));
+      .filter((rank) => !bound || compareRank(rank, bound) <= 0)
+      .sort(compareRank);
     return { candidates, bound };
   }
 
