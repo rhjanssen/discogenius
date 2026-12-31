@@ -1,7 +1,7 @@
 # Handoff
 
-## State (30 December 2026)
-- `main` and the live server are 2.71.2.
+## State (31 December 2026)
+- `main` and the live server are 2.71.2. `agent/next` has the start page for an empty library, not released yet.
 
 ## Verified on the live server
 - 2.67.0: list pages at a deep offset take 1-3 s instead of 5-10 s. The metadata part of an
@@ -11,6 +11,13 @@
   58 of his 75 plans stayed as they were.
 - The disks are the limit: the processors wait for them about three quarters of the time, mostly
   for small random reads of the database. A pool scrub runs until about 7 January.
+
+- 2.71.2: 29 lossless files that a compressed download had replaced are back from the recycle bin. Put back beside the
+  compressed file, that one deleted with `DELETE /api/v1/trackfile/:id`, then a scan of the artist links the original.
+  Limbo Party is done and right. The other eight artists wait for their scan (commands 62273-62280); 9 songs that came
+  from an unmonitored album should move to the monitored one at the next curation.
+- Removals by curation and clean-up, 29 and 30 December: of 1,550 songs all but about 15 are still in the library on another
+  album, by title and for Johnny Cash and Emil Gilels by hand. The rest are songs of others on a split album and edits.
 
 ## Not verified yet
 - 2.71.2: 26 albums of 30 December were checked file by file (421 songs): folders, numbers and lengths were right.
@@ -26,8 +33,8 @@
 ## Live library round
 Order: refresh, curate, remove unmonitored and stray files, empty and refill the queue, rename,
 convert the remaining ALAC to FLAC, write tags, lyrics, artwork cache. Refresh and downloads are running.
-A curation of all 610 artists started on 30 December at 22:27 (command 62182). It takes about 50 seconds per artist and
-goes on where it was after a restart, from 2.71.2. It does not fill the queue: afterwards run `POST /api/v1/queue/tasks/process-monitored`.
+A curation of all 610 artists (command 62182) started again on 31 December at 00:09. It takes 1 to 3 minutes per artist
+while the server's own disk check runs (127 MB/s of reading, until about 7 January), and goes on where it was after a restart. It does not fill the queue: afterwards run `POST /api/v1/queue/tasks/process-monitored`.
 Before 12 January: compare the recycle bin with the library and restore what no service offers any more.
 Afterwards: start the stopped server apps, turn the periodic Plex scan on, compare Plex and Jellyfin.
 
