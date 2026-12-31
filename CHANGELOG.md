@@ -13,6 +13,7 @@ All notable changes to this project are documented in this file.
   Those reads no longer hold up other pages, downloads and tasks.
 - Curation kept some albums only for a song of another artist that your library already had: a Jackson 5 collection for
   one solo song of Michael Jackson, with fourteen songs you had twice. Such an album now goes.
+- The file history left out the files you delete yourself.
 
 ## [2.71.2] - 2026-12-30
 

@@ -369,6 +369,13 @@ test("deleting one track file by id keeps the other file of the same track", asy
     (dbModule.db.prepare("SELECT COUNT(*) AS c FROM TrackFiles WHERE id = ?").get(drop.id) as { c: number }).c,
     0,
   );
+  const { listFileHistory } = await import("../commands/history-events.js");
+  assert.deepEqual(
+    listFileHistory({ events: ["deleted"], limit: 10, offset: 0 }).items
+      .filter((item) => item.path === drop.filePath || item.path === keep.filePath)
+      .map(({ path: deletedPath, wasMissing }) => ({ deletedPath, wasMissing })),
+    [{ deletedPath: drop.filePath, wasMissing: false }],
+  );
 });
 
 test("an unknown track file id deletes nothing", async () => {
