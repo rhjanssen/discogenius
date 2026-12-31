@@ -1786,7 +1786,7 @@ export class DownloadedTracksImportService {
             ? existingDownloadState.warningMessage.trim()
             : "";
         const gapWarning = offerGaps.length > 0
-            ? `Imported ${organizeResult.processedTrackIds.length}/${isTrackOffersJob ? trackOfferCount : (expectedProcessedTracks || organizeResult.totalTracksInStaging)}. Still wanted: ${
+            ? `Imported ${organizeResult.processedTrackIds.length}/${isTrackOffersJob ? trackOfferCount : (expectedProcessedTracks || organizeResult.totalTracksInStaging)}. Not imported: ${
                 offerGaps.slice(0, 5).map((gap) => {
                     const position = gap.position ? `${gap.position} ` : "";
                     const title = gap.title ? `"${gap.title}" ` : "";

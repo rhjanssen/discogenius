@@ -670,6 +670,25 @@ function tableHeapReads(table: string, sql: string): string[] {
     .map((op) => `${op.opcode}(p1=${op.p1},p2=${op.p2})`);
 }
 
+test("choosing the next download reads the order from an index, not every waiting row with its payload", async () => {
+  db.exec("DELETE FROM DownloadQueue");
+  db.prepare(`
+    INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, title, queue_order, command_id, payload)
+    VALUES ('order-running', 'track', 'DownloadTrack', 'tidal', 'Running', 1, 999, '{}'),
+           ('order-later', 'track', 'DownloadTrack', 'tidal', 'Later', 3, NULL, '{}'),
+           ('order-next', 'track', 'DownloadTrack', 'Deezer', 'Next', 2, NULL, '{}')
+  `).run();
+  const statements = await captureStatements(() => {
+    assert.equal(DownloadWaitQueue.planNextPage().winner?.wait.title, "Next");
+  });
+  const orderSql = [...statements].find((sql) => /FROM DownloadQueue INDEXED BY idx_download_queue_provider_order\s+WHERE LOWER\(provider\) IS/.test(sql));
+  assert.ok(orderSql, "expected the query that reads the order");
+  const plan = explain(orderSql).join("\n");
+  assert.doesNotMatch(plan, /TEMP B-TREE/);
+  assert.deepEqual(tableHeapReads("DownloadQueue", orderSql), [], plan);
+  db.exec("DELETE FROM DownloadQueue");
+});
+
 test("provider auth heldCount uses idx_download_queue_unclaimed_provider without opening the DownloadQueue heap", async () => {
   db.exec("DELETE FROM ProviderAuthState");
   db.exec("DELETE FROM DownloadQueue");
