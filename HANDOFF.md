@@ -1,11 +1,16 @@
 # Handoff
 
 ## State (31 December 2026)
-- 2.72.6 is the newest release: an import files a song under the edition its download names, also when the service's track
+- 2.73.0 is the newest release. A followed playlist downloads nothing, its tracks, the albums they are on, or everything by
+  the artists; the lists Discogenius makes itself can too (their unknown songs go through `FindTrack`). Download limits are per
+  service only. Album cards count the songs you have of an album that is not monitored.
+- From here on: fewer and larger releases, and the design as a whole instead of small repairs (Robert, 31 December). His list
+  for after the big download, and for 3.0, is in `docs/TASKS.md`.
+- 2.72.6 is live since 31 December 12:46: an import files a song under the edition its download names, also when the service's track
   belongs to another followed edition of that album. On a copy of 31 December 229 followed editions with 2,787 missing songs
   share a source with a sibling, so could be hit. Curation credits a source that is far from the wanted length with the
   recording it really is: for 95 artists 13 editions and 337 tracks less.
-- 2.72.5 is live since 31 December 11:51: recordings with one ISRC and one length are the same song when only "extended", "edit" or
+- 2.72.5: recordings with one ISRC and one length are the same song when only "extended", "edit" or
   "single version" differs. For 95 artists of the live library that is 15 editions and 191 tracks less. Editions that do not
   fit on the album page go into a menu. The check of the Apple Music wrapper no longer fails because the app waited for the disk.
 - 2.72.4: a source that is gone queues a curation of the artists who used it (`curateArtistsUsingOffer`)
@@ -76,6 +81,8 @@
   is stored without waste. 6,803 albums were queued on 31 December, about 3.4 TB, with 7.8 TB free: at least four days.
 
 ## Not verified yet
+- 2.73.0: the three playlist levels were tested with made-up lists and on a copy, not with a real list of a service. The
+  live library follows no playlist yet.
 - 2.72.4: that the re-check of all links has finished on the server, and that the search for better versions then replaces the
   103 files with another song and the 76 short ones. It runs only when no missing download waits.
 - After command 62563: resume the pool scrub.

@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.73.0] - 2026-12-31
+
 ### Added
 - **A followed playlist can bring the albums its tracks are on.** That is the step between only the tracks and everything
   by their artists. The artists stay unmonitored, an album you removed stays away, and the single of a song brings the
