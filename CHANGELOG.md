@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.74.3] - 2026-12-31
+
+### Fixed
+
+- The download queue and Wanted open faster on a hard disk. A waiting album no longer keeps a copy of its whole track list in
+  the queue: with 7,000 waiting albums that was 84 MB, which every page of the queue read along. The tracks come from the
+  download plan when the album starts, as before. Albums that already wait keep their old copy until they leave the queue.
+- Pages of the queue, Wanted, albums, songs and artists look up their details six at a time instead of three.
+- Looking for the last list of stray files no longer stops the whole app for a few seconds.
+
 ## [2.74.2] - 2026-12-31
 
 ### Fixed

@@ -1,6 +1,11 @@
 # Handoff
 
 ## State (31 December 2026)
+- 2.74.3: a `DownloadQueue` row with a plan no longer stores `trackOffers` and `downloadState` (11.5 KB per row, now 0.5 KB); the claim
+  already rebuilt the command from the plan. The queue and Wanted select ids first and read the details in parts, like the albums.
+  On a copy a queue page reads 300 database pages instead of 776. Six page threads instead of three: on the live pool one random
+  block took 201-238 ms one by one, 112-131 ms with three readers and 39-72 ms with six. In a test the three extra threads cost about
+  400 MB of memory at most. Rows from before keep their old copy, so empty and refill the queue once after the update.
 - 2.74.2 is live since 31 December 18:50. Between 18:59 and 19:26 the rescan did 359 artists per hour (134 in the half hour before the
   update) and "Apply metadata settings" 173 (116 before). The checks of files are six times faster; the rest of that work is in the database.
 - The files that hold another song (103) or are cut off (75 left) are replaced by `CheckUpgrades`, which skips itself while missing
