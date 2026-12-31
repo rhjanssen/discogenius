@@ -5,7 +5,22 @@
   already rebuilt the command from the plan. The queue and Wanted select ids first and read the details in parts, like the albums.
   On a copy a queue page reads 300 database pages instead of 776. Six page threads instead of three: on the live pool one random
   block took 201-238 ms one by one, 112-131 ms with three readers and 39-72 ms with six. In a test the three extra threads cost about
-  400 MB of memory at most. Rows from before keep their old copy, so empty and refill the queue once after the update.
+  400 MB of memory at most. Rows from before keep their old copy until they leave the queue.
+- 2.74.3 is live since 31 December 20:34. First opening of a page nobody opened before, ten minutes later with the rescan, "Apply
+  metadata settings", downloads and imports running: queue 1.8-2.3 s (15-24 before), albums 4.7-5.1 s (12-14), artists 0.9-2.3 s,
+  Wanted 4.2-10.8 s (3.5-29). Refilling the queue was not needed. The song list by popularity still takes 10-14 s at a deep
+  position: choosing the page reads 13 blocks, but its 50 songs come from 50 albums all over the disk (about 1,100 blocks).
+  The app uses 1.8 GB with six page threads.
+- 2.74.4: the library totals rest ten times as long as a count takes (a count of 25-85 s started again every
+  five minutes while somebody had the library open), and failed animated covers and NFO files are logged with their cause.
+  The watchdog stops only the import that hangs (`runWatchdogOnce`, `requeueInterruptedImport`); it used to restart every download,
+  ten times in the week before 31 December. An import whose worker dies waits to be imported again, at most
+  `IMPORT_REPARK_MAX_ATTEMPTS` times. Switching off one edition answers `{ availability, removedFiles, recycleBinDays }`.
+  Ogg and Opus are tagged by Mutagen only: node-taglib-sharp 6.0.3 never renumbers the pages after the tags (an inverted check in
+  `OggPage.overwriteSequenceNumbers`) and leaves out the closing zero of tags whose length is a multiple of 255. Every reader goes
+  through `readMediaMetadata`, because music-metadata stops after twelve Ogg pages. Writing a file also repairs its page numbers.
+- Issue 357: the four artist folders with only a `cover.jpg` (Brahms, Britten, Stravinsky and Tchaikovsky in their old spelling) are
+  leftovers. The rescan that runs since 31 December lists them and `CleanupLibrary` removes them after it; check that, then close it.
 - 2.74.2 is live since 31 December 18:50. Between 18:59 and 19:26 the rescan did 359 artists per hour (134 in the half hour before the
   update) and "Apply metadata settings" 173 (116 before). The checks of files are six times faster; the rest of that work is in the database.
 - The files that hold another song (103) or are cut off (75 left) are replaced by `CheckUpgrades`, which skips itself while missing

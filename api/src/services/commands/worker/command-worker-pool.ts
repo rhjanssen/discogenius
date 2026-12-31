@@ -72,6 +72,11 @@ export interface CommandWorkerPoolSnapshot {
  */
 export const POOL_SHUTDOWN_MESSAGE = "Job worker pool shutting down";
 
+/** The command did not end by itself: its worker was stopped or died. */
+export class CommandInterruptedError extends Error {
+    override name = "CommandInterruptedError";
+}
+
 export function isPoolShutdownError(error: unknown): boolean {
     return error instanceof Error && error.message === POOL_SHUTDOWN_MESSAGE;
 }
@@ -407,7 +412,7 @@ export class CommandWorkerPool {
         entry.settle = undefined;
         entry.commandStartedAt = undefined;
         if (settle) {
-            settle.reject(this.started ? (entry.forcedExitError ?? error) : new Error(POOL_SHUTDOWN_MESSAGE));
+            settle.reject(this.started ? new CommandInterruptedError((entry.forcedExitError ?? error).message) : new Error(POOL_SHUTDOWN_MESSAGE));
         }
 
         const index = this.workers.indexOf(entry);
@@ -433,7 +438,7 @@ export class CommandWorkerPool {
         ));
         if (queuedIndex !== -1) {
             const [queued] = this.queue.splice(queuedIndex, 1);
-            queued.reject(new Error(reason));
+            queued.reject(new CommandInterruptedError(reason));
             return true;
         }
 

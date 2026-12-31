@@ -169,7 +169,8 @@ class LibraryMetadataBackfillService {
                     } else {
                         result.skipped++;
                     }
-                } catch {
+                } catch (error) {
+                    console.warn(`[LibraryScan] Failed artist NFO ${nfoPath}:`, error);
                     result.failed++;
                 }
             }
@@ -536,7 +537,8 @@ class LibraryMetadataBackfillService {
                                 } else {
                                     result.failed++;
                                 }
-                            } catch {
+                            } catch (error) {
+                                console.warn(`[LibraryScan] Failed animated album cover ${videoCoverPath}:`, error);
                                 result.failed++;
                             }
                         } else {
@@ -859,7 +861,8 @@ class LibraryMetadataBackfillService {
                     });
                     if (needsWrite) result.downloaded++;
                     else result.skipped++;
-                } catch {
+                } catch (error) {
+                    console.warn(`[LibraryScan] Failed video NFO ${nfoPath}:`, error);
                     result.failed++;
                 }
             }

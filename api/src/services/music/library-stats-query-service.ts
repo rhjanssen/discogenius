@@ -8,7 +8,6 @@ export class LibraryStatsQueryService {
   /** A count rests this many times what it took beyond a second. Refreshing the library changes it all day long. */
   private static readonly REST_FACTOR = 10;
   private static readonly CHEAP_COUNT_MS = 1_000;
-  private static readonly MAX_REST_MS = 5 * 60_000;
   private static cachedSnapshot: { value: LibraryStatsContract; createdAtMs: number; restUntilMs: number } | null = null;
   private static pending: Promise<LibraryStatsContract> | null = null;
   private static generation = 0;
@@ -61,7 +60,7 @@ export class LibraryStatsQueryService {
       this.cachedSnapshot = {
         value,
         createdAtMs: generation === this.generation ? now : 0,
-        restUntilMs: now + Math.min(Math.max(0, now - startedAtMs - this.CHEAP_COUNT_MS) * this.REST_FACTOR, this.MAX_REST_MS),
+        restUntilMs: now + Math.max(0, now - startedAtMs - this.CHEAP_COUNT_MS) * this.REST_FACTOR,
       };
     }
     return value;

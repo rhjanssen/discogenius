@@ -8,6 +8,7 @@ import type { OptimizedAcquisitionPlan } from "./acquisition-plan-optimizer.js";
 import { parseMediaFormats } from "./media-formats.js";
 import { editionRendition, planEligibleForEdition } from "./rendition-policy.js";
 import { ArtistStatisticsService } from "./artist-statistics-service.js";
+import { getConfigSection } from "../config/config.js";
 import { LibraryFilesService } from "../mediafiles/library-files.js";
 import { queueChosenAlbumIntake } from "./artist-monitoring.js";
 import { addArtistOfChosenAlbum, audioLibraryPredicate, removeArtistWithoutChosenAlbum } from "./library-album-monitoring.js";
@@ -729,7 +730,7 @@ export class LibraryReleaseSelectionService {
     releaseGroupMbid: string;
     libraryId: number;
     editionId: number;
-  }): Promise<LibraryReleaseGroupAvailabilityView> {
+  }): Promise<{ availability: LibraryReleaseGroupAvailabilityView; removedFiles: number; recycleBinDays: number }> {
     const target = this.requireTargetEdition(input);
 
     let albumRemoved = false;
@@ -771,7 +772,7 @@ export class LibraryReleaseSelectionService {
       }
     });
     await withSqliteWriteGate(remove, "route:v1:album");
-    await LibraryFilesService.removeFilesUserUnmonitored(input.releaseGroupMbid, {
+    const removedFiles = await LibraryFilesService.removeFilesUserUnmonitored(input.releaseGroupMbid, {
       libraryIds: [input.libraryId],
       ...(albumRemoved ? {} : { editionIds: [input.editionId] }),
     });
@@ -783,7 +784,11 @@ export class LibraryReleaseSelectionService {
         reason: "edition-unmonitored",
       });
     }, "route:v1:album");
-    return this.getAvailability(input.releaseGroupMbid);
+    return {
+      availability: this.getAvailability(input.releaseGroupMbid),
+      removedFiles,
+      recycleBinDays: getConfigSection("monitoring").recycle_bin_days,
+    };
   }
 
   /** Make an already-monitored Edition the Primary one for its Album. */

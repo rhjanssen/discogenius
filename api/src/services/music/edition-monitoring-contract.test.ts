@@ -610,7 +610,7 @@ test("removing one edition keeps the others; removing the Primary promotes deter
   });
   assert.deepEqual(monitoredEditionIds(), [STANDARD_EDITION_ID]);
   assert.equal(
-    afterRemoval.libraries[0].selections
+    afterRemoval.availability.libraries[0].selections
       .find((selection) => selection.editionId === STANDARD_EDITION_ID)!.representative,
     true,
     "the remaining edition is promoted rather than left with no Primary",

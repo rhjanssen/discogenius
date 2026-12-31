@@ -1,5 +1,6 @@
 import { mediaRewritePath, replaceMediaFile, rewriteMediaCopy } from "./media-file-rewrite.js";
 import { withMediaFileLock } from "./media-file-lock.js";
+import { readMediaMetadata } from "./media-metadata.js";
 import {
   armInPlaceUndo,
   discardInPlaceUndo,
@@ -33,6 +34,8 @@ import {
   XiphComment,
 } from "node-taglib-sharp";
 
+// Not Ogg: TagLib leaves the page numbers wrong when the tags take more or fewer
+// pages, and writes tags without an end when their length is a multiple of 255.
 const TAGLIB_EXTENSIONS = new Set([
   ".aac",
   ".aif",
@@ -41,15 +44,11 @@ const TAGLIB_EXTENSIONS = new Set([
   ".m4a",
   ".mp3",
   ".mp4",
-  ".oga",
-  ".ogg",
-  ".opus",
   ".wav",
 ]);
 
 const ID3_EXTENSIONS = new Set([".aac", ".aif", ".aiff", ".mp3", ".wav"]);
 
-const XIPH_EXTENSIONS = new Set([".flac", ".oga", ".ogg", ".opus"]);
 const MP4_EXTENSIONS = new Set([".m4a", ".mp4", ".m4v"]);
 
 const ID3_TEXT_KEYS: Record<string, string> = {
@@ -624,7 +623,7 @@ function writeTagLibValues(
     // TagLib creates default tags in memory. Do not introduce an ID3v1 tag
     // that was absent on disk, or scrub verification sees a new legacy tag.
     if (removeKeys.includes("ID3v1") || !(file.tagTypesOnDisk & TagTypes.Id3v1)) file.removeTags(TagTypes.Id3v1);
-    if (XIPH_EXTENSIONS.has(extension)) {
+    if (extension === ".flac") {
       const tag = file.getTag(TagTypes.Xiph, true) as XiphComment;
       for (const key of removeKeys) tag.removeField(key);
       for (const [key, value] of Object.entries(tags)) {
@@ -658,7 +657,7 @@ function writeTagLibValues(
 function readTagLibValueFromFile(file: TagLibFile, extension: string, rawKey: string): string {
   {
     if (rawKey === "ID3v1") return (file.tagTypesOnDisk & TagTypes.Id3v1) ? "present" : "";
-    if (XIPH_EXTENSIONS.has(extension)) {
+    if (extension === ".flac") {
       if (rawKey.toLowerCase() === "isrc") {
         return (file.getTag(TagTypes.Xiph, false) as XiphComment)?.getField(rawKey)?.join("; ") ?? "";
       }
@@ -1460,20 +1459,6 @@ async function clearMediaTagsWithTagLibUnlocked(
   return copyTagLibWorkingFile(filePath, clearTagsOn, verifyClearedTags);
 }
 
-export function readMediaCoverWithTagLib(filePath: string): Buffer | null {
-  if (!canHandleWithTagLib(filePath)) return null;
-  try {
-    return withTagLibFile(filePath, file => {
-      const pictures = file.tag.pictures;
-      const picture = pictures.find(item => item.type === PictureType.FrontCover) ?? pictures[0];
-      const bytes = picture?.data?.toByteArray();
-      return bytes?.length ? Buffer.from(bytes) : null;
-    });
-  } catch {
-    return null;
-  }
-}
-
 export async function replaceMediaCoverWithTagLib(
   filePath: string, coverPath: string,
 ): Promise<MediaTagWriteResult> {
@@ -1622,8 +1607,7 @@ function nativeEntriesAsVorbis(id: string, value: unknown): Array<[string, strin
  * TDRC both map to DATE), and synchronized lyrics win over plain ones.
  */
 export async function readSourceTagsAsVorbis(filePath: string): Promise<Map<string, string[]>> {
-  const { parseFile } = await import("music-metadata");
-  const { native } = await parseFile(filePath, { duration: false, skipCovers: true });
+  const { native } = await readMediaMetadata(filePath, { duration: false, skipCovers: true });
   const fields = new Map<string, { source: string; values: string[] }>();
   for (const tags of Object.values(native)) {
     for (const { id, value } of tags) {
@@ -1654,8 +1638,7 @@ function readPicturesWithTagLib(filePath: string): CarriedPicture[] {
 
 /** WavPack has no TagLib reader here. */
 async function readPicturesWithMusicMetadata(filePath: string): Promise<CarriedPicture[]> {
-  const { parseFile } = await import("music-metadata");
-  const { common } = await parseFile(filePath, { duration: false });
+  const { common } = await readMediaMetadata(filePath, { duration: false });
   return (common.picture ?? []).map((picture) => ({
     data: new Uint8Array(picture.data),
     type: /front/i.test(picture.type ?? "") ? PictureType.FrontCover : PictureType.Other,

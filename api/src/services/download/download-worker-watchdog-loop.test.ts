@@ -317,6 +317,13 @@ afterEach(() => {
     db.prepare('DELETE FROM commands').run();
 });
 
+function waitsToImportAgain(id: number): boolean {
+    const row = CommandQueueManager.get(id)!;
+    const payload = row.payload as { downloadState?: { state?: string }; downloadImportHandoff?: { reparkCount?: number } };
+    return row.status === 'started' && row.worker_id == null
+        && payload.downloadState?.state === 'importPending' && payload.downloadImportHandoff?.reparkCount === 1;
+}
+
 type SettledImport = { kind: string; commandId: number; error?: { name: string; message: string } };
 
 /** A pool with one task worker, which a task holds, and what a download worker hears about its import. */
@@ -339,6 +346,17 @@ async function withBusyTaskWorker(body: (context: {
                 const id = pushTrack(`import-${testBehavior}`);
                 const owner = ownerFor(harness.proxy, id, 'import');
                 CommandQueueManager.claimForExecution(id, owner, 60_000);
+                CommandQueueManager.updateState(id, {
+                    workerId: owner,
+                    progressPhase: 'importing',
+                    payloadPatch: {
+                        downloadState: { state: 'importing' },
+                        downloadImportHandoff: {
+                            importPayload: { type: 'track', provider: 'synthetic', providerId: `import-${testBehavior}`, path: tempDir },
+                            executionStartedAt: new Date().toISOString(),
+                        },
+                    } as never,
+                });
                 harness.workers[0].emit('message', {
                     kind: 'runImport',
                     job: { id, name: CommandNames.ImportDownload, worker_id: owner, payload: { testBehavior } },
@@ -369,9 +387,29 @@ test('an import runs while a task holds every task worker', { timeout: 60_000 },
     });
 });
 
-test('an import whose worker dies is reported to the download worker as failed', { timeout: 60_000 }, async () => {
+test('an import whose worker dies waits to be imported again', { timeout: 60_000 }, async () => {
     await withBusyTaskWorker(async ({ askForImport, settled }) => {
-        assert.match((await settled(askForImport('crash'))).error?.message ?? '', /exited with code 19/);
+        const id = askForImport('crash');
+        assert.match((await settled(id)).error?.message ?? '', /exited with code 19/);
+        assert.equal(waitsToImportAgain(id), true);
+    });
+});
+
+test('an import that hangs is stopped alone and waits to be imported again', { timeout: 60_000 }, async () => {
+    await withBusyTaskWorker(async ({ harness, askForImport, settled }) => {
+        const t0 = Date.now();
+        const id = askForImport('hang');
+        const download = pushTrack('beside-the-import');
+        CommandQueueManager.claimForExecution(download, ownerFor(harness.proxy, download, 'd'), 600_000, new Date(t0 + 119_000));
+
+        assert.equal(await harness.proxy.runWatchdogOnce(new Date(t0 + 1_000)), false);
+        assert.equal(await harness.proxy.runWatchdogOnce(new Date(t0 + 120_000)), true);
+
+        assert.match((await settled(id)).error?.message ?? '', /stopped by the watchdog/);
+        await harness.settle();
+        assert.equal(waitsToImportAgain(id), true);
+        assert.equal(harness.terminations(), 0, 'the download worker goes on');
+        assert.equal(CommandQueueManager.get(download)?.worker_id, ownerFor(harness.proxy, download, 'd'));
     });
 });
 
@@ -382,6 +420,6 @@ test('an import is stopped before the download of a dead download worker starts 
         assert.match((await settled(id)).error?.message ?? '', /exited unexpectedly/);
         await harness.settle();
         assert.equal(harness.workers.length, 2, 'a new download worker started');
-        assert.equal(CommandQueueManager.get(id)?.status, 'queued');
+        assert.equal(waitsToImportAgain(id), true);
     });
 });

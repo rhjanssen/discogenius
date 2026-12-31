@@ -13,6 +13,7 @@ from mutagen.flac import FLAC, Picture
 from mutagen.id3 import APIC, ID3, ID3NoHeaderError
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4, MP4Cover
+from mutagen.ogg import OggPage
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
@@ -32,6 +33,18 @@ def picture_block(data: bytes, mime: str) -> Picture:
     picture.desc = "Cover (front)"
     picture.data = data
     return picture
+
+
+OGG_CLASSES = {".opus": OggOpus, ".ogg": OggVorbis, ".oga": OggVorbis}
+
+
+def save_ogg(audio, media_path: str) -> None:
+    """Save the tags and number every page: Mutagen keeps gaps that another program left."""
+    audio.save()
+    with open(media_path, "r+b") as handle:
+        serial = OggPage(handle).serial
+        handle.seek(0)
+        OggPage.renumber(handle, serial, 0)
 
 
 def replace_cover(media_path: str, cover_path: str) -> None:
@@ -65,11 +78,11 @@ def replace_cover(media_path: str, cover_path: str) -> None:
         MP3(media_path)
         return
 
-    if extension in {".ogg", ".oga", ".opus"}:
-        audio = OggOpus(media_path) if extension == ".opus" else OggVorbis(media_path)
+    if extension in OGG_CLASSES:
+        audio = OGG_CLASSES[extension](media_path)
         encoded = base64.b64encode(picture_block(data, mime).write()).decode("ascii")
         audio["metadata_block_picture"] = [encoded]
-        audio.save()
+        save_ogg(audio, media_path)
         return
 
     raise ValueError(f"Unsupported embedded-cover container: {extension or '(none)'}")
@@ -190,7 +203,7 @@ def is_valid_vorbis_key(key: str) -> bool:
 
 def write_metadata(media_path: str, payload_path: str) -> None:
     extension = os.path.splitext(media_path)[1].lower()
-    classes = {".flac": FLAC, ".opus": OggOpus, ".ogg": OggVorbis, ".oga": OggVorbis}
+    classes = {".flac": FLAC, **OGG_CLASSES}
     if extension not in classes:
         write_mp4_metadata(media_path, payload_path)
         return
@@ -211,11 +224,22 @@ def write_metadata(media_path: str, payload_path: str) -> None:
             raw_key = str(key)
             values = split_multi_value(raw_key, str(value))
             audio[raw_key] = [part.strip() for part in values if part.strip()]
-    audio.save()
+    if extension in OGG_CLASSES:
+        save_ogg(audio, media_path)
+    else:
+        audio.save()
     classes[extension](media_path)
 
 
-def clear_mp4_metadata(media_path: str) -> None:
+def clear_metadata(media_path: str) -> None:
+    extension = os.path.splitext(media_path)[1].lower()
+    if extension in OGG_CLASSES:
+        audio = OGG_CLASSES[extension](media_path)
+        for key in list(audio.keys()):
+            if key.lower() != "metadata_block_picture":
+                del audio[key]
+        save_ogg(audio, media_path)
+        return
     audio = MP4(media_path)
     retained_cover = list((audio.tags or {}).get("covr", []))
     if audio.tags is None:
@@ -236,6 +260,6 @@ if __name__ == "__main__":
     elif command == "metadata" and len(sys.argv) == 4:
         write_metadata(sys.argv[2], sys.argv[3])
     elif command == "clear" and len(sys.argv) == 3:
-        clear_mp4_metadata(sys.argv[2])
+        clear_metadata(sys.argv[2])
     else:
         raise SystemExit("invalid arguments")

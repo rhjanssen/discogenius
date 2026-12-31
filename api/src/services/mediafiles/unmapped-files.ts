@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import levenshtein from "fast-levenshtein";
-import * as mm from "music-metadata";
+import { readMediaMetadata } from "./media-metadata.js";
 import { getConfigSection } from "../config/config.js";
 import { getUnmappedMediaMetrics } from "../music/library-media-metrics.js";
 import { DAMAGED_FILE_REASON } from "./audio-damage.js";
@@ -1293,7 +1293,7 @@ function artistMbidForName(name: string | null): string | null {
 /** Identity tags in the key names planFolderAutoImport reads. Empty when the file cannot be parsed. */
 async function readIdentityTags(filePath: string): Promise<PlanningIdentity> {
     try {
-        const parsed = await mm.parseFile(filePath, { skipCovers: true, duration: true });
+        const parsed = await readMediaMetadata(filePath, { skipCovers: true, duration: true });
         const { common } = parsed;
         const tags: Record<string, string> = {};
         const put = (key: string, value: unknown) => {

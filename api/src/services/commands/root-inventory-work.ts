@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import * as mm from "music-metadata";
+import type * as mm from "music-metadata";
+import { readMediaMetadata } from "../mediafiles/media-metadata.js";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "../mediafiles/import-discovery.js";
 import { distinctLibraryRoots, isReservedLibraryDirectory, libraryRootKeyForFile } from "../mediafiles/library-paths.js";
@@ -175,7 +176,7 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
             const before = fs.lstatSync(file);
             if (!before.isFile() || before.isSymbolicLink()) throw new Error(`Inventory file changed: ${file}`);
             let metadata: mm.IAudioMetadata | undefined;
-            try { metadata = await mm.parseFile(file, { skipCovers: true }); } catch { /* Invalid media remains reviewable. */ }
+            try { metadata = await readMediaMetadata(file, { skipCovers: true }); } catch { /* Invalid media remains reviewable. */ }
             const after = fs.lstatSync(file);
             if (!after.isFile() || after.isSymbolicLink() || after.ino !== before.ino || after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
                 throw new Error(`Inventory file changed during inspection: ${file}`);

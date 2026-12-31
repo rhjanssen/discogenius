@@ -88,8 +88,6 @@ const formats = [
   { extension: ".flac", codec: ["-c:a", "flac"] },
   { extension: ".m4a", codec: ["-c:a", "aac", "-f", "mp4"] },
   { extension: ".mp3", codec: ["-c:a", "libmp3lame"] },
-  { extension: ".ogg", codec: ["-c:a", "libvorbis"] },
-  { extension: ".opus", codec: ["-c:a", "libopus"] },
 ] as const;
 
 function generateAudio(filePath: string, codec: readonly string[]): void {
@@ -121,7 +119,7 @@ function decodedAudioHash(filePath: string): string {
 }
 
 function formatTags(extension: string): Record<string, string> {
-  if (extension === ".flac" || extension === ".ogg" || extension === ".opus") {
+  if (extension === ".flac") {
     return {
       TITLE: "Canonical title",
       ARTIST: "Bastille",
@@ -155,7 +153,7 @@ function readCustomValue(filePath: string): string {
   const extension = path.extname(filePath).toLowerCase();
   const file = TagLibFile.createFromPath(filePath, undefined, ReadStyle.None);
   try {
-    if (extension === ".flac" || extension === ".ogg" || extension === ".opus") {
+    if (extension === ".flac") {
       return (file.getTag(TagTypes.Xiph, false) as XiphComment)
         .getFieldFirstValue("DISCOGENIUS_CUSTOM") ?? "";
     }
@@ -339,31 +337,26 @@ test("release_type is a multi-value tag and preserves mixtape/street", () => {
   );
 });
 
-for (const format of [
-  { extension: ".flac", codec: ["-c:a", "flac"] },
-  { extension: ".opus", codec: ["-c:a", "libopus"] },
-] as const) {
-  test(`${format.extension} writes one RELEASETYPE field per MusicBrainz type`, { skip: !hasFfmpeg }, async () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-release-type-"));
+test(".flac writes one RELEASETYPE field per MusicBrainz type", { skip: !hasFfmpeg }, async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-release-type-"));
+  try {
+    const filePath = path.join(tempDir, "sample.flac");
+    generateAudio(filePath, ["-c:a", "flac"]);
+    const beforeHash = decodedAudioHash(filePath);
+    const result = await writeMediaTagsWithTagLib(filePath, { RELEASETYPE: "album;remix" });
+    assert.equal(result.success, true, result.error);
+    const file = TagLibFile.createFromPath(filePath, undefined, ReadStyle.None);
     try {
-      const filePath = path.join(tempDir, `sample${format.extension}`);
-      generateAudio(filePath, format.codec);
-      const beforeHash = decodedAudioHash(filePath);
-      const result = await writeMediaTagsWithTagLib(filePath, { RELEASETYPE: "album;remix" });
-      assert.equal(result.success, true, result.error);
-      const file = TagLibFile.createFromPath(filePath, undefined, ReadStyle.None);
-      try {
-        const tag = file.getTag(TagTypes.Xiph, false) as XiphComment;
-        assert.deepEqual(tag.getField("RELEASETYPE"), ["album", "remix"]);
-      } finally {
-        file.dispose();
-      }
-      assert.equal(decodedAudioHash(filePath), beforeHash);
+      const tag = file.getTag(TagTypes.Xiph, false) as XiphComment;
+      assert.deepEqual(tag.getField("RELEASETYPE"), ["album", "remix"]);
     } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      file.dispose();
     }
-  });
-}
+    assert.equal(decodedAudioHash(filePath), beforeHash);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
 
 test("MusicBrainz Album Type is written as separate ID3v2.4 values", { skip: !hasFfmpeg }, async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-id3-release-type-"));

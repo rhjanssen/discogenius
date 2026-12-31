@@ -96,6 +96,7 @@ import type {
     ResolvedDownloadMetadata,
 } from '../commands/command-bodies.js';
 import { DownloadedTracksImportService } from '../mediafiles/downloaded-tracks-import-service.js';
+import { FileMutationJournal } from '../mediafiles/file-mutation-journal.js';
 import { removeEmptyParents } from '../mediafiles/library-files.js';
 import { appEvents, AppEvent, type CommandEventPayload } from '../commands/app-events.js';
 import { asProviderAuthError, ProviderAuthError } from '../providers/provider-auth-error.js';
@@ -104,7 +105,7 @@ import { probeDeezerBeforeDownloadBatch, startDeezerAuthProbeLoop } from '../pro
 import { startAppleWrapperHoldProbeLoop } from '../providers/apple-music/apple-music-auth.js';
 import { startYouTubeBotCheckReleaseLoop } from '../providers/youtube-music/youtube-bot-check.js';
 import { isAppleUnavailableTrackError } from '../providers/apple-music/apple-music-backend.js';
-import { CommandWorkerPool, isPoolShutdownError, MAX_CONCURRENT_IMPORTS } from '../commands/worker/command-worker-pool.js';
+import { CommandInterruptedError, CommandWorkerPool, isPoolShutdownError, MAX_CONCURRENT_IMPORTS } from '../commands/worker/command-worker-pool.js';
 import {
     getDownloadQueueControlState,
     setDownloadQueuePaused,
@@ -3986,9 +3987,9 @@ export class DownloadProcessorWorkerProxy {
     /** Worker messages never wait for SQLite: a starved lease renewal cannot fake a death. */
     private lastWorkerMessageAt = 0;
     private lastWatchdogAt = 0;
-    /** Watchdog ticks during which a command waited on the writer or a disk permit. */
     /** Imports on the command workers for this download worker, with the token that owns each. */
     private importRuns = new Map<number, string>();
+    /** Watchdog ticks during which a command waited on the writer or a disk permit. */
     private waitTicks = new Map<number, Array<{ at: number; ms: number }>>();
     private queueKickDeferred = false;
     private workerGeneration = '';
@@ -4062,8 +4063,14 @@ export class DownloadProcessorWorkerProxy {
             ), 'download:recover-orphaned');
             console.warn(`[DOWNLOAD-PROCESSOR] ${reason}: ${result.requeued} requeued, ${result.failed} failed closed`);
         }
-        const owned = stale.filter((entry) => !orphaned.includes(entry));
-        if (owned.length === 0) return false;
+        // An import has a command worker to itself, so the downloads and the other
+        // import go on while only that one stops. `runImport` puts it back.
+        const imports = stale.filter((entry) => this.importRuns.get(entry.id) === entry.workerId);
+        for (const entry of imports) {
+            CommandWorkerPool.abortCommand(entry.id, entry.workerId, `Import stopped by the watchdog: ${summarize([entry])}`);
+        }
+        const owned = stale.filter((entry) => !orphaned.includes(entry) && !imports.includes(entry));
+        if (owned.length === 0) return imports.length > 0;
 
         this.flaggedIds = new Set(owned.map((entry) => entry.id));
         this.watchdogTerminationReason = `Download worker watchdog detected stale execution: ${summarize(owned)}`;
@@ -4343,10 +4350,26 @@ export class DownloadProcessorWorkerProxy {
         } catch (error) {
             // The next start puts an import back that a shutdown stopped, so it must not count as failed.
             if (isPoolShutdownError(error)) return;
+            // When the whole download worker restarts, its recovery puts this import back.
+            if (error instanceof CommandInterruptedError && !this.recoveryReason) await this.requeueInterruptedImport(job.id, error.message);
             const { name, message } = error instanceof Error ? error : new Error(String(error));
             tell({ kind: 'importSettled', commandId: job.id, error: { name, message } });
         } finally {
             this.importRuns.delete(job.id);
+        }
+    }
+
+    /** The download worker hears about the end afterwards and then finds that its attempt was retired. */
+    private async requeueInterruptedImport(commandId: number, reason: string): Promise<void> {
+        try {
+            const errors = await FileMutationJournal.recoverPending();
+            if (errors.length > 0) console.error('[DOWNLOAD-PROCESSOR] File recovery requires attention:', errors);
+            const { requeued, failed } = await withSqliteWriteGate(() => recoverInterruptedDownloadAttempts(
+                reason, new Date(), new Set([commandId]), true,
+            ), 'download:recover-import');
+            console.warn(`[DOWNLOAD-PROCESSOR] Import #${commandId} was interrupted (${reason}): ${requeued} requeued, ${failed} failed closed`);
+        } catch (error) {
+            console.error(`[DOWNLOAD-PROCESSOR] Could not put interrupted import #${commandId} back:`, error);
         }
     }
 

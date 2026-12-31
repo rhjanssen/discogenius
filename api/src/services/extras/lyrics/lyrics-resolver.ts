@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { writeFileAtomic } from "../../mediafiles/media-file-rewrite.js";
+import { readMediaMetadata } from "../../mediafiles/media-metadata.js";
 import { syncTextToLrc } from "../../mediafiles/media-tag-io.js";
 import {
   classifyLyricsForSidecar,
@@ -16,8 +17,7 @@ import {
 export async function readEmbeddedLyrics(mediaPath: string): Promise<ClassifiedLyrics | null> {
   let entries: Array<{ text?: string; syncText?: Array<{ text?: string; timestamp?: number }>; timeStampFormat?: number }>;
   try {
-    const { parseFile } = await import("music-metadata");
-    entries = (await parseFile(mediaPath, { duration: false, skipCovers: true })).common.lyrics ?? [];
+    entries = (await readMediaMetadata(mediaPath, { duration: false, skipCovers: true })).common.lyrics ?? [];
   } catch {
     return null;
   }

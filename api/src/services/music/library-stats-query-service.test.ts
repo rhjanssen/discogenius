@@ -65,6 +65,29 @@ test("cold statistics requests read directly and populate the shared cache", asy
   assert.deepEqual(first.files, { total: 0, totalSizeBytes: 0 });
 });
 
+test("a count that took a minute on a slow disk is not repeated within ten minutes", async (t) => {
+  const service = libraryStatsModule.LibraryStatsQueryService;
+  const settled = async () => {
+    const shown = await service.getSnapshot();
+    await (service as unknown as { pending: Promise<unknown> | null }).pending;
+    return shown;
+  };
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const counting = service.getSnapshot();
+  now += 60_000;
+  const first = await counting;
+  service.invalidateCache();
+
+  now += 9 * 60_000;
+  await settled();
+  assert.equal(await settled(), first);
+
+  now += 60_000;
+  await settled();
+  assert.notEqual(await settled(), first);
+});
+
 function getLibrary(name: "Stereo" | "Spatial" | "Video"): LibraryFixture {
   const row = dbModule.db.prepare(`
     SELECT id, root_path AS rootPath

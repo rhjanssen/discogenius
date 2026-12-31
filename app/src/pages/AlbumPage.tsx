@@ -66,7 +66,7 @@ import {
   type AlbumPageData,
   type AlbumTrack,
 } from "@/hooks/useAlbumPage";
-import { useAlbumMonitoring } from "@/hooks/useAlbumMonitoring";
+import { describeRemovedFiles, useAlbumMonitoring } from "@/hooks/useAlbumMonitoring";
 import { useAlbumDownload } from "@/hooks/useAlbumDownload";
 import { useTrackQueueActions } from "@/hooks/useTrackQueueActions";
 import { useToast } from "@/hooks/useToast";
@@ -946,10 +946,10 @@ const AlbumPage = () => {
       libraryId: number;
       editionId: number;
     }) => api.removeAlbumLibraryEdition(albumId!, libraryId, editionId),
-    onSuccess: async (releaseAvailability) => {
+    onSuccess: async ({ availability, ...removed }) => {
       queryClient.setQueryData(
         albumReleaseAvailabilityQueryKey(albumId),
-        releaseAvailability,
+        availability,
       );
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: albumPageQueryKey(albumId) }),
@@ -958,7 +958,7 @@ const AlbumPage = () => {
       dispatchLibraryUpdated();
       toast({
         title: "Edition no longer monitored",
-        description: "Automatic monitoring for this edition has been disabled.",
+        description: describeRemovedFiles(removed),
       });
     },
     onError: (mutationError) => {
