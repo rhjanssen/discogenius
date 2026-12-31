@@ -12,6 +12,8 @@ All notable changes to this project are documented in this file.
   fail after five restarts.
 - Lyrics and ReplayGain for the whole library no longer wait until every FLAC is recompressed, which can take weeks. The
   conversion makes way for them and then goes on where it was.
+- While downloads are imported, a pass over the whole library (FLAC, lyrics, ReplayGain) no longer keeps one of the three
+  task workers busy with waiting.
 
 ## [2.74.0] - 2026-12-31
 

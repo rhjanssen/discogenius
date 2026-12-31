@@ -44,10 +44,9 @@ const IMPORT_YIELD_POLL_MS = 1_000;
 export const IMPORT_YIELD_MAX_WAIT_MS = 30_000;
 
 /**
- * Before a job starts, step aside while a download is actively importing or
- * waits for its import. Actively heartbeating imports keep maintenance paused
- * so it does not wake mid-import on a busy HDD; unstarted pending handoffs are
- * still bounded so a stranded handoff cannot starve maintenance forever.
+ * Before a file, let a finished download start its import; the pass then stops
+ * for it (`CommandManager.goesBefore`). Bounded, so a stranded download cannot
+ * hold up maintenance forever.
  */
 export async function yieldToPendingImports(
   job: CommandModel,
@@ -55,17 +54,9 @@ export async function yieldToPendingImports(
 ): Promise<boolean> {
   const pollMs = Math.max(1, options.pollMs ?? IMPORT_YIELD_POLL_MS);
   const maxWaitMs = Math.max(0, options.maxWaitMs ?? IMPORT_YIELD_MAX_WAIT_MS);
-  let pendingDeadline: number | null = null;
-  while (!cancelled(job)) {
-    if (importExecutionIsActive({ liveLeaseOnly: true })) {
-      pendingDeadline = null;
-      await new Promise((resolve) => setTimeout(resolve, pollMs));
-      continue;
-    }
-    if (!hasPendingImportHandoff()) return true;
-    const now = Date.now();
-    pendingDeadline ??= now + maxWaitMs;
-    const remaining = pendingDeadline - now;
+  const deadline = Date.now() + maxWaitMs;
+  while (!cancelled(job) && hasPendingImportHandoff()) {
+    const remaining = deadline - Date.now();
     if (remaining <= 0) return false;
     await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, remaining)));
   }

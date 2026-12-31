@@ -17,7 +17,7 @@
 
 import { db } from '../../database.js';
 import { FileMutationJournal } from '../mediafiles/file-mutation-journal.js';
-import { hasAgedImportHandoff } from './import-admission.js';
+import { hasAgedImportHandoff, importExecutionIsActive } from './import-admission.js';
 import { isBackgroundWorkPaused } from './runtime-control.js';
 import { SQL_JSON_LIST, jsonList } from '../../utils/sql-id-list.js';
 import {CommandModel} from "./command-model.js";
@@ -65,7 +65,7 @@ export class CommandManager {
         const definition = this.getDefinition(jobType);
         const diskScope = commandDiskScope(definition);
         const goesFirst = this.goesBefore(jobType);
-        if (goesFirst) return { canStart: false, reason: `"${goesFirst}" has waited long and goes first` };
+        if (goesFirst) return { canStart: false, reason: `"${goesFirst}" goes first` };
         // A pending journal is a half-finished rename. Folder-scoped retag and
         // import skip live-owned intents (another folder-scoped writer in flight)
         // and wait only for abandoned/global recovery; global commands wait on all.
@@ -217,6 +217,10 @@ export class CommandManager {
         const waiting = this.waitingToRunAlone();
         if (waiting && waiting.name !== jobType && (waiting.exclusive || commandWritesLibraryFiles(this.getDefinition(jobType)))) {
             return this.getDefinition(waiting.name).name;
+        }
+        // A pass over the library would only wait for the import, and keep a worker from other tasks meanwhile.
+        if (HEAVY_LIBRARY_FILE_PASSES.has(jobType) && importExecutionIsActive({ liveLeaseOnly: true })) {
+            return this.getDefinition(CommandNames.ImportDownload).name;
         }
         return jobType === CommandNames.ConvertLossless ? this.waitingShorterFilePass() : null;
     }
