@@ -514,18 +514,6 @@ async function deleteTrackFileRows(
                   resolvedPath: item.resolvedPath,
                 });
               }
-              recordHistoryEvent({
-                artistId: item.row.artist_metadata_id,
-                libraryFileId: item.row.id,
-                eventType: HISTORY_EVENT_TYPES.TrackFileDeleted,
-                quality: item.row.quality,
-                data: {
-                  deletedPath: item.resolvedPath,
-                  fileType: item.row.file_type,
-                  missing: item.staged.kind === "missing",
-                  reason: "manual-delete",
-                },
-              });
               db.exec("RELEASE SAVEPOINT delete_track_item");
               folderLinkedExtras.push(...linked);
               committedRows.push({
@@ -549,6 +537,21 @@ async function deleteTrackFileRows(
           await rollbackPreparedFileMutations(rollbackIntentIds);
         }
         await finalizeCommittedFileMutations(committedMutations, diskMeta);
+        try {
+          await withSqliteWriteGate(() => {
+            for (const { row, resolvedPath, existed } of committedRows) {
+              recordHistoryEvent({
+                artistId: row.artist_metadata_id,
+                libraryFileId: row.id,
+                eventType: HISTORY_EVENT_TYPES.TrackFileDeleted,
+                quality: row.quality,
+                data: { deletedPath: resolvedPath, fileType: row.file_type, missing: !existed, reason: "manual-delete" },
+              });
+            }
+          }, "library-delete:history");
+        } catch (error) {
+          console.warn(`[LibraryDelete] Failed to record deleted files in ${folder}:`, error);
+        }
 
         for (const committed of committedRows) {
           folderDeletedRows.push(committed);

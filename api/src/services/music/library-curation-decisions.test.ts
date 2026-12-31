@@ -560,7 +560,7 @@ test("on a compilation only the artist's own songs count", () => {
 });
 
 test("an album is not kept for a song of another artist that the library already has", () => {
-  const curatedWith = (input: { solo: number[]; collection: number[] }): number[] => {
+  const curatedWith = (input: { solo: number[]; collection: number[]; creditedOnRecording?: boolean }): number[] => {
     reset();
     const solo = { mbid: "artist-solo", id: seedArtist("artist-solo", "Solo") };
     const band = { mbid: "artist-band", id: seedArtist("artist-band", "Band") };
@@ -572,6 +572,10 @@ test("an album is not kept for a song of another artist that the library already
         seedMatch(id * 10, id * 100 + index, song, PROVIDER_TRACK_MATCHER_VERSION);
         if (song >= 90) return; // a song of somebody nobody follows
         const artist = song < 10 ? band : solo;
+        if (input.creditedOnRecording) {
+          db.prepare("UPDATE Recordings SET artist_metadata_id = ? WHERE id = ?").run(artist.id, song);
+          return;
+        }
         db.prepare("INSERT INTO TrackArtistCredits (track_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, 0, 'x', '')")
           .run(id * 100 + index, artist.id);
       });
@@ -591,6 +595,7 @@ test("an album is not kept for a song of another artist that the library already
     return together;
   };
   assert.deepEqual(curatedWith({ solo: [10, 11], collection: [1, 2, 10] }), [10, 20], "the solo song is on the solo album");
+  assert.deepEqual(curatedWith({ solo: [10, 11], collection: [1, 2, 10], creditedOnRecording: true }), [10, 20], "MusicBrainz names the artist on the recording only");
   assert.deepEqual(curatedWith({ solo: [11], collection: [1, 2, 10] }), [10, 20, 30], "the solo song is nowhere else");
   assert.deepEqual(curatedWith({ solo: [10, 11], collection: [1, 2, 4, 10] }), [10, 20, 30], "a song of the band is nowhere else");
   assert.deepEqual(curatedWith({ solo: [10, 90], collection: [1, 2, 90] }), [10, 20, 30], "the other album could go for this one too");

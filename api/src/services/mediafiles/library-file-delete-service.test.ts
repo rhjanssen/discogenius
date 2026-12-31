@@ -378,6 +378,22 @@ test("deleting one track file by id keeps the other file of the same track", asy
   );
 });
 
+test("a file is deleted even when the history cannot be written", async () => {
+  seedArtist();
+  const libraryId = fixtures.seedTestLibrary(dbModule.db, { name: "Lossless", rootPath: musicRoot });
+  const file = seedTrackFile({ libraryId, relativePath: path.join("Artist", "Album", "01 Song.flac") });
+  dbModule.db.exec("CREATE TRIGGER history_full BEFORE INSERT ON history_events BEGIN SELECT RAISE(ABORT, 'full'); END");
+  try {
+    const result = await deleteModule.deleteLibraryFilesByIds([file.id], { allLibraries: true });
+    assert.equal(result.deleted, 1);
+    assert.equal(result.errors, 0);
+  } finally {
+    dbModule.db.exec("DROP TRIGGER history_full");
+  }
+  assert.equal(fs.existsSync(file.filePath), false);
+  assert.equal(countTrackFiles(), 0);
+});
+
 test("an unknown track file id deletes nothing", async () => {
   const result = await deleteModule.deleteLibraryFilesByIds([999999], { allLibraries: true });
   assert.equal(result.deleted, 0);

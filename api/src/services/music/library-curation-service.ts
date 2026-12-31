@@ -655,7 +655,9 @@ export class LibraryCurationService {
           JOIN LibraryArtists artist ON artist.id = scope.library_artist_id
           WHERE scope.library_edition_id = monitored.id AND artist.id NOT IN ${SQL_JSON_LIST}
             AND (
-              EXISTS (SELECT 1 FROM RecordingArtistCredits credit
+              EXISTS (SELECT 1 FROM Recordings recording
+                WHERE recording.id = track.recording_id AND recording.artist_metadata_id = artist.artist_metadata_id)
+              OR EXISTS (SELECT 1 FROM RecordingArtistCredits credit
                 WHERE credit.recording_id = track.recording_id AND credit.artist_id = artist.artist_metadata_id)
               OR EXISTS (SELECT 1 FROM TrackArtistCredits credit
                 WHERE credit.track_id = track.id AND credit.artist_id = artist.artist_metadata_id)
