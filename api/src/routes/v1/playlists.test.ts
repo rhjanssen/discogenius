@@ -443,6 +443,46 @@ test("the single of a song brings the album it came on later, and a compilation 
   await ask(MIX, "PUT", { downloadMode: "off" });
 });
 
+test("a list Discogenius makes itself downloads too, after a search at the services", async () => {
+  const { requestNewMusic } = await import("../../services/music/playlist-service.js");
+  const POPULAR = "discogenius/mix/popular-this-week";
+  const [artist, album, track] = [mbid(0), "bbbbbbbb-0000-4000-8000-000000000006", "cccccccc-0000-4000-8000-000000000006"];
+  catalogue.artists = [{
+    id: artist, artistname: "BTS", sortname: "BTS", type: "Group", images: [], links: [], artistaliases: [],
+    Albums: [{ Id: album, Title: "Album", Type: "Album", SecondaryTypes: [], ReleaseStatuses: ["Official"], ReleaseDate: "2026-01-01" }],
+  }];
+  catalogue.albums[album] = {
+    id: album, title: "Album", artistid: artist, artists: catalogue.artists, type: "Album", secondarytypes: [], releasedate: "2026-01-01", images: [],
+    Releases: [{
+      Id: "eeeeeeee-0000-4000-8000-000000000006", Title: "Album", Status: "Official", Country: ["NL"], ReleaseDate: "2026-01-01", TrackCount: 1,
+      Media: [{ Position: 1, Format: "Digital", Name: "" }],
+      Tracks: [{ Id: track, RecordingId: mbid(2), ArtistId: artist, TrackName: "SWIM", TrackNumber: "1", TrackPosition: 1, MediumNumber: 1, DurationMs: 200_000 }],
+    }],
+  };
+  updateConfig("metadata", { enable_discovery: true });
+  db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
+  const choose = async (downloadMode: string) => {
+    assert.equal((await ask(POPULAR, "PUT", { downloadMode })).status, 200);
+    await requestNewMusic(db.prepare("SELECT id FROM Playlists WHERE list_id = 'popular-this-week'").pluck().get() as number);
+  };
+  const policies = () => db.prepare(`
+    SELECT DISTINCT member.policy FROM LibraryArtists member JOIN ArtistMetadata artist ON artist.id = member.artist_metadata_id WHERE artist.mbid = ?
+  `).pluck().all(artist);
+
+  await choose("tracks");
+  const searched = (db.prepare("SELECT payload FROM commands WHERE name = 'FindTrack'").pluck().all() as string[]).map((payload) => JSON.parse(payload));
+  assert.deepEqual(searched.map(({ canonicalTrackMbid, download }) => [canonicalTrackMbid, download.title]), [[track, "SWIM"]]);
+  assert.deepEqual(policies(), []);
+  await choose("albums");
+  assert.deepEqual(policies(), ["none"]);
+  await choose("artists");
+  assert.deepEqual(policies(), ["all"]);
+
+  await ask(POPULAR, "DELETE");
+  updateConfig("metadata", { enable_discovery: false });
+  db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
+});
+
 test("a followed track's album that curation monitors is wanted", async () => {
   db.prepare("INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) SELECT library.id, edition.id, 'auto', 1 FROM Libraries library, AlbumEditions edition WHERE library.name = 'Stereo'").run();
   assert.deepEqual(states((await ask(MIX)).body)[0], ["Expresso Love", "wanted"]);

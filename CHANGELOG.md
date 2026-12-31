@@ -8,6 +8,10 @@ All notable changes to this project are documented in this file.
 - **A followed playlist can bring the albums its tracks are on.** That is the step between only the tracks and everything
   by their artists. The artists stay unmonitored, an album you removed stays away, and the single of a song brings the
   studio album that it came on later. Following a playlist now asks right away what to download.
+- The lists Discogenius makes itself, such as Discover weekly, can download too. A song of an artist you do not have is
+  first searched for at your streaming services.
+- An album on an artist page and in the library shows how many of its songs you have, also when it is not monitored. Until
+  now you could not see on which album the songs of a playlist had landed.
 
 ### Changed
 - Downloads are limited per streaming service and no longer in total as well, so a slow service never holds up another.

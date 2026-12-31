@@ -41,6 +41,7 @@ import { isRecycleBinPath } from "../mediafiles/recycle-bin.js";
 import { SharedRead } from "../../utils/shared-read.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import { AlbumCommandService } from "./album-command-service.js";
+import { monitorArtistAndQueueIntake } from "./artist-monitoring.js";
 import { recordingsCompatible } from "./coverage-identity.js";
 import { loadCoverageUnitsForRecordings } from "./coverage-identity-repository.js";
 import { DISCOVER_PLAYLISTS } from "./discover-service.js";
@@ -945,25 +946,31 @@ export async function getPlaylist(key: PlaylistKey): Promise<PlaylistDetailContr
  * False when the artist is known there and the track is not; an artist that is
  * not recognised, or a catalogue that does not answer, is an error.
  */
-async function addToCatalogue(service: StreamingProvider, track: TrackRow, lookedUpArtists: Set<string>): Promise<boolean> {
-  const recognised = () => recogniseNewMusic(service.id, [track])[0].recording_id !== null;
+async function addToCatalogue(provider: string, track: TrackRow, lookedUpArtists: Set<string>): Promise<boolean> {
+  const recognised = () => recogniseNewMusic(provider, [track])[0].recording_id !== null;
   if (recognised()) return true;
-  const artist = { providerId: track.artist_provider_id, name: track.artist_name };
-  const identity = await identifyProviderArtist(service, artist);
-  if (!identity.mbid) throw new Error(`${track.artist_name} was not found in MusicBrainz`);
-  if (!lookedUpArtists.has(identity.mbid)) {
-    await servarrMetadata.syncArtist(identity.mbid);
-    await withSqliteWriteGate(() => ProviderArtistIdentityService.store(service.id, artist, identity), "playlists:artist");
-    lookedUpArtists.add(identity.mbid);
+  let artistMbid = track.artist_provider_id;
+  if (provider === OWN_PLAYLISTS.id) {
+    if (!lookedUpArtists.has(artistMbid)) await servarrMetadata.syncArtist(artistMbid);
+  } else {
+    const artist = { providerId: track.artist_provider_id, name: track.artist_name };
+    const identity = await identifyProviderArtist(playlistProvider(provider), artist);
+    if (!identity.mbid) throw new Error(`${track.artist_name} was not found in MusicBrainz`);
+    artistMbid = identity.mbid;
+    if (!lookedUpArtists.has(artistMbid)) {
+      await servarrMetadata.syncArtist(artistMbid);
+      await withSqliteWriteGate(() => ProviderArtistIdentityService.store(provider, artist, identity), "playlists:artist");
+    }
   }
+  lookedUpArtists.add(artistMbid);
   const albums = (db.prepare(`
     SELECT mbid, title, primary_type AS primaryType, first_release_date AS firstReleaseDate FROM Albums WHERE artist_mbid = ?
-  `).all(identity.mbid) as MusicBrainzReleaseGroupForMatching[]);
+  `).all(artistMbid) as MusicBrainzReleaseGroupForMatching[]);
   // The album the service names, else a single with the title of the track.
   for (const title of new Set([track.album_title, track.title])) {
     const album = matchProviderAlbumToReleaseGroup({ providerId: track.provider_track_id, title }, albums).releaseGroup;
     if (!album) continue;
-    await servarrMetadata.syncReleaseGroup(album.mbid, identity.mbid);
+    await servarrMetadata.syncReleaseGroup(album.mbid, artistMbid);
     if (recognised()) return true;
   }
   return false;
@@ -1015,7 +1022,7 @@ async function lookUpAlbumOfSingle(recordingId: number, wantedTitle: string): Pr
 /**
  * Ask for what is new on the list, each thing once, and again for what failed.
  * A track is downloaded from the best known source, else as the service of the
- * playlist has it, or its album is monitored if that is what you chose. One that
+ * playlist has it (for our own lists the services are searched first), or its album is monitored if that is what you chose. One that
  * is not in the catalogue is looked up there first, unless its artist is to be
  * followed too: then that brings the album.
  */
@@ -1024,7 +1031,8 @@ export async function requestNewMusic(
   options: { isCancelled?: () => boolean; onProgress?: (progress: number, description: string) => void } = {},
 ): Promise<void> {
   const playlist = db.prepare("SELECT * FROM Playlists WHERE id = ?").get(playlistId) as PlaylistRow | undefined;
-  if (!playlist || playlist.download_mode === "off" || playlist.provider === OWN_PLAYLISTS.id) return;
+  if (!playlist || playlist.download_mode === "off") return;
+  const isOwn = playlist.provider === OWN_PLAYLISTS.id;
   // Housekeeping reads the lists before it clears yesterday's commands, so it sees each failure once.
   // A track that did arrive and that somebody deleted is not asked for again.
   const failed = new Set(db.prepare(`
@@ -1061,7 +1069,7 @@ export async function requestNewMusic(
       strangers.push(track);
     } else if (track.state === "unknown" && !row.requested && track.providerArtistId) {
       try {
-        if (await addToCatalogue(playlistProvider(playlist.provider), row, lookedUpArtists)) track = describeTracks(playlist.provider, [row])[0];
+        if (await addToCatalogue(playlist.provider, row, lookedUpArtists)) track = describeTracks(playlist.provider, [row])[0];
         else notFound.push(track);
       } catch (error) {
         console.warn(`[Playlists] "${track.title}" of "${playlist.title}" could not be looked up:`, error);
@@ -1085,21 +1093,33 @@ export async function requestNewMusic(
     if (track.state === "available") {
       const wanted = { releaseGroupMbid: track.albumMbid!, canonicalTrackMbid: track.trackMbid, canonicalRecordingMbid: null };
       const offer = await findTrackOffer(wanted)
-        ?? (refusedOnList.get(playlist.provider, row.provider_track_id) ? null
+        ?? (isOwn || refusedOnList.get(playlist.provider, row.provider_track_id) ? null
           : { provider: playlist.provider, providerTrackId: row.provider_track_id, quality: null });
-      if (!offer) {
+      if (!offer && !isOwn) {
         notFound.push(track);
         continue;
       }
+      const download = { ...wanted, title: track.title, artist: track.artistName, albumId: track.albumMbid };
       downloads.push({
         track,
-        queue: () => queueTrackDownload(offer, { ...wanted, title: track.title, artist: track.artistName, albumId: track.albumMbid }),
+        queue: () => offer ? queueTrackDownload(offer, download) : CommandQueueManager.push(
+          CommandNames.FindTrack,
+          { ...wanted, download, description: `Find ${track.title}` },
+          `${wanted.releaseGroupMbid}:${wanted.canonicalTrackMbid}`,
+          CommandPriority.Low,
+          CommandTrigger.Scheduled,
+        ),
       });
     }
   }
 
   for (const album of albums.keys()) {
     await AlbumCommandService.setAlbumMonitored(album, true, { kind: "all-audio-libraries" }, { priority: CommandPriority.Normal, trigger: CommandTrigger.Scheduled });
+  }
+  if (isOwn) {
+    for (const [artistId, artistName] of new Map(strangers.map(({ providerArtistId, artistName }) => [providerArtistId, artistName]))) {
+      await monitorArtistAndQueueIntake({ artistId, artistName, priority: CommandPriority.Normal, trigger: CommandTrigger.Scheduled });
+    }
   }
   await withSqliteWriteGate(() => db.transaction(() => {
     // Not by position: the list may have been refreshed during the lookups.
@@ -1112,7 +1132,7 @@ export async function requestNewMusic(
       queue();
       requested.run("track", playlist.id, track.providerTrackId);
     }
-    if (strangers.length === 0) return;
+    if (strangers.length === 0 || isOwn) return;
     CommandQueueManager.push(CommandNames.ImportProviderArtists, {
       providerId: playlist.provider,
       importCategory: playlist.category,
@@ -1173,7 +1193,7 @@ export async function followPlaylist(key: PlaylistKey, downloadMode?: PlaylistDo
 /** Ask for the music of a playlist somebody just followed, in the background. */
 export async function queuePlaylistDownload(key: PlaylistKey): Promise<void> {
   const playlist = findFollowed(key);
-  if (!playlist || playlist.download_mode === "off" || playlist.provider === OWN_PLAYLISTS.id) return;
+  if (!playlist || playlist.download_mode === "off") return;
   await withSqliteWriteGate(() => CommandQueueManager.push(
     CommandNames.DownloadPlaylist,
     { playlistId: playlist.id, title: playlist.title },

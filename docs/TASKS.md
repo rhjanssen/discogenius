@@ -47,8 +47,6 @@ Status: pending | in progress | decided | revisit
   one ends within hours; one from Firefox is not tied, how long it lasts is not measured. The TV login of
   ytmusicapi is broken since 2025; watch https://github.com/sigma67/ytmusicapi/pull/1039. It would cover search and
   playlists, not downloads: yt-dlp dropped OAuth.
-- pending: auto-download for the lists Discogenius makes itself (Discover weekly, Popular this week), as Aurral's flows do.
-  They have MusicBrainz ids, but no service whose track can be asked for.
 - pending: medley / multi-recording video UX (one video of several tracks).
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
 - pending: SoundCloud permalink / Auth / diagnostics polish. DRM decrypt stays rejected.

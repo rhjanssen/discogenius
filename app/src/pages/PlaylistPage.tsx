@@ -196,13 +196,11 @@ export default function PlaylistPage() {
               primary: !playing,
               onClick: () => toggle((playing ?? queue[0]).id, queue),
             }] : []),
-            ...(playlist.provider === "discogenius" ? [] : [{ key: "downloads", label: playlist.followed ? "Downloads" : "Follow", control: downloads, onClick: () => follow.mutate(undefined) }]),
+            { key: "downloads", label: playlist.followed ? "Downloads" : "Follow", control: downloads, onClick: () => follow.mutate(undefined) },
             ...(playlist.followed ? [
             { key: "refresh", label: follow.isPending ? "Refreshing" : "Refresh", icon: <ArrowSync24Regular />, disabled: follow.isPending, onClick: () => follow.mutate(undefined) },
             { key: "unfollow", label: "Unfollow", tooltip: "Keeps your music", icon: <Dismiss24Regular />, disabled: unfollow.isPending, onClick: () => setConfirmUnfollowOpen(true) },
-            ] : playlist.provider !== "discogenius" ? [] : [
-              { key: "follow", label: "Follow", icon: <Add24Regular />, disabled: follow.isPending, onClick: () => follow.mutate(undefined) },
-            ]),
+            ] : []),
           ]}
         />
       </DetailHeader>
