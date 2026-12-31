@@ -4,8 +4,10 @@
 - 2.72.4 is the newest release: a source that is gone queues a curation of the artists who used it (`curateArtistsUsingOffer`)
   and no longer marks every plan of the library as outdated. Only a change of services or their order still does that.
   Matcher version 7: an ISRC that MusicBrainz lists under another song no longer decides. After the update every stored
-  link is decided again once (144,160 provider releases, about 20 minutes on a laptop, longer on hard disks); on a copy 97
-  releases changed, 144 songs moved to the track they are.
+  link is decided again once (144,160 provider releases, 15 minutes on a laptop, longer on hard disks). Whole run on a copy of
+  31 December: 278,229 of 278,542 planned songs stay covered, 105 of 23,851 plans cover fewer songs, 47 more, 18 plans end,
+  none stays outdated. About 58,000 of 1,386,219 links end, nearly all because the release has the barcode of a sibling
+  edition. Releases with the edition's own barcode are matched by length when titles miss their version (`sameProduct`).
 - 2.72.3: SQLite gets fixed statistics for acquisition plans, so a curation no longer reads the plans
   of the whole library per artist (Elton John: 32,842 to 13,372 pages for choosing editions, the same choice for 13 artists),
   and two reads of the download queue use only an index.
@@ -45,9 +47,9 @@
   artists in 8 minutes instead of 17 in 21, though artists differ in size.
 - Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
   even hold an HTML error page. The import did not notice until 2.72.1. Reading the last 128 kB of a FLAC finds suspects;
-  playing each one fully proves it (2 of 51 suspects were fine). 162 proven files went to the recycle bin with
-  `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. Of the bad period part 3 of 7
-  is done as well (6,000 files, 5 more proven and removed); parts 4 to 7 are being read.
+  playing each one fully proves it (2 of 51 suspects were fine). 181 proven files went to the recycle bin with
+  `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. Of the bad period parts 0 to 6
+  are done; part 7, the last, is being read.
 - Every file against the length its service lists (207,450 files, on a copy of 31 December): 83 are shorter than both the
   service and MusicBrainz say. Seven were clips of 15 seconds from Apple Music (Bruckner's Seventh, Rush, Armin van Buuren) and
   went to the recycle bin. The other 76 are mostly short edits that YouTube Music delivered for a 12" version; they stay until
