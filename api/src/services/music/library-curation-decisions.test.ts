@@ -24,6 +24,7 @@ const { loadCoverageUnitsForRecordings, loadDeliveredRecordings } = await import
 const { curateLibrary } = await import("../../test-support/curate-library.js");
 const { LibraryFilesService } = await import("../mediafiles/library-files.js");
 const { unmonitorAlbumInLibraries } = await import("./library-album-monitoring.js");
+const { LibraryReleaseSelectionService } = await import("./library-release-selection-service.js");
 const { updateConfig } = await import("../config/config.js");
 const { albumDecisionView } = await import("./library-user-decisions.js");
 const { ACQUISITION_PLANNER_VERSION } = await import("./acquisition-planning-service.js");
@@ -239,6 +240,24 @@ test("coverage deletes only a file whose recording is already on a monitored edi
   await LibraryFilesService.removeFilesUserUnmonitored("rg-files", { libraryIds: [1], editionIds: [32] });
   assert.equal(fs.existsSync(other), false, "a user unmonitor deletes that edition without waiting for coverage");
   assert.equal(fs.existsSync(covered), true);
+});
+
+test("switching off one edition says how many files that removed", async () => {
+  updateConfig("monitoring", { remove_unmonitored_files: true, recycle_bin_days: 14 });
+  const artistId = seedArtist("artist-count", "Count");
+  seedAlbum({ id: 5, mbid: "rg-count", artistId, artistMbid: "artist-count", title: "Count" });
+  seedEdition({ id: 51, mbid: "ed-stays", albumId: 5, albumMbid: "rg-count", artistMbid: "artist-count", title: "Stays", monitored: true, representative: true });
+  seedEdition({ id: 52, mbid: "ed-goes", albumId: 5, albumMbid: "rg-count", artistMbid: "artist-count", title: "Goes", monitored: true });
+  db.prepare("INSERT INTO Recordings (id, mbid, title) VALUES (701, 'rec-701', 'One'), (702, 'rec-702', 'Two'), (703, 'rec-703', 'Three')").run();
+  const stays = seedFile({ artistId, albumId: 5, editionId: 51, recordingId: 701, name: "count-stays" });
+  seedFile({ artistId, albumId: 5, editionId: 52, recordingId: 702, name: "count-goes-1" });
+  seedFile({ artistId, albumId: 5, editionId: 52, recordingId: 703, name: "count-goes-2" });
+
+  const { removedFiles, recycleBinDays } = await new LibraryReleaseSelectionService(db)
+    .removeEdition({ releaseGroupMbid: "rg-count", libraryId: libraryId(), editionId: 52 });
+
+  assert.deepEqual({ removedFiles, recycleBinDays }, { removedFiles: 2, recycleBinDays: 14 });
+  assert.equal(fs.existsSync(stays), true);
 });
 
 test("Private Investigations keeps a stale edition and drops a current redundant one", async () => {

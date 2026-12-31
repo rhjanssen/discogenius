@@ -13,6 +13,9 @@
   The app uses 1.8 GB with six page threads.
 - Unreleased on `agent/next`: the library totals rest ten times as long as a count takes (a count of 25-85 s started again every
   five minutes while somebody had the library open), and failed animated covers and NFO files are logged with their cause.
+  The watchdog stops only the import that hangs (`runWatchdogOnce`, `requeueInterruptedImport`); it used to restart every download,
+  ten times in the week before 31 December. An import whose worker dies waits to be imported again, at most
+  `IMPORT_REPARK_MAX_ATTEMPTS` times. Switching off one edition answers `{ availability, removedFiles, recycleBinDays }`.
 - Issue 357: the four artist folders with only a `cover.jpg` (Brahms, Britten, Stravinsky and Tchaikovsky in their old spelling) are
   leftovers. The rescan that runs since 31 December lists them and `CleanupLibrary` removes them after it; check that, then close it.
 - 2.74.2 is live since 31 December 18:50. Between 18:59 and 19:26 the rescan did 359 artists per hour (134 in the half hour before the

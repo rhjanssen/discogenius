@@ -1413,11 +1413,14 @@ class ApiClient {
     albumId: string,
     libraryId: number,
     editionId: number,
-  ): Promise<LibraryReleaseGroupAvailabilityContract> {
+  ): Promise<{ availability: LibraryReleaseGroupAvailabilityContract; removedFiles: number; recycleBinDays: number }> {
     return this.request(
       `/v1/album/${albumId}/libraries/${libraryId}/selection/${editionId}`,
       { method: "DELETE" },
-      parseLibraryReleaseGroupAvailabilityContract,
+      (value) => {
+        const { availability, ...removed } = value as { availability: unknown; removedFiles: number; recycleBinDays: number };
+        return { ...removed, availability: parseLibraryReleaseGroupAvailabilityContract(availability) };
+      },
     );
   }
 
