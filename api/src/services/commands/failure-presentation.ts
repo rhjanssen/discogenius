@@ -90,6 +90,18 @@ const RULES: Rule[] = [
     hint: () => "The disk was probably busy. Retry later.",
   },
   {
+    test: /\bENOSPC\b|no space left/iu,
+    category: "storage",
+    summary: () => "The library disk is full",
+    hint: () => "Free up space, then retry.",
+  },
+  {
+    test: /\bEACCES\b|\bEPERM\b|permission denied|read-only file system/iu,
+    category: "storage",
+    summary: () => "Discogenius can't write to the library folder",
+    hint: () => "Check that the container user can write to the library folders, then retry.",
+  },
+  {
     test: /audio tags were not applied[^]*?(\d+) file\(s\) missing/iu,
     category: "import",
     summary: ({ match }) => `Import incomplete: ${match[1]} file(s) went missing before tagging`,
@@ -194,18 +206,6 @@ const RULES: Rule[] = [
     category: "rate-limit",
     summary: ({ label }) => `${label} is limiting requests`,
     hint: () => "Retry later.",
-  },
-  {
-    test: /\bENOSPC\b|no space left/iu,
-    category: "storage",
-    summary: () => "The library disk is full",
-    hint: () => "Free up space, then retry.",
-  },
-  {
-    test: /\bEACCES\b|\bEPERM\b|permission denied|read-only file system/iu,
-    category: "storage",
-    summary: () => "Discogenius can't write to the library folder",
-    hint: () => "Check that the container user can write to the library folders, then retry.",
   },
   {
     test: /without (?:exact )?(?:provider offer )?identity|no exact provider offers/iu,

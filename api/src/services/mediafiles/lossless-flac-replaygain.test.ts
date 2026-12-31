@@ -414,6 +414,12 @@ test("a FLAC that was cut off between two frames is damaged, whole files of any 
     ffmpeg(["-i", whole, "-c:a", codec, path.join(folder, name)]);
     assert.equal(await ensurePlayableAudio(path.join(folder, name)), null, name);
   }
+  // A raw AAC file lists no length: it is guessed from the size and the bitrate of the silent start.
+  const aac = path.join(folder, "estimated.aac");
+  ffmpeg(["-f", "lavfi", "-i", "anullsrc=d=3:r=44100:cl=mono", "-f", "lavfi", "-i", "anoisesrc=d=5:a=0.9:r=44100", "-filter_complex", "[0][1]concat=n=2:v=0:a=1", "-c:a", "aac", aac]);
+  const listed = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", aac]).toString());
+  assert.ok(listed > 11, `the listed length is an estimate: ${listed}`);
+  assert.equal(await ensurePlayableAudio(aac), null);
 });
 
 test("an MP3 with stray bytes plays, a text file does not", needsFlac, async () => {

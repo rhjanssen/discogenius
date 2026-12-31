@@ -11,16 +11,15 @@ export const DAMAGED_FILE_REASON = "This file is damaged and cannot be played";
  * Why the audio cannot be played from start to end, or null. Duration and size
  * come from the header, so they look right for a file that was cut off; only
  * decoding it shows the damage. An MP3 player skips bytes that are not audio,
- * and older files often hold some, so in an MP3 those are not damage; its
- * listed duration is often an estimate.
+ * and older files often hold some, so in an MP3 those are not damage.
  */
 export async function findAudioDamage(filePath: string): Promise<string | null> {
-  const isMp3 = path.extname(filePath).toLowerCase() === ".mp3";
+  const extension = path.extname(filePath).toLowerCase();
   const decoded = await new Promise<{ damage: string | null; seconds?: number }>((resolve) => {
     execFile(
       resolveFfmpegBinary(),
       [
-        "-nostdin", "-hide_banner", "-v", "error", ...(isMp3 ? [] : ["-xerror"]),
+        "-nostdin", "-hide_banner", "-v", "error", ...(extension === ".mp3" ? [] : ["-xerror"]),
         "-i", filePath, "-map", "0:a:0", "-progress", "pipe:1", "-f", "null", "-",
       ],
       { windowsHide: true, timeout: TRANSCODE_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 },
@@ -32,8 +31,9 @@ export async function findAudioDamage(filePath: string): Promise<string | null> 
       },
     );
   });
-  if (decoded.damage || isMp3 || !decoded.seconds) return decoded.damage;
-  // A FLAC that was cut off between two frames decodes without an error.
+  // A FLAC that was cut off between two frames decodes without an error. It lists its exact length; an MP3 or AAC file
+  // may hold an estimate.
+  if (decoded.damage || extension !== ".flac" || !decoded.seconds) return decoded.damage;
   const { duration } = await probeAudioStreamMetrics(filePath);
   return duration && decoded.seconds < duration - 1
     ? `stops after ${Math.round(decoded.seconds)} of ${Math.round(duration)} seconds`
