@@ -92,8 +92,9 @@ export function inspectInventorySidecar(file: string, root: string, siblings: st
     // track and the recording of every song. Libraries that share a folder do get it.
     const linked = lyric ? existingLyric : folderCover || folderNfo ? existingMetadata : undefined;
     const needed = ["canonical_artist_mbid","canonical_release_group_mbid","canonical_release_mbid",
-        ...(lyric ? ["canonical_track_mbid","canonical_recording_mbid","track_file_id"] : [])];
-    if (linked && needed.every(key => linked[key] != null)) {
+        ...(lyric ? ["canonical_track_mbid","canonical_recording_mbid"] : [])];
+    // A lyric belongs to one song, a cover to the whole folder.
+    if (linked && needed.every(key => linked[key] != null) && (linked.track_file_id != null) === lyric) {
         const libraries = db.prepare("SELECT id FROM Libraries WHERE root_path=?").pluck().all(root) as number[];
         if (libraries.length === 1 && ExtraFileService.libraryIds(lyric ? "LyricFiles" : "MetadataFiles",Number(linked.id)).includes(libraries[0])) {
             return { status: "owned" };

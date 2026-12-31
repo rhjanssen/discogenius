@@ -280,6 +280,10 @@ test("a complete lyric or cover is left alone without a look at the catalogue",a
     for (const target of [lyric,cover]) assert.equal(inspect(target,[owner.path]).status,"owned");
     database.db.prepare("UPDATE LyricFiles SET track_file_id=NULL").run();
     assert.equal(inspect(lyric,[owner.path]).status,"unresolved","an incomplete row is looked up");
+    database.db.prepare("UPDATE Tracks SET recording_id=1 WHERE id=1").run();
+    database.db.prepare("UPDATE MetadataFiles SET track_file_id=?").run(owner.id);
+    assert.equal(await reconcile(cover,[owner.path]),true);
+    assert.equal(database.db.prepare("SELECT track_file_id FROM MetadataFiles").pluck().get(),null,"a cover is not of one song");
 });
 
 test("existing conflicting canonical sidecar ownership requires review",async()=>{
