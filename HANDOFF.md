@@ -43,6 +43,9 @@
   (four club mixes on a Boney M. album from YouTube, one intro of a David Guetta mix) are there in another mix or edition.
 - 3,017 files stand on 430 editions that are not monitored. 2,046 belong to artists who are not followed, whose files stay.
   685 hold music that no monitored edition has, and stay. The other files of followed artists wait for a download to end.
+- 2.72.4 is live since 31 December 09:53. Healthy, no snapshot left, twelve downloads completed in the first minutes. With
+  curation and downloads running, the first page of queue, artists and albums takes 2-25 ms when warm (6.4 s for the queue
+  just after the start). The second library-wide curation (command 62563) went on after the restart: 151 of 610 at 10:10.
 - 2.72.3: the curation of all 610 artists (command 62182) ended on 31 December at 07:59. On the busy server it did 28
   artists in 8 minutes instead of 17 in 21, though artists differ in size.
 - Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
@@ -58,6 +61,9 @@
 - 2.72.0: while an artist page waited 21 s for the disk, `queue/status` and `stats` answered in 0.2-0.5 s.
 
 ## Not verified yet
+- 2.72.4: that the re-check of all links has finished on the server, and that the search for better versions then replaces the
+  103 files with another song and the 76 short ones. It runs only when no missing download waits.
+- After command 62563: resume the pool scrub.
 - 2.71.2: 26 albums of 30 December were checked file by file (421 songs): folders, numbers and lengths were right.
   Of three, older files carried another cover, and hybrid albums had labels of the donor album. Both are repaired
   by the library retag, which opens every file once because the stored stamps are of the old form.
