@@ -89,8 +89,9 @@ export interface CommandDefinition {
    * recovery reads it instead of a command-name list.
    * - `retag` stores the plan in CommandFileWork.
    * - `rename` stores the plan in CommandRenameWork.
+   * - `library` always works artist by artist and keeps its place in the payload.
    */
-  fileWorkCheckpoint?: "retag" | "rename";
+  fileWorkCheckpoint?: "retag" | "rename" | "library";
   /**
    * How this command shares the disk.
    * - `global`: one at a time against every other disk command (cleanup, move artist).
@@ -471,6 +472,7 @@ export const COMMAND_DEFINITIONS = {
     name: "Apply metadata settings",
     requiresDiskAccess: false,
     diskScope: "folder",
+    fileWorkCheckpoint: "library",
     isTypeExclusive: true,
     isExclusive: false,
     isLongRunning: true,

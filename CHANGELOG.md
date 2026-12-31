@@ -8,6 +8,8 @@ All notable changes to this project are documented in this file.
 
 - "Apply metadata settings" no longer reads the whole list of files while it holds the database. On a large library on a
   hard disk that stopped every download, import and refresh for more than two minutes.
+- "Apply metadata settings" goes on after a restart instead of failing, and "Retag library" and "Rename library" no longer
+  fail after five restarts.
 
 ## [2.74.0] - 2026-12-31
 
