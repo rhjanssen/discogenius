@@ -46,6 +46,9 @@ Status: pending | in progress | decided | revisit
 
 ## Performance and metadata refresh
 
+- pending: storing or removing one song writes on the main thread and first reads about 40 blocks for the 34 indexes of
+  `TrackFiles`. On a hard disk that is busy with something else the whole app stood still for up to 10.8 seconds
+  (30 December, during a pool scrub). Move those commits to a worker, or read the index pages on a read worker first.
 - pending: measure broad one/two-character search and cold track-list filters separately from selective album searches.
 - pending: profile cold statistics reads and video-update transactions during concurrent catalogue refresh after the
   Wave 2–4 read-worker and query fixes land on Primula.
