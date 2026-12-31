@@ -104,7 +104,7 @@ import { probeDeezerBeforeDownloadBatch, startDeezerAuthProbeLoop } from '../pro
 import { startAppleWrapperHoldProbeLoop } from '../providers/apple-music/apple-music-auth.js';
 import { startYouTubeBotCheckReleaseLoop } from '../providers/youtube-music/youtube-bot-check.js';
 import { isAppleUnavailableTrackError } from '../providers/apple-music/apple-music-backend.js';
-import { CommandWorkerPool } from '../commands/worker/command-worker-pool.js';
+import { CommandWorkerPool, isPoolShutdownError, MAX_CONCURRENT_IMPORTS } from '../commands/worker/command-worker-pool.js';
 import {
     getDownloadQueueControlState,
     setDownloadQueuePaused,
@@ -451,6 +451,7 @@ export function applyFallbackOfferToPayload(
     } as unknown as DownloadCommand;
 }
 type DownloadOrImportCommand = DownloadCommand | ImportDownloadCommand;
+export type ImportJob = CommandModelOf<typeof CommandNames.ImportDownload>;
 
 /** State for a single in-flight download slot (keyed by command id). */
 type ActiveDownload = {
@@ -468,7 +469,6 @@ type ActiveDownload = {
 
 const MAX_RETRY_ATTEMPTS = readIntEnv('DISCOGENIUS_DOWNLOAD_MAX_RETRY_ATTEMPTS', 3, 1);
 const BUSY_LOG_THROTTLE_MS = readIntEnv('DISCOGENIUS_DOWNLOAD_BUSY_LOG_THROTTLE_MS', 30_000, 0);
-const MAX_CONCURRENT_IMPORTS = readIntEnv('DISCOGENIUS_MAX_CONCURRENT_IMPORTS', 2, 1);
 const FREE_SPACE_RECHECK_MS = 60_000;
 const MAX_PENDING_IMPORTS = readIntEnv('DISCOGENIUS_MAX_PENDING_IMPORTS', 12, 1);
 const DOWNLOAD_LEASE_MS = readIntEnv('DISCOGENIUS_DOWNLOAD_LEASE_MS', 90_000, 1_000);
@@ -793,6 +793,16 @@ export class DownloadProcessor {
         promise: Promise<void>;
     }>();
     private explicitlyCancelledDownloads = new Set<number>();
+    /**
+     * An import reads the database and writes media files synchronously, so the
+     * download worker thread replaces this with a run on a command worker:
+     * otherwise one slow read stops the other import and every download.
+     */
+    runImport = (job: ImportJob, onProgress: (state: unknown) => void): Promise<unknown> =>
+        DownloadedTracksImportService.process(job, {
+            updateState: onProgress,
+            isCancelled: () => this.explicitlyCancelledDownloads.has(job.id),
+        });
     /** Attempt owner retained across download → pending import → active import. */
     private attemptOwners = new Map<number, string>();
     /** Every owner token this process minted. Clearing attemptOwners must not
@@ -1021,18 +1031,15 @@ export class DownloadProcessor {
 
         // The import runs the ImportDownload handler on the same command id.
         // We pass a transient job whose NAME selects the import handler on the
-        // worker (or the inline import service), while the persisted command row
+        // command worker, while the persisted command row
         // stays the DownloadAlbum/Track/Video command in its import phase — so
         // there is exactly one queue entity for the whole lifecycle.
         const importJob = {
             ...command,
             name: CommandNames.ImportDownload,
             payload: importPayload,
+            worker_id: workerId ?? command.worker_id,
         } as CommandModelOf<typeof CommandNames.ImportDownload>;
-
-        const isCancelled = () => {
-            return this.explicitlyCancelledDownloads.has(commandId);
-        };
 
         const existingHandoff = (command.payload as { downloadImportHandoff?: DurableImportHandoff }).downloadImportHandoff;
         const readyAt = Date.parse(existingHandoff?.readyAt ?? "");
@@ -1064,22 +1071,7 @@ export class DownloadProcessor {
                 }, 'download:import-start');
 
                 const importStartedAt = performance.now();
-                if (CommandWorkerPool.isActive()) {
-                    // Run the heavy import (metadata parse + matching + tagging +
-                    // sync DB writes) on a worker thread so it never blocks the
-                    // main thread's HTTP/SSE loop. Progress streams back via the
-                    // bridge to the same emitImportProgress sink used inline.
-                    await CommandWorkerPool.run(importJob, {
-                        onProgress: emitImportProgress,
-                        leaseMs: DOWNLOAD_LEASE_MS,
-                        heartbeatMs: DOWNLOAD_HEARTBEAT_MS,
-                    });
-                } else {
-                    await DownloadedTracksImportService.process(importJob, {
-                        updateState: emitImportProgress,
-                        isCancelled,
-                    });
-                }
+                await this.runImport(importJob, emitImportProgress);
                 const importMs = performance.now() - importStartedAt;
                 await withSqliteWriteGate(() => CommandQueueManager.updateState(commandId, {
                     workerId,
@@ -3953,8 +3945,14 @@ type DownloadWorkerToMainMessage =
     | { kind: 'status'; status: DownloadProcessorStatus }
     | { kind: 'downloadEvent'; event: string; payload: unknown }
     | { kind: 'event'; event: string; payload: unknown }
+    | { kind: 'runImport'; job: ImportJob }
     | { kind: 'response'; requestId: number; ok: true }
     | { kind: 'response'; requestId: number; ok: false; error: string };
+
+/** What the main thread tells the download worker about an import that it asked for. */
+export type ImportRunMessage =
+    | { kind: 'importProgress'; commandId: number; state: unknown }
+    | { kind: 'importSettled'; commandId: number; error?: { name: string; message: string } };
 
 type DownloadWorkerRequest = {
     kind: DownloadWorkerRequestKind;
@@ -3989,6 +3987,8 @@ export class DownloadProcessorWorkerProxy {
     private lastWorkerMessageAt = 0;
     private lastWatchdogAt = 0;
     /** Watchdog ticks during which a command waited on the writer or a disk permit. */
+    /** Imports on the command workers for this download worker, with the token that owns each. */
+    private importRuns = new Map<number, string>();
     private waitTicks = new Map<number, Array<{ at: number; ms: number }>>();
     private queueKickDeferred = false;
     private workerGeneration = '';
@@ -4086,7 +4086,7 @@ export class DownloadProcessorWorkerProxy {
         const writerWait = contended || isSqliteWriteMutexWaiter(this.workerSqliteWriteMutexOwnerToken);
         const diskWaits = new Set(diskAdmissionSnapshot().waits.map((wait) => wait.commandId));
         for (const id of active) {
-            if (writerWait || diskWaits.has(id)) this.waitTicks.set(id, [...(this.waitTicks.get(id) ?? []), { at: nowMs, ms: tickMs }]);
+            if (writerWait || diskWaits.has(id) || CommandWorkerPool.isWaitingForWriter(id)) this.waitTicks.set(id, [...(this.waitTicks.get(id) ?? []), { at: nowMs, ms: tickMs }]);
         }
     }
 
@@ -4301,6 +4301,8 @@ export class DownloadProcessorWorkerProxy {
             activeImports: 0,
             activeImportIds: [],
         };
+        // A retired attempt may not go on writing while the next one starts.
+        await Promise.all([...this.importRuns].map(([id, token]) => CommandWorkerPool.abortCommandAndWait(id, token, reason)));
         try {
             const result = await withSqliteWriteGate(() => recoverInterruptedDownloadAttempts(
                 reason, new Date(), this.flaggedIds), 'download:recover-worker');
@@ -4327,6 +4329,27 @@ export class DownloadProcessorWorkerProxy {
         }
     }
 
+    private async runImport(job: ImportJob): Promise<void> {
+        const { worker } = this;
+        const tell = (message: ImportRunMessage) => worker?.postMessage(message);
+        this.importRuns.set(job.id, job.worker_id ?? '');
+        try {
+            await CommandWorkerPool.run(job, {
+                onProgress: (state) => tell({ kind: 'importProgress', commandId: job.id, state }),
+                leaseMs: DOWNLOAD_LEASE_MS,
+                heartbeatMs: DOWNLOAD_HEARTBEAT_MS,
+            });
+            tell({ kind: 'importSettled', commandId: job.id });
+        } catch (error) {
+            // The next start puts an import back that a shutdown stopped, so it must not count as failed.
+            if (isPoolShutdownError(error)) return;
+            const { name, message } = error instanceof Error ? error : new Error(String(error));
+            tell({ kind: 'importSettled', commandId: job.id, error: { name, message } });
+        } finally {
+            this.importRuns.delete(job.id);
+        }
+    }
+
     private handleMessage(message: DownloadWorkerToMainMessage): void {
         switch (message.kind) {
             case 'status':
@@ -4341,6 +4364,9 @@ export class DownloadProcessorWorkerProxy {
                 break;
             case 'event':
                 appEvents.emit(message.event as AppEvent, message.payload as never);
+                break;
+            case 'runImport':
+                void this.runImport(message.job);
                 break;
             case 'response': {
                 const pending = this.pending.get(message.requestId);

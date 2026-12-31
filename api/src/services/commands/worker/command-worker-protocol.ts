@@ -43,7 +43,7 @@ export type WorkerToMainMessage =
     | { kind: "importProgress"; commandId: number; state: unknown }
     | { kind: "mediaServerChange"; folders?: string[]; videoArtist?: { name: string; mbid: string | null } }
     | { kind: "done"; commandId: number }
-    | { kind: "error"; commandId: number; message: string }
+    | { kind: "error"; commandId: number; name?: string; message: string }
     | { kind: "pageDeletionDone"; value: unknown }
     | { kind: "pageDeletionFailed"; message: string; status?: number };
 

@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.74.1] - 2026-12-31
+
 ### Fixed
 
 - "Apply metadata settings" no longer reads the whole list of files while it holds the database. On a large library on a
@@ -14,6 +16,11 @@ All notable changes to this project are documented in this file.
   conversion makes way for them and then goes on where it was.
 - While downloads are imported, a pass over the whole library (FLAC, lyrics, ReplayGain) no longer keeps one of the three
   task workers busy with waiting.
+- Imports are a lot faster on a hard disk. Two imports and all downloads shared one thread, so each slow read of the
+  database stopped all of them. Each import now has a thread of its own, and tasks no longer keep a worker free for them.
+- "Apply metadata settings" and a rescan find the albums and folders of an artist in an index. That took up to 48 seconds
+  for an artist with many files.
+- Importing a song waits once less for the hard disk, and no longer starts a separate program for every folder.
 
 ## [2.74.0] - 2026-12-31
 

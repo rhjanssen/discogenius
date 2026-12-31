@@ -9,7 +9,6 @@ import { ExtraFileService } from "../extras/files/extra-file-service.js";
 import { validateExecutionManifest } from '../download/execution-manifest.js';
 import fs from "fs";
 import path from "path";
-import { execFileSync } from "child_process";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { withAlbumFolder, withAlbumFolders, withHddIoPermit, type DiskAdmissionMeta } from "../commands/disk-admission.js";
 import { Config } from "../config/config.js";
@@ -1033,7 +1032,7 @@ export class OrganizerService {
     const pgid = process.env.PGID || "568";
     try {
       if (!/^\d+$/.test(puid) || !/^\d+$/.test(pgid)) return;
-      execFileSync("chown", [`${puid}:${pgid}`, dirPath], { stdio: "ignore", timeout: 10_000 });
+      fs.chownSync(dirPath, Number(puid), Number(pgid));
     } catch {
       // Silently ignore chown failures (e.g., on non-Unix systems)
     }

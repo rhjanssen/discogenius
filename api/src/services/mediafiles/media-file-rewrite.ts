@@ -178,7 +178,9 @@ export function copyFileAtomicVerified(sourcePath: string, destinationPath: stri
 }
 
 /** Replace in one filesystem rename. A failed replacement leaves the original
- * name and contents intact; never unlink it or move it out of the way first. */
+ * name and contents intact; never unlink it or move it out of the way first.
+ * The folder is not synced: after a power cut the name holds the old file or
+ * the new one, both whole, and a hard disk needs a tenth of a second for it. */
 export function replaceMediaFile(originalPath: string, preparedPath: string): void {
   const original = path.resolve(originalPath);
   const prepared = path.resolve(preparedPath);
@@ -193,7 +195,6 @@ export function replaceMediaFile(originalPath: string, preparedPath: string): vo
   fsyncFile(prepared);
   fs.chmodSync(prepared, source.mode);
   fs.renameSync(prepared, original);
-  fsyncDirectory(path.dirname(original));
   libraryFoldersChanged(path.dirname(original));
 }
 
