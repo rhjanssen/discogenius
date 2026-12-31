@@ -6,9 +6,8 @@ import {
   loadArtistMetadataIdentity,
 } from "./managed-artists.js";
 import {
-  ACQUISITION_PLANNER_VERSION,
-  AcquisitionPlanningService,
   getAcquisitionProviderPriority,
+  replanMonitoredEditionsAsync,
 } from "./acquisition-planning-service.js";
 import { LibraryCurationService, type CurationPass } from "./library-curation-service.js";
 import { refreshTrackLibraryPopularity } from "./track-library-index-service.js";
@@ -41,7 +40,6 @@ export class CurationService {
   static async curateLibraryArtists(libraryId: number, libraryArtistIds: readonly number[]): Promise<void> {
     const providerPriority = getAcquisitionProviderPriority();
     const curation = new LibraryCurationService(db);
-    const planning = new AcquisitionPlanningService(db);
     const scope = { libraryArtistIds };
     const precomputedPlans = await curation.evaluateCandidatePlansAsync({
       libraryId,
@@ -70,13 +68,10 @@ export class CurationService {
     await runGatedChunkedWrite(
       curation.unselectedPlanIds(stored), (planId) => curation.discardUnselectedPlan(planId), 50, "curation:discard-plans",
     );
-    // Each edition's plan stands alone, so other writers may run in between.
-    for (const editionId of stored.result.selectedEditionIds) {
-      await withSqliteWriteGate(
-        () => planning.compute({ libraryId, editionId, providerPriority, plannerVersion: ACQUISITION_PLANNER_VERSION }),
-        "curation:replan-selected",
-      );
-    }
+    await replanMonitoredEditionsAsync(
+      db, stored.result.selectedEditionIds.map((editionId) => ({ libraryId, editionId })),
+      { label: "curation:replan-selected", deferInUse: false },
+    );
     emitLibraryUpdated({ reason: "library-curated", libraryIds: [libraryId] });
   }
 
