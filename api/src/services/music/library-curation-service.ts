@@ -595,6 +595,89 @@ export class LibraryCurationService {
     ) as Array<{ edition_id: number; release_group_id: number; title: string }>;
   }
 
+  /** The songs that name this artist. */
+  private unitsOfArtist(artistId: number, unitByRecording: ReadonlyMap<number, number>): Set<number> {
+    return mapRecordingsToCoverageUnits(this.db.prepare(`
+      SELECT id FROM Recordings WHERE artist_metadata_id = @artistId
+      UNION SELECT recording_id FROM RecordingArtistCredits WHERE artist_id = @artistId
+      UNION SELECT track.recording_id FROM TrackArtistCredits credit
+        JOIN Tracks track ON track.id = credit.track_id
+        WHERE credit.artist_id = @artistId AND track.recording_id IS NOT NULL
+    `).pluck().all({ artistId }) as number[], unitByRecording);
+  }
+
+  /**
+   * Albums whose songs of this artist are all on other chosen albums, and that would stay only for songs of
+   * somebody else which another followed artist already brings in. One solo song of Michael Jackson is no reason
+   * to keep a collection of The Jackson 5.
+   */
+  private dropAlbumsForSongsOfOthers(
+    libraryId: number,
+    selections: ScopedCurationSelection[],
+    candidates: readonly CurationEditionCandidate[],
+    unitByRecording: ReadonlyMap<number, number>,
+    ownUnitsByArtist: ReadonlyMap<number, ReadonlySet<number>>,
+    chosenReleaseGroupIds: ReadonlySet<number>,
+    passArtistIds: readonly number[],
+  ): void {
+    const candidateById = new Map(candidates.map((candidate) => [candidate.editionId, candidate]));
+    const suspects = new Map<string, { of: (selection: ScopedCurationSelection) => boolean; units: Set<number> }>();
+    for (const { libraryArtistId, releaseGroupId } of selections) {
+      const key = `${libraryArtistId}:${releaseGroupId}`;
+      const ownUnits = ownUnitsByArtist.get(libraryArtistId);
+      if (!ownUnits || suspects.has(key) || chosenReleaseGroupIds.has(releaseGroupId)) continue;
+      const of = (selection: ScopedCurationSelection) =>
+        selection.libraryArtistId === libraryArtistId && selection.releaseGroupId === releaseGroupId;
+      const editions = selections.filter(of);
+      const units = new Set(editions.flatMap((selection) => selection.contributedUnitIds));
+      if (units.size > 0 && ![...units].some((unitId) => ownUnits.has(unitId)) && editions.every(({ editionId }) => {
+        const candidate = candidateById.get(editionId)!;
+        return !candidate.protected && [...candidate.attainableUnitIds].some((unitId) => ownUnits.has(unitId));
+      })) suspects.set(key, { of, units });
+    }
+    if (suspects.size === 0) return;
+
+    const wanted = new Set([...suspects.values()].flatMap(({ units }) => [...units]));
+    const recordingIds = [...unitByRecording].filter(([, unitId]) => wanted.has(unitId)).map(([recordingId]) => recordingId);
+    const planned = this.db.prepare(`
+      SELECT DISTINCT edition.release_group_id, track.recording_id, track_match.provider_track_item_id AS item_id
+      FROM Tracks track
+      JOIN LibraryEditions monitored ON monitored.edition_id = track.album_edition_id AND monitored.library_id = ?
+      JOIN AlbumEditions edition ON edition.id = monitored.edition_id
+      JOIN AcquisitionPlans plan
+        ON plan.library_id = monitored.library_id AND plan.edition_id = monitored.edition_id AND plan.state = 'current'
+      JOIN AcquisitionPlanTracks planned ON planned.plan_id = plan.id AND planned.track_id = track.id
+      JOIN ProviderTrackMatches track_match ON track_match.id = planned.provider_track_match_id
+      WHERE track.recording_id IN ${SQL_JSON_LIST}
+        AND EXISTS (
+          SELECT 1 FROM LibraryEditionScopes scope
+          WHERE scope.library_edition_id = monitored.id AND scope.library_artist_id NOT IN ${SQL_JSON_LIST}
+        )
+    `).all(libraryId, jsonList(recordingIds), jsonList(passArtistIds)) as Array<{
+      release_group_id: number; recording_id: number; item_id: number;
+    }>;
+    const matched = this.db.prepare(`
+      SELECT recording_id, provider_track_item_id FROM ProviderTrackMatches
+      WHERE match_state = 'accepted' AND recording_id IS NOT NULL AND provider_track_item_id IN ${SQL_JSON_LIST}
+    `).raw().all(jsonList(planned.map((row) => row.item_id))) as Array<[number, number]>;
+    const delivered = loadDeliveredRecordings(this.db, matched.map((match) => new Map([match])));
+    const plannedByOthers = planned.map((row) => ({
+      releaseGroupId: row.release_group_id,
+      unitId: unitByRecording.get(delivered.get(row.item_id) ?? row.recording_id),
+    }));
+
+    for (const { of, units } of suspects.values()) {
+      const [suspect] = selections.filter(of);
+      const others = selections.filter((selection) => selection.libraryArtistId !== suspect.libraryArtistId
+        && selection.releaseGroupId !== suspect.releaseGroupId);
+      if ([...units].every((unitId) =>
+        plannedByOthers.some((row) => row.unitId === unitId && row.releaseGroupId !== suspect.releaseGroupId)
+        || others.some(({ editionId }) => candidateById.get(editionId)!.attainableUnitIds.has(unitId)))) {
+        selections.splice(0, selections.length, ...selections.filter((selection) => !of(selection)));
+      }
+    }
+  }
+
   /**
    * On a compilation only the artist's own songs count. One duet on "The Very
    * Best of Cher" is no reason to want the other twenty songs of Cher. An
@@ -608,14 +691,8 @@ export class LibraryCurationService {
     scopes: ReadonlyMap<number, readonly LibraryReleaseScopeInput[]>,
     chosenReleaseGroupIds: ReadonlySet<number>,
     unitByRecording: ReadonlyMap<number, number>,
+    ownUnits: ReadonlySet<number>,
   ): CurationEditionCandidate[] {
-    const ownUnits = mapRecordingsToCoverageUnits(this.db.prepare(`
-      SELECT id FROM Recordings WHERE artist_metadata_id = @artistId
-      UNION SELECT recording_id FROM RecordingArtistCredits WHERE artist_id = @artistId
-      UNION SELECT track.recording_id FROM TrackArtistCredits credit
-        JOIN Tracks track ON track.id = credit.track_id
-        WHERE credit.artist_id = @artistId AND track.recording_id IS NOT NULL
-    `).pluck().all({ artistId: artist.artist_id }) as number[], unitByRecording);
     const songsOfOthersOnTheCover = this.db.prepare(`
       SELECT track.recording_id
       FROM ReleaseArtistCredits cover
@@ -894,6 +971,7 @@ export class LibraryCurationService {
     );
     const staleFileEditionIds = new Set(staleFileEditions.map((row) => row.edition_id));
 
+    const ownUnitsByArtist = new Map<number, ReadonlySet<number>>();
     for (const libraryArtist of libraryArtists) {
       const scopedCandidates = allCandidates
         .filter((candidate) =>
@@ -908,6 +986,8 @@ export class LibraryCurationService {
       // matcher does not count as coverage. It is put back after planning, so
       // a current edition of the same recordings is the one curation keeps.
       const automatic = redundancyEnabled && followedIds.has(libraryArtist.library_artist_id);
+      const ownUnits = this.unitsOfArtist(libraryArtist.artist_id, coverageUnitByRecording);
+      if (automatic) ownUnitsByArtist.set(libraryArtist.library_artist_id, ownUnits);
       const plannerCandidates = automatic
         ? this.countOwnSongsOnly(
           libraryArtist,
@@ -915,6 +995,7 @@ export class LibraryCurationService {
           candidateScopes,
           chosenReleaseGroupIds,
           coverageUnitByRecording,
+          ownUnits,
         )
         : scopedCandidates;
       if (plannerCandidates.length === 0) continue;
@@ -963,6 +1044,10 @@ export class LibraryCurationService {
     }
 
     if (redundancyEnabled) {
+      this.dropAlbumsForSongsOfOthers(
+        input.libraryId, allScopedSelections, allCandidates, coverageUnitByRecording, ownUnitsByArtist, chosenReleaseGroupIds,
+        libraryArtists.map((artist) => artist.library_artist_id),
+      );
       const followed = allScopedSelections.filter((selection) => followedIds.has(selection.libraryArtistId));
       this.shareEditionsBetweenArtists(input.libraryId, followed, allCandidates, candidateScopes);
     }

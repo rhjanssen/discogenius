@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file.
 - The texts about scanning said that tags are not changed. New albums that a scan recognises do get your folder names and tags.
 - On a busy hard disk, opening an album, an artist, a song or a video could make the whole app wait for seconds.
   Those reads no longer hold up other pages, downloads and tasks.
+- Curation kept some albums only for a song of another artist that your library already had: a Jackson 5 collection for
+  one solo song of Michael Jackson, with fourteen songs you had twice. Such an album now goes.
 
 ## [2.71.2] - 2026-12-30
 

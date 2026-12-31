@@ -559,6 +559,42 @@ test("on a compilation only the artist's own songs count", () => {
   assert.deepEqual(curatedWith({ secondary: '["DJ-mix"]', mixer: "guest", guestSongs: [1], album: [1] }), [10, 20], "their own mix");
 });
 
+test("an album is not kept for a song of another artist that the library already has", () => {
+  const curatedWith = (input: { solo: number[]; collection: number[]; creditedToBand?: number[] }): number[] => {
+    reset();
+    const solo = { mbid: "artist-solo", id: seedArtist("artist-solo", "Solo") };
+    const band = { mbid: "artist-band", id: seedArtist("artist-band", "Band") };
+    const seed = (id: number, owner: { id: number; mbid: string }, songs: number[]) => {
+      seedAlbum({ id, mbid: `group-${id}`, artistId: owner.id, artistMbid: owner.mbid, title: `Album ${id}` });
+      seedEdition({ id: id * 10, mbid: `edition-${id}`, albumId: id, albumMbid: `group-${id}`, artistMbid: owner.mbid, title: `Album ${id}` });
+      songs.forEach((song, index) => {
+        seedTrack(id * 10, id * 100 + index, song, `Song ${song}`, index + 1);
+        seedMatch(id * 10, id * 100 + index, song, PROVIDER_TRACK_MATCHER_VERSION);
+        const artist = song < 10 || input.creditedToBand?.includes(song) ? band : solo;
+        db.prepare("INSERT INTO TrackArtistCredits (track_id, artist_id, ordinal, credited_name, join_phrase) VALUES (?, ?, 0, 'x', '')")
+          .run(id * 100 + index, artist.id);
+      });
+    };
+    seed(1, solo, input.solo);
+    seed(2, band, [1, 2, 3, 5]);
+    seed(3, band, input.collection);
+    curate();
+    const together = monitoredEditions();
+    // The live server curates one artist at a time, so the other artist's albums then come from the library.
+    const bandInLibrary = db.prepare("SELECT id FROM LibraryArtists WHERE library_id = ? AND artist_metadata_id = ?").pluck().get(libraryId(), band.id) as number;
+    curateLibrary(db, {
+      libraryId: libraryId(), curationVersion: 1, acquisitionPlannerVersion: ACQUISITION_PLANNER_VERSION,
+      providerPriority: ["tidal"], scope: { libraryArtistIds: [bandInLibrary] },
+    });
+    assert.deepEqual(monitoredEditions(), together);
+    return together;
+  };
+  assert.deepEqual(curatedWith({ solo: [10, 11], collection: [1, 2, 10] }), [10, 20], "the solo song is on the solo album");
+  assert.deepEqual(curatedWith({ solo: [11], collection: [1, 2, 10] }), [10, 20, 30], "the solo song is nowhere else");
+  assert.deepEqual(curatedWith({ solo: [10, 11], collection: [1, 2, 4, 10] }), [10, 20, 30], "a song of the band is nowhere else");
+  assert.deepEqual(curatedWith({ solo: [10, 11], collection: [10, 11] }), [10, 20, 30], "an album with no song of the band by name");
+});
+
 test("isCurrent skips staleFileEditions when evaluatedEditionIds is empty and detects newly stale monitored editions", async () => {
   const { LibraryCurationService } = await import("./library-curation-service.js");
   const artistWithStale = seedArtist("artist-stale-check", "Stale Artist");
