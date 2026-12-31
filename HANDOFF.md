@@ -4,7 +4,7 @@
 - 2.72.6 is the newest release: an import files a song under the edition its download names, also when the service's track
   belongs to another followed edition of that album. On a copy of 31 December 229 followed editions with 2,787 missing songs
   share a source with a sibling, so could be hit. Curation credits a source that is far from the wanted length with the
-  recording it really is: for 95 artists 14 editions and 355 tracks less.
+  recording it really is: for 95 artists 13 editions and 337 tracks less.
 - 2.72.5 is live since 31 December 11:51: recordings with one ISRC and one length are the same song when only "extended", "edit" or
   "single version" differs. For 95 artists of the live library that is 15 editions and 191 tracks less. Editions that do not
   fit on the album page go into a menu. The check of the Apple Music wrapper no longer fails because the app waited for the disk.

@@ -405,7 +405,11 @@ test("a provider track accepted for a much longer recording is the shorter one i
   db.prepare("UPDATE ProviderTrackMatches SET provider_track_item_id = 100512 WHERE id = 100511").run();
   const delivered = () => loadDeliveredRecordings(db, [new Map([[801, 100512]])]).get(100512);
   assert.equal(delivered(), 802);
+  db.prepare("UPDATE ProviderItems SET duration_ms = 330000 WHERE id = 100512").run();
+  assert.equal(delivered(), undefined, "the other one does not fit either");
+  db.prepare("UPDATE ProviderItems SET duration_ms = 379000 WHERE id = 100512").run();
   db.prepare("UPDATE Recordings SET length_ms = 385000 WHERE id = 801").run();
+  db.prepare("UPDATE Tracks SET length_ms = 385000 WHERE recording_id = 801").run();
   assert.equal(delivered(), undefined, "a few seconds do not make it the other one");
 });
 
