@@ -1,4 +1,5 @@
 import { db, withSqliteWriteGate } from "../../database.js";
+import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
 import { audioLibraryPredicate } from "./library-album-monitoring.js";
 
 export interface ArtistStatisticsRow {
@@ -33,10 +34,7 @@ type ScopedArtist = {
  * Port of Lidarr's ArtistStatistics rollup (NzbDrone.Core.ArtistStats):
  * compute per-album statistics, then sum them up to the artist. Lidarr rolls
  * Album → Artist; Discogenius rolls release-group → artist and adds a video
- * counter. The heavy per-release-group track/file counting (including the
- * stereo/spatial slot dedup) is delegated to download-state's
- * getReleaseGroupDownloadStatsMap — the single, already-tested source of truth —
- * rather than re-deriving it in a parallel query here.
+ * counter.
  */
 // Keeps every generated IN-list / VALUES clause well under SQLite's bound-
 // parameter ceiling (SQLITE_MAX_VARIABLE_NUMBER). A full-library refresh
@@ -71,69 +69,39 @@ type ReleaseGroupProjectionStats = {
  * disagree with the canonical global dashboard whenever an existing Spatial
  * selection survived a later policy change.
  */
-function getReleaseGroupProjectionStats(
-  releaseGroupMbids: string[],
-): Map<string, ReleaseGroupProjectionStats> {
-  const result = new Map<string, ReleaseGroupProjectionStats>();
-  for (const mbidChunk of chunk(releaseGroupMbids, 500)) {
-    const rows = db.prepare(`
-      WITH selected_requirements AS (
-        SELECT DISTINCT
-          album.mbid AS release_group_mbid,
-          selected_album.library_id,
-          track.id AS track_id
-        FROM Albums album
-        JOIN LibraryAlbums selected_album
-          ON selected_album.release_group_id = album.id
-        JOIN Libraries library
-          ON library.id = selected_album.library_id
-         AND library.enabled = 1
-        JOIN LibraryEditions selected_edition
-          ON selected_edition.library_id = selected_album.library_id
-        JOIN AlbumEditions edition
-          ON edition.id = selected_edition.edition_id
-         AND edition.release_group_id = album.id
-        JOIN Tracks track
-          ON track.album_edition_id = edition.id
-        JOIN Recordings recording
-          ON recording.id = track.recording_id
-         AND recording.is_video = 0
-        WHERE album.mbid IN (${mbidChunk.map(() => "?").join(",")})
-          AND ${audioLibraryPredicate("library")}
-      )
-      SELECT
-        requirement.release_group_mbid,
-        COUNT(*) AS total_tracks,
-        SUM(CASE WHEN EXISTS (
-          SELECT 1
-          FROM TrackFiles file INDEXED BY idx_track_files_audio_completion
-          WHERE file.library_id = requirement.library_id
-            AND file.track_id = requirement.track_id
-            AND file.file_class = 'audio'
-        ) THEN 1 ELSE 0 END) AS downloaded_tracks
-      FROM selected_requirements requirement
-      GROUP BY requirement.release_group_mbid
-    `).all(...mbidChunk) as Array<{
-      release_group_mbid: string;
-      total_tracks: number;
-      downloaded_tracks: number;
-    }>;
-    for (const row of rows) {
-      const totalTracks = Number(row.total_tracks || 0);
-      const downloadedTracks = Number(row.downloaded_tracks || 0);
-      result.set(String(row.release_group_mbid), {
-        totalTracks,
-        downloadedTracks,
-        isDownloaded: totalTracks > 0 && downloadedTracks >= totalTracks,
-      });
-    }
-  }
-  for (const mbid of releaseGroupMbids) {
-    if (!result.has(mbid)) {
-      result.set(mbid, { totalTracks: 0, downloadedTracks: 0, isDownloaded: false });
-    }
-  }
-  return result;
+function getMonitoredAlbumStats(albumIds: number[]): Map<number, ReleaseGroupProjectionStats> {
+  // TrackLibraryIndex holds the audio tracks of monitored editions close
+  // together; Tracks and Recordings are spread over the whole disk.
+  const rows = db.prepare(`
+    WITH audio_libraries AS MATERIALIZED (
+      SELECT library.id FROM Libraries library
+      WHERE library.enabled = 1 AND ${audioLibraryPredicate("library")}
+    )
+    SELECT
+      selected_album.release_group_id AS album_id,
+      COUNT(*) AS total_tracks,
+      SUM(EXISTS (
+        SELECT 1
+        FROM TrackFiles file INDEXED BY idx_track_files_audio_completion
+        WHERE file.library_id = selected_album.library_id
+          AND file.track_id = entry.track_id
+          AND file.file_class = 'audio'
+      )) AS downloaded_tracks
+    FROM json_each(?) target
+    CROSS JOIN LibraryAlbums selected_album ON selected_album.release_group_id = target.value
+    CROSS JOIN audio_libraries ON audio_libraries.id = selected_album.library_id
+    CROSS JOIN AlbumEditions edition ON edition.release_group_id = selected_album.release_group_id
+    CROSS JOIN LibraryEditions selected_edition
+      ON selected_edition.edition_id = edition.id
+     AND selected_edition.library_id = selected_album.library_id
+    CROSS JOIN TrackLibraryIndex entry ON entry.album_edition_id = edition.id
+    GROUP BY selected_album.release_group_id
+  `).all(jsonList(albumIds)) as Array<{ album_id: number; total_tracks: number; downloaded_tracks: number }>;
+  return new Map(rows.map((row) => [row.album_id, {
+    totalTracks: row.total_tracks,
+    downloadedTracks: row.downloaded_tracks,
+    isDownloaded: row.downloaded_tracks >= row.total_tracks,
+  }]));
 }
 
 /** Compute statistics for an explicit, already-bounded set of artist ids. */
@@ -174,76 +142,71 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
   const scopedMetadataIds = Array.from(new Set(
     scopedArtists.map((artist) => artist.artistMetadataId).filter((id): id is number => id != null),
   ));
-  // release-group scope + monitored flag, one row per (artist_mbid, release group)
-  const scopeRows = scopedMbids.length === 0 ? [] : db.prepare(`
-    WITH scope(artist_mbid, release_group_mbid) AS (
-      SELECT artist_mbid, mbid FROM Albums WHERE artist_mbid IN (${scopedMbids.map(() => "?").join(",")})
+  const scopeRows = scopedMetadataIds.length === 0 ? [] : db.prepare(`
+    WITH scope(artist_metadata_id, album_id) AS (
+      SELECT artist_metadata_id, id FROM Albums WHERE artist_metadata_id IN ${SQL_JSON_LIST}
       UNION
-      SELECT artist_mbid, release_group_mbid FROM ArtistReleaseGroups WHERE artist_mbid IN (${scopedMbids.map(() => "?").join(",")})
+      SELECT artist_metadata_id, release_group_id FROM ArtistReleaseGroups WHERE artist_metadata_id IN ${SQL_JSON_LIST}
     )
-    SELECT scope.artist_mbid,
-           scope.release_group_mbid,
-           CASE WHEN scoped_group.id IS NOT NULL AND EXISTS (
+    SELECT scope.artist_metadata_id,
+           scope.album_id,
+           EXISTS (
              SELECT 1
-             FROM Libraries library
-             CROSS JOIN LibraryAlbums library_group
-               ON library_group.library_id = library.id
-              AND library_group.release_group_id = scoped_group.id
-             WHERE library.enabled = 1
+             FROM LibraryAlbums library_group
+             JOIN Libraries library ON library.id = library_group.library_id AND library.enabled = 1
+             WHERE library_group.release_group_id = scope.album_id
                AND ${audioLibraryPredicate("library")}
-           ) THEN 1 ELSE 0 END AS monitored
+           ) AS monitored
     FROM scope
-    LEFT JOIN Albums scoped_group ON scoped_group.mbid = scope.release_group_mbid
-  `).all(...scopedMbids, ...scopedMbids) as Array<{
-    artist_mbid: string;
-    release_group_mbid: string;
+  `).all(jsonList(scopedMetadataIds), jsonList(scopedMetadataIds)) as Array<{
+    artist_metadata_id: number;
+    album_id: number;
     monitored: number;
   }>;
 
-  const releaseGroupMbids = Array.from(new Set(scopeRows.map((row) => String(row.release_group_mbid))));
-  const releaseGroupStats = getReleaseGroupProjectionStats(releaseGroupMbids);
+  const albumStats = getMonitoredAlbumStats(
+    Array.from(new Set(scopeRows.filter((row) => row.monitored).map((row) => row.album_id))),
+  );
 
-  const scopeByMbid = new Map<string, Array<{ releaseGroupMbid: string; monitored: boolean }>>();
+  const albumsByArtist = new Map<number, Array<{ albumId: number; monitored: boolean }>>();
   for (const row of scopeRows) {
-    const list = scopeByMbid.get(String(row.artist_mbid)) ?? [];
-    list.push({ releaseGroupMbid: String(row.release_group_mbid), monitored: Number(row.monitored) === 1 });
-    scopeByMbid.set(String(row.artist_mbid), list);
+    const list = albumsByArtist.get(row.artist_metadata_id) ?? [];
+    list.push({ albumId: row.album_id, monitored: row.monitored === 1 });
+    albumsByArtist.set(row.artist_metadata_id, list);
   }
 
-  // Downloaded videos per artist link (mbid + metadata id). Keep the
-  // recording_id and legacy canonical_recording_mbid probes in separate EXISTS
-  // clauses so SQLite stays on covering indexes without OR-induced heap scans.
+  // Downloaded videos per artist link (mbid + metadata id). The indexes alone
+  // tell which videos of the artist have a file, so only those are looked up: an
+  // artist can have thousands of videos and no file.
   const videoRows = (scopedMbids.length === 0 && scopedMetadataIds.length === 0) ? [] : db.prepare(`
+    WITH artist_videos AS MATERIALIZED (
+      SELECT id FROM Recordings
+      WHERE is_video = 1 AND artist_mbid IN ${SQL_JSON_LIST}
+      UNION
+      SELECT id FROM Recordings
+      WHERE is_video = 1 AND artist_metadata_id IN ${SQL_JSON_LIST}
+    )
     SELECT recording.artist_mbid AS artist_mbid,
            recording.artist_metadata_id AS artist_metadata_id,
            COUNT(*) AS video_count
     FROM Recordings recording
     WHERE recording.id IN (
-      SELECT id FROM Recordings
-      WHERE is_video = 1 AND artist_mbid IN (${scopedMbids.length > 0 ? scopedMbids.map(() => "?").join(",") : "NULL"})
-      UNION
-      SELECT id FROM Recordings
-      WHERE is_video = 1 AND artist_metadata_id IN (${scopedMetadataIds.length > 0 ? scopedMetadataIds.map(() => "?").join(",") : "NULL"})
-    )
-      AND (
-        EXISTS (
-          SELECT 1
-          FROM TrackFiles tf INDEXED BY idx_track_files_videos
-          WHERE tf.file_type = 'video'
-            AND tf.recording_id = recording.id
-        )
-        OR (
-          recording.mbid IS NOT NULL
-          AND EXISTS (
-            SELECT 1
-            FROM TrackFiles tf INDEXED BY idx_track_files_canonical_recording_type
-            WHERE tf.canonical_recording_mbid = recording.mbid
-              AND tf.file_type = 'video'
-          )
-        )
+      SELECT video.id
+      FROM artist_videos video
+      WHERE EXISTS (
+        SELECT 1 FROM TrackFiles tf INDEXED BY idx_track_files_videos
+        WHERE tf.file_type = 'video' AND tf.recording_id = video.id
       )
+      UNION
+      SELECT unlinked.id
+      FROM TrackFiles tf INDEXED BY idx_track_files_videos
+      CROSS JOIN Recordings unlinked ON unlinked.mbid = tf.canonical_recording_mbid
+      WHERE tf.file_type = 'video'
+        AND tf.recording_id IS NULL
+        AND unlinked.id IN (SELECT id FROM artist_videos)
+    )
     GROUP BY recording.artist_mbid, recording.artist_metadata_id
-  `).all(...scopedMbids, ...scopedMetadataIds) as Array<{
+  `).all(jsonList(scopedMbids), jsonList(scopedMetadataIds)) as Array<{
     artist_mbid: string | null;
     artist_metadata_id: number | null;
     video_count: number;
@@ -275,7 +238,7 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
   }
 
   return scopedArtists.map((artist) => {
-    const releaseGroups = artist.artistMbid ? (scopeByMbid.get(artist.artistMbid) ?? []) : [];
+    const albums = artist.artistMetadataId != null ? (albumsByArtist.get(artist.artistMetadataId) ?? []) : [];
 
     let albumCount = 0;
     let monitoredAlbumCount = 0;
@@ -284,8 +247,8 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
     let monitoredTrackCount = 0;
     let trackFileCount = 0;
 
-    for (const releaseGroup of releaseGroups) {
-      const stats = releaseGroupStats.get(releaseGroup.releaseGroupMbid);
+    for (const album of albums) {
+      const stats = albumStats.get(album.albumId);
       const totalTracks = Number(stats?.totalTracks ?? 0);
       const downloadedTracks = Number(stats?.downloadedTracks ?? 0);
 
@@ -294,7 +257,7 @@ function calculateArtistStatisticsChunk(normalizedArtistIds: string[]): ArtistSt
 
       // Progress-bar numerator/denominator count monitored albums only, matching
       // Lidarr (unmonitored albums do not weigh on the artist's completion).
-      if (releaseGroup.monitored) {
+      if (album.monitored) {
         monitoredAlbumCount += 1;
         monitoredTrackCount += totalTracks;
         trackFileCount += downloadedTracks;

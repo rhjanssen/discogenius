@@ -2195,7 +2195,7 @@ test("computeExpectedPath caps inline video filenames to 255 bytes while preserv
   assert.ok(baseName.endsWith("-video.mp4"), `Expected -video.mp4 suffix, got ${baseName}`);
 });
 
-test("rebindFilesToMonitoredEditionsAsync isolates recording follows, computes rebinds outside the write gate, and chunks TrackFiles updates", async () => {
+test("rebindFilesToMonitoredEditions isolates recording follows, computes rebinds outside the write gate, and chunks TrackFiles updates", async () => {
   const { holdsSqliteWriteMutex, resetSqliteWriteMutexStatsForTests, sqliteWriteMutexDiagnostics } = await import("../../database/sqlite-write-mutex.js");
   const { db } = dbModule;
 
@@ -2269,7 +2269,7 @@ test("rebindFilesToMonitoredEditionsAsync isolates recording follows, computes r
 
   // Case 1: two files rebound from wrong edition to the path's edition in ONE labeled grant.
   resetSqliteWriteMutexStatsForTests();
-  const rebindResult = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditionsAsync(artistMbid);
+  const rebindResult = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions(artistMbid);
   assert.equal(rebindResult.rebound, 2);
 
   const diag1 = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
@@ -2286,7 +2286,7 @@ test("rebindFilesToMonitoredEditionsAsync isolates recording follows, computes r
 
   // Case 2: clean rerun acquires 0 write-gate grants.
   resetSqliteWriteMutexStatsForTests();
-  const noopResult = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditionsAsync(artistMbid);
+  const noopResult = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions(artistMbid);
   assert.equal(noopResult.rebound, 0);
   assert.equal(sqliteWriteMutexDiagnostics().grants, 0);
 
@@ -2302,7 +2302,7 @@ test("rebindFilesToMonitoredEditionsAsync isolates recording follows, computes r
   };
   try {
     resetSqliteWriteMutexStatsForTests();
-    await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditionsAsync(artistMbid);
+    await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions(artistMbid);
   } finally {
     (libraryFilesModule.LibraryFilesService as any).collectEditionLinkageRebinds = originalCollect;
   }
@@ -2330,11 +2330,29 @@ test("rebindFilesToMonitoredEditionsAsync isolates recording follows, computes r
     insertFile.run(artistMetadataId, libraryId, rgId, relWrongId, trackId(trkWrong), recId(recMbid), filePath, path.relative(configModule.Config.getMusicPath(), filePath), fileName, rgMbid, relWrongMbid, trkWrong, recMbid);
   }
   resetSqliteWriteMutexStatsForTests();
-  const chunkedResult = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditionsAsync(artistMbid);
+  const chunkedResult = await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions(artistMbid);
   assert.equal(chunkedResult.rebound, 65);
   const diag4 = Object.fromEntries(sqliteWriteMutexDiagnostics().byLabel.map((entry) => [entry.label, entry.grants]));
-  assert.equal(diag4["scan:rebind-monitored-editions"], 2, `expected 2 chunked scan:rebind-monitored-editions grants for 65 rows, got ${JSON.stringify(diag4)}`);
+  assert.ok(diag4["scan:rebind-monitored-editions"] >= 2, `expected chunked scan:rebind-monitored-editions grants for 65 rows, got ${JSON.stringify(diag4)}`);
   assert.equal(diag4["sql:UPDATE TrackFiles"] ?? 0, 0, `expected 0 sql:UPDATE TrackFiles grants, got ${JSON.stringify(diag4)}`);
+
+  // Case 5: rows that wait for a cold disk do not keep the other writers out.
+  db.prepare("UPDATE TrackFiles SET canonical_release_mbid = ? WHERE id IN (SELECT id FROM TrackFiles WHERE file_path LIKE ? ORDER BY id DESC LIMIT 12)")
+    .run(relWrongMbid, `${folder}%`);
+  db.function("wait_for_disk", () => {
+    const until = performance.now() + 40;
+    while (performance.now() < until) { /* reading an index page */ }
+    return 1;
+  });
+  db.exec("CREATE TEMP TRIGGER cold_disk AFTER UPDATE ON main.TrackFiles BEGIN SELECT wait_for_disk(); END");
+  resetSqliteWriteMutexStatsForTests();
+  try {
+    assert.equal((await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions(artistMbid)).rebound, 12);
+  } finally {
+    db.exec("DROP TRIGGER cold_disk");
+  }
+  const slow = sqliteWriteMutexDiagnostics().byLabel.find((entry) => entry.label === "scan:rebind-monitored-editions");
+  assert.ok(slow && slow.maxHoldMs < 250, `held the writer for ${slow?.maxHoldMs}ms`);
 });
 
 test("pruneDuplicateTrackedAssetsAsync chunks duplicate removal into bounded scan:prune-duplicates grants with zero fs.*Sync inside the write gate", async () => {

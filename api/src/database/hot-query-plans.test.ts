@@ -1031,8 +1031,16 @@ test("artist statistics scopes library_state to the artist and probes videoRows 
   assert.ok(videoSql, "expected artist statistics videoRows query");
   const videoPlan = explain(videoSql).join("\n");
   assert.match(videoPlan, /USING COVERING INDEX idx_track_files_videos\b/, `expected covering index idx_track_files_videos:\n${videoPlan}\n${videoSql}`);
-  assert.match(videoPlan, /USING COVERING INDEX idx_track_files_canonical_recording_type\b/, `expected covering index idx_track_files_canonical_recording_type:\n${videoPlan}\n${videoSql}`);
-  assert.deepEqual(tableHeapReads("TrackFiles", videoSql), [], `expected zero TrackFiles heap reads in videoRows:\n${videoPlan}\n${videoSql}`);
+  assert.equal(
+    videoPlan.match(/SEARCH Recordings USING COVERING INDEX/g)?.length, 2,
+    `the videos of an artist without files must not be read one by one:\n${videoPlan}\n${videoSql}`,
+  );
+
+  const trackSql = [...statements].find((sql) => /AS downloaded_tracks/.test(sql));
+  assert.ok(trackSql, "expected the query that counts the tracks of monitored albums");
+  const trackPlan = explain(trackSql).join("\n");
+  assert.match(trackPlan, /USING COVERING INDEX idx_track_library_edition\b/, `expected the compact track index:\n${trackPlan}`);
+  assert.deepEqual(tableHeapReads("TrackFiles", trackSql), [], `expected zero TrackFiles heap reads:\n${trackPlan}`);
 });
 
 test("listTracks and getTrackDetail downloaded and slot probes use covering index idx_track_files_audio_completion with zero TrackFiles heap reads", async () => {

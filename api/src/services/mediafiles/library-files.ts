@@ -3607,23 +3607,6 @@ export class LibraryFilesService {
     }>;
   }
 
-  /**
-   * Restore an already-imported file's edition from the release MBID in its
-   * path. Scan used to re-resolve those files onto the selected or uniquely
-   * monitored sibling that carried the same recording, which made a later
-   * rename move correctly linked audio onto a different edition. This no
-   * longer consults LibraryEditions or provider identity for that purpose.
-   * Track identity may still be corrected within the path's edition from the
-   * filename. Files whose path does not name an edition are left alone.
-   */
-  static rebindFilesToMonitoredEditions(artistId: string): { rebound: number } {
-    return this.restoreEditionLinkageFromPath(artistId);
-  }
-
-  static rebindFilesToMonitoredEditionsAsync(artistId: string): Promise<{ rebound: number }> {
-    return this.restoreEditionLinkageFromPathAsync(artistId);
-  }
-
   private static hasPendingRecordingFollows(artistMetadataId: number): boolean {
     return Boolean(db.prepare(`
       SELECT 1
@@ -3739,88 +3722,16 @@ export class LibraryFilesService {
     return updates;
   }
 
-  private static readonly EDITION_REBIND_CHUNK_SIZE = 50;
-
-  private static runEditionLinkageRebindUpdates(
-    updates: ReadonlyArray<{
-      fileId: number;
-      albumEditionId: number;
-      trackId: number;
-      recordingId: number | null;
-      releaseMbid: string;
-      trackMbid: string;
-      recordingMbid: string;
-      releaseGroupMbid: string | null;
-    }>,
-  ): number {
-    if (updates.length === 0) return 0;
-    const update = db.prepare(`
-      UPDATE TrackFiles
-      SET album_edition_id = ?,
-          track_id = ?,
-          recording_id = ?,
-          canonical_release_mbid = ?,
-          canonical_track_mbid = ?,
-          canonical_recording_mbid = COALESCE(?, canonical_recording_mbid),
-          canonical_release_group_mbid = COALESCE(?, canonical_release_group_mbid)
-      WHERE id = ?
-    `);
-    for (const item of updates) {
-      update.run(
-        item.albumEditionId,
-        item.trackId,
-        item.recordingId,
-        item.releaseMbid,
-        item.trackMbid,
-        item.recordingMbid,
-        item.releaseGroupMbid,
-        item.fileId,
-      );
-    }
-    return updates.length;
-  }
-
-  private static applyEditionLinkageRebinds(
-    artistId: string,
-    artistMetadataId: number,
-    plannedUpdates: ReadonlyArray<{
-      fileId: number;
-      albumEditionId: number;
-      trackId: number;
-      recordingId: number | null;
-      releaseMbid: string;
-      trackMbid: string;
-      recordingMbid: string;
-      releaseGroupMbid: string | null;
-    }>,
-    runFollow: boolean,
-  ): { rebound: number } {
-    const rebound = db.transaction(() => {
-      let updates = plannedUpdates;
-      if (runFollow) {
-        followTrackRecordings(db, "file.artist_metadata_id", artistMetadataId);
-        // Recompute after followTrackRecordings updates canonical_recording_mbid
-        // so path restoration reads the new recording atomically in the same tx.
-        updates = this.collectEditionLinkageRebinds(artistMetadataId);
-      }
-      return this.runEditionLinkageRebindUpdates(updates);
-    })() as number;
-    if (rebound > 0) {
-      console.log(`[TrackFiles] Restored ${rebound} file(s) onto the edition named in their path for artist ${artistId}`);
-    }
-    return { rebound };
-  }
-
-  static restoreEditionLinkageFromPath(artistId: string): { rebound: number } {
-    const artistMetadataId = resolveArtistMetadataId(artistId);
-    if (artistMetadataId == null) return { rebound: 0 };
-    const runFollow = this.hasPendingRecordingFollows(artistMetadataId);
-    const updates = runFollow ? [] : this.collectEditionLinkageRebinds(artistMetadataId);
-    if (!runFollow && updates.length === 0) return { rebound: 0 };
-    return this.applyEditionLinkageRebinds(artistId, artistMetadataId, updates, runFollow);
-  }
-
-  static async restoreEditionLinkageFromPathAsync(artistId: string): Promise<{ rebound: number }> {
+  /**
+   * Restore an already-imported file's edition from the release MBID in its
+   * path. Scan used to re-resolve those files onto the selected or uniquely
+   * monitored sibling that carried the same recording, which made a later
+   * rename move correctly linked audio onto a different edition. This no
+   * longer consults LibraryEditions or provider identity for that purpose.
+   * Track identity may still be corrected within the path's edition from the
+   * filename. Files whose path does not name an edition are left alone.
+   */
+  static async rebindFilesToMonitoredEditions(artistId: string): Promise<{ rebound: number }> {
     const artistMetadataId = resolveArtistMetadataId(artistId);
     if (artistMetadataId == null) return { rebound: 0 };
     if (this.hasPendingRecordingFollows(artistMetadataId)) {
@@ -3832,20 +3743,30 @@ export class LibraryFilesService {
     }
     const updates = this.collectEditionLinkageRebinds(artistMetadataId);
     if (updates.length === 0) return { rebound: 0 };
-    let rebound = 0;
-    for (let index = 0; index < updates.length; index += this.EDITION_REBIND_CHUNK_SIZE) {
-      const chunk = updates.slice(index, index + this.EDITION_REBIND_CHUNK_SIZE);
-      rebound += await withSqliteWriteGate(
-        () => db.transaction(() => this.runEditionLinkageRebindUpdates(chunk))(),
-        "scan:rebind-monitored-editions",
+    const update = db.prepare(`
+      UPDATE TrackFiles
+      SET album_edition_id = ?,
+          track_id = ?,
+          recording_id = ?,
+          canonical_release_mbid = ?,
+          canonical_track_mbid = ?,
+          canonical_recording_mbid = COALESCE(?, canonical_recording_mbid),
+          canonical_release_group_mbid = COALESCE(?, canonical_release_group_mbid)
+      WHERE id = ?
+    `);
+    const rebound = await runGatedChunkedWrite(updates, (item) => {
+      update.run(
+        item.albumEditionId,
+        item.trackId,
+        item.recordingId,
+        item.releaseMbid,
+        item.trackMbid,
+        item.recordingMbid,
+        item.releaseGroupMbid,
+        item.fileId,
       );
-      if (index + this.EDITION_REBIND_CHUNK_SIZE < updates.length) {
-        await yieldToEventLoop();
-      }
-    }
-    if (rebound > 0) {
-      console.log(`[TrackFiles] Restored ${rebound} file(s) onto the edition named in their path for artist ${artistId}`);
-    }
+    }, 50, "scan:rebind-monitored-editions");
+    console.log(`[TrackFiles] Restored ${rebound} file(s) onto the edition named in their path for artist ${artistId}`);
     return { rebound };
   }
 
