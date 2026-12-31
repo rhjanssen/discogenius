@@ -9,6 +9,7 @@ import { ensureEditionBarcodeIndex } from "../../database/schema/edition-barcode
 import { prepareActiveSchemaEnv, closeActiveSchemaDb } from "../../test-support/active-schema-fixture.js";
 const { tempDir: activeTempDir } = prepareActiveSchemaEnv("acquisition-active");
 const { ProviderReleaseIngestionService } = await import("./provider-release-ingestion-service.js");
+const { PROVIDER_TRACK_MATCHER_VERSION } = await import("../music/provider-track-matcher.js");
 const activeDbModule = await import("../../database.js");
 const { createBaselineSchemaV41 } = activeDbModule;
 after(() => closeActiveSchemaDb(activeDbModule, activeTempDir));
@@ -1542,6 +1543,82 @@ test("the barcode says which edition a remix single is, whatever the titles say"
   });
 });
 
+test("a code that belongs to the next track does not beat the track the provider names", () => {
+  withDb((db) => {
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-l', 'The Prodigy');
+      INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid) VALUES (1, 'group-l', 1, 'Their Law', 'artist-l');
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
+      VALUES (1, 'release-l', 1, 'Their Law', 'group-l', 'artist-l');
+      INSERT INTO Recordings (id, mbid, title, length_ms, isrcs) VALUES
+        (1, 'rec-l1', 'Serial Thrilla (live)', 315000, '["GBBKS0500209"]'),
+        (2, 'rec-l2', 'Firestarter (live)', 321000, '[]'),
+        (3, 'rec-l3', 'やっつけろ!', 207000, '["JPAB00000001"]');
+      INSERT INTO Tracks (id, mbid, album_edition_id, recording_id, medium_position, position, title, length_ms, release_mbid, recording_mbid) VALUES
+        (1, 'trk-l1', 1, 1, 1, 1, 'Serial Thrilla (live)', 315000, 'release-l', 'rec-l1'),
+        (2, 'trk-l2', 1, 2, 1, 2, 'Firestarter (live)', 321000, 'release-l', 'rec-l2'),
+        (3, 'trk-l3', 1, 3, 1, 3, 'やっつけろ!', 207000, 'release-l', 'rec-l3');
+    `);
+    new ProviderReleaseIngestionService(db).ingest({
+      canonicalReleaseId: 1,
+      matcherVersion: PROVIDER_TRACK_MATCHER_VERSION,
+      release: { provider: "apple-music", entityType: "release", providerId: "rel-l", title: "Their Law", availability: "available" },
+      members: [
+        trackMember({ providerId: "p-serial", title: "Serial Thrilla (Live)", isrc: "GBBKS0500208", durationMs: 315000, mediumPosition: 1, position: 1 }),
+        trackMember({ providerId: "p-fire", title: "Firestarter (Live)", isrc: "GBBKS0500209", durationMs: 321000, mediumPosition: 1, position: 2 }),
+        trackMember({ providerId: "p-yatt", title: "Yattsukero!", isrc: "JPAB00000001", durationMs: 210000, mediumPosition: 1, position: 3 }),
+      ],
+    });
+    const matches = db.prepare(`
+      SELECT item.provider_id, track.title FROM ProviderTrackMatches match
+      JOIN ProviderItems item ON item.id = match.provider_track_item_id
+      JOIN Tracks track ON track.id = match.track_id
+      WHERE match.match_state = 'accepted' ORDER BY track.position
+    `).raw().all();
+    assert.deepEqual(matches, [
+      ["p-serial", "Serial Thrilla (live)"],
+      ["p-fire", "Firestarter (live)"],
+      ["p-yatt", "やっつけろ!"],
+    ]);
+  });
+});
+
+test("the same barcode in another order: titles without their version are told apart by length", () => {
+  withDb((db) => {
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-k', 'Tiësto');
+      INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid) VALUES (1, 'group-k', 1, 'Kaleidoscope', 'artist-k');
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid, barcode)
+      VALUES (1, 'release-k', 1, 'Kaleidoscope Extended Versions', 'group-k', 'artist-k', '0617465235054');
+      INSERT INTO Recordings (id, mbid, title, length_ms) VALUES
+        (1, 'rec-k1', 'LA Ride (extended version)', 364000), (2, 'rec-k2', 'Century (extended version)', 373000),
+        (3, 'rec-k3', 'Escape Me (extended version)', 420000), (4, 'rec-k4', 'Escape Me (dub)', 372000);
+      INSERT INTO Tracks (id, mbid, album_edition_id, recording_id, medium_position, position, title, length_ms, release_mbid, recording_mbid)
+      SELECT id, 'trk-k' || id, 1, id, 1, id, title, length_ms, 'release-k', mbid FROM Recordings;
+    `);
+    ensureEditionBarcodeIndex(db);
+    const ingest = (upc: string) => {
+      new ProviderReleaseIngestionService(db).ingest({
+        canonicalReleaseId: 1,
+        matcherVersion: PROVIDER_TRACK_MATCHER_VERSION,
+        release: { provider: "tidal", entityType: "release", providerId: `rel-${upc}`, title: "Kaleidoscope", upc, availability: "available" },
+        members: [["Century", 373], ["Escape Me", 372], ["LA Ride", 364], ["Escape Me", 420]].map(([title, seconds], index) =>
+          trackMember({ providerId: `${upc}-${index}`, title: String(title), durationMs: Number(seconds) * 1000, mediumPosition: 1, position: index + 1 })),
+      });
+      return db.prepare(`
+        SELECT track.title FROM ProviderTrackMatches match
+        JOIN ProviderItems item ON item.id = match.provider_track_item_id
+        JOIN Tracks track ON track.id = match.track_id
+        WHERE match.match_state = 'accepted' AND item.provider_id LIKE ? ORDER BY item.provider_id
+      `).pluck().all(`${upc}-%`);
+    };
+    assert.deepEqual(ingest("617465235054"), [
+      "Century (extended version)", "Escape Me (dub)", "LA Ride (extended version)", "Escape Me (extended version)",
+    ]);
+    assert.deepEqual(ingest("5099902765853"), [], "another product with these titles is the ordinary album");
+  });
+});
+
 test("prepareIngest is read-only and skips unchanged re-ingestion matches while commitIngestMatch matches ingest parity", () => {
   withDb((db) => {
     db.exec(`
@@ -1556,7 +1633,7 @@ test("prepareIngest is read-only and skips unchanged re-ingestion matches while 
     const service = new ProviderReleaseIngestionService(db);
     const input = {
       canonicalReleaseId: 1,
-      matcherVersion: 6,
+      matcherVersion: PROVIDER_TRACK_MATCHER_VERSION,
       release: { provider: "tidal", entityType: "release" as const, providerId: "rel-p", title: "Wild World", availability: "available" as const },
       members: [trackMember({ providerId: "song-p1", title: "Good Grief", isrc: "GBUM71602700", durationMs: 206000, mediumPosition: 1, position: 1 })],
     };

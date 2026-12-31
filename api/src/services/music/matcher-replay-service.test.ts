@@ -372,6 +372,46 @@ test("a version-only replay bumps the plan hash without rebuilding it", async ()
   assert.notEqual(rebuilt.computed_at, before.computed_at);
 });
 
+test("a replay renews the plan of another edition that takes its songs from the release", async () => {
+  seedRelease({
+    editionId: 2991,
+    releaseItemId: 29910,
+    tracks: [
+      { trackId: 29911, title: "Shared", position: 1, itemId: 291911, providerTrackId: "shared" },
+      { trackId: 29912, title: "Gone", position: 2, itemId: 291912, providerTrackId: "gone" },
+    ],
+  });
+  db.exec(`
+    INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid)
+    SELECT 2990, 'edition-2990', release_group_id, 'Best of', release_group_mbid, artist_mbid FROM AlbumEditions WHERE id = 2991;
+    INSERT INTO Tracks (id, mbid, album_edition_id, recording_id, medium_position, position, title, length_ms, release_mbid, recording_mbid)
+    VALUES (29901, 'track-29901', 2990, 29911, 1, 1, 'Shared', 180000, 'edition-2990', 'rec-29911');
+    INSERT INTO ProviderItemAudioVariants (provider_item_id, variant_key, quality_class, availability)
+    VALUES (291911, 'lossless', 'lossless', 'available');
+    INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, reason, curation_version)
+    SELECT id, 2990, 'auto', 'fixture', 1 FROM Libraries WHERE name = 'Stereo';
+  `);
+  const { AcquisitionPlanningService, ACQUISITION_PLANNER_VERSION, getAcquisitionProviderPriority } = await import("./acquisition-planning-service.js");
+  const libraryId = db.prepare("SELECT id FROM Libraries WHERE name = 'Stereo'").pluck().get() as number;
+  assert.ok(new AcquisitionPlanningService(db).compute({
+    libraryId, editionId: 2990, providerPriority: getAcquisitionProviderPriority(), plannerVersion: ACQUISITION_PLANNER_VERSION,
+  }));
+  db.exec(`
+    UPDATE ProviderItems SET title = 'Something else', duration_ms = 400000 WHERE id = 291912;
+    UPDATE ProviderEditionMembers SET contextual_title = 'Something else', contextual_duration_ms = 400000 WHERE id = 29912;
+  `);
+
+  await replayReleases(staleReleaseIds());
+
+  assert.deepEqual(db.prepare(`
+    SELECT plan.state, item.provider_id FROM AcquisitionPlans plan
+    JOIN AcquisitionPlanTracks planned ON planned.plan_id = plan.id
+    JOIN ProviderTrackMatches match ON match.id = planned.provider_track_match_id
+    JOIN ProviderItems item ON item.id = match.provider_track_item_id
+    WHERE plan.edition_id = 2990
+  `).all(), [{ state: "current", provider_id: "shared" }]);
+});
+
 test("artist rematch defers an in-use release and commits its neighbour", async () => {
   seedRelease({
     editionId: 90,

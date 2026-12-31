@@ -1119,16 +1119,10 @@ test("recordUnavailableAppleTrack does not stick unavailable on the first ripper
     ON CONFLICT(provider, entity_type, provider_id) DO UPDATE SET availability = 'available'
   `).run(testTrackId);
 
-  let staleCalled = false;
   await recordUnavailableAppleTrack(testTrackId, "Failed to dl aac-lc: Unavailable", {
     database: db,
-    markStale: () => {
-      staleCalled = true;
-      return "rev-1";
-    },
   });
 
-  assert.equal(staleCalled, false);
   const row = db.prepare(`
     SELECT availability, availability_reason FROM ProviderItems
     WHERE provider = 'apple-music' AND entity_type = 'track' AND provider_id = ?

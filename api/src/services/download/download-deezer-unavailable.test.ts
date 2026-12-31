@@ -21,7 +21,6 @@ const { downloadBackendRegistry } = await import("./download-backend.js");
 const { ProviderUnavailableError } = await import("./provider-unavailable-error.js");
 const { StreamripDeezerBackend, classifyStreamripOutput } = await import("../providers/deezer/streamrip-backend.js");
 const { saveDeezerCredentials } = await import("../providers/deezer/deezer-auth.js");
-const { getPendingAcquisitionPlanningRevision } = await import("../music/acquisition-planning-control.js");
 
 test.after(() => {
   databaseModule.closeDatabase();
@@ -40,7 +39,6 @@ test("a delisted Deezer album is tried once per job and marked unavailable after
     runs += 1;
     return { exitCode: 1, outputTail, classifiedErrors: classifyStreamripOutput(outputTail), producedFiles: [] };
   }));
-  assert.equal(getPendingAcquisitionPlanningRevision(), null);
 
   const processor = new DownloadProcessor() as any;
   const run = (commandId: number) => processor.downloadItem(commandId, "113031", "album", {
@@ -66,14 +64,12 @@ test("a delisted Deezer album is tried once per job and marked unavailable after
     WHERE provider = 'deezer' AND entity_type = 'release' AND provider_id = '113031'
   `).get() as { availability: string }).availability;
   assert.equal(availability(), "available");
-  assert.equal(getPendingAcquisitionPlanningRevision(), null);
 
   await assert.rejects(run(93002), (error: unknown) => error instanceof ProviderUnavailableError);
   assert.equal(availability(), "available");
   await assert.rejects(run(93003), (error: unknown) => error instanceof ProviderUnavailableError);
   assert.equal(runs, 3, "each job tries the delisted album once");
   assert.equal(availability(), "unavailable");
-  assert.notEqual(getPendingAcquisitionPlanningRevision(), null, "the next missing pass replans instead of requeueing this offer");
 });
 
 test("an album that Deezer has as MP3 only stays available, in that quality", async () => {

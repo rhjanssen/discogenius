@@ -36,7 +36,6 @@ export { isAppleTruncatedSegmentError, APPLE_TRUNCATED_SEGMENT_PATTERN };
 import { assessOfferDownloadFailure, type StreamProbeResult } from "../../download/offer-availability.js";
 import { ProviderUnavailableError } from "../../download/provider-unavailable-error.js";
 import { db } from "../../../database.js";
-import { markAcquisitionPlanningStale } from "../../music/acquisition-planning-control.js";
 import { appleMusicQualityMapping } from "./apple-music-quality.js";
 import { getAppleAlbumTracks, getAppleTrack } from "./apple-music-catalog.js";
 
@@ -159,21 +158,19 @@ export async function recordUnavailableAppleTrack(
   reason: string,
   deps: {
     database?: import("better-sqlite3").Database;
-    markStale?: () => string;
     probe?: () => Promise<StreamProbeResult>;
   } = {},
 ): Promise<void> {
   try {
     const database = deps.database ?? (db as import("better-sqlite3").Database | undefined);
     if (!database) return;
-    const result = await assessOfferDownloadFailure(database, {
+    await assessOfferDownloadFailure(database, {
       provider: "apple-music",
       entityType: "track",
       providerId: providerTrackId,
       error: new Error(reason),
       probe: deps.probe,
     });
-    if (result.markedUnavailable) (deps.markStale ?? markAcquisitionPlanningStale)();
   } catch (error) {
     console.warn(`[APPLE-MUSIC] Failed to record track ${providerTrackId} download failure:`, error);
   }

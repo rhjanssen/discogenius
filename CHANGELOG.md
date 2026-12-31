@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.72.4] - 2026-12-31
+
+### Changed
+- A release with the same barcode as the edition is matched by length when the service leaves "(extended version)",
+  "(live)" or "(demo)" out of its titles or lists the songs in another order. On one in seven releases of a large library
+  that adds 319 songs.
+
+### Fixed
+- One song that a service no longer had made the next search for missing music curate every artist again: hours on a large
+  library, and because downloads went on meanwhile, it never ended. Only the artists whose albums took that song or album
+  from that service are curated now.
+- Some songs were linked to the song next to them: "Watch Her Ride" on Crown of Creation, all bonus tracks of Big Music
+  one place off. MusicBrainz has recording codes (ISRC) under the wrong song, and a code always won. It no longer does when
+  the title and the length say otherwise, or when the album has a track with exactly that title. Links are checked again
+  once in the background after the update, and files with another song are replaced.
+- When links to a service were checked again, the download plan of an album that takes songs from another album's source
+  stayed outdated until its artist was curated: about 1,000 of 23,851 plans of a large library. It is renewed right away.
+
 ## [2.72.3] - 2026-12-31
 
 ### Fixed

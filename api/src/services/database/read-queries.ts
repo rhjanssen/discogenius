@@ -5,7 +5,7 @@ import { listMissingEditions } from "../music/missing-editions-service.js";
 import { readLibraryStats } from "../music/library-stats-reader.js";
 import { AlbumQueryService } from "../music/album-query-service.js";
 import { ArtistQueryService } from "../music/artist-query-service.js";
-import { readStaleReleases } from "../music/matcher-replay-service.js";
+import { prepareReplay, readStaleReleases } from "../music/matcher-replay-service.js";
 import { getTrackDetail, getTrackFiles, readTracks, selectTrackPage } from "../music/track-query-service.js";
 import { getAlbumAssociatedVideos, getVideoDetail, getVideoFiles, listVideos } from "../music/video-query-service.js";
 import { resolveRemoteSearchLocalStatus, runLocalSearch } from "../music/search-query-service.js";
@@ -85,6 +85,7 @@ export const READ_QUERIES = {
     })),
   }),
   staleReleases: readStaleReleases,
+  replay: prepareReplay,
   derivativeMatches: (artistMbid: string) => readDerivativeMatches(db, artistMbid),
   libraryMixes: () => listLibraryMixes(),
   libraryMix: (listId: string) => readLibraryMix(listId),

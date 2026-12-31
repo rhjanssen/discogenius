@@ -24,6 +24,7 @@ const HEAVY_READS: ReadonlySet<ReadName> = new Set([
   "libraryMix",
   "unmatchedArtists",
   "staleReleases",
+  "replay",
   "derivativeMatches",
   "identifiedFiles",
   "editionReleaseGroups",

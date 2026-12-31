@@ -1,18 +1,13 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { yieldToEventLoop } from "../../utils/concurrent.js";
 import { runRead } from "../database/read-workers.js";
-import {
-  ProviderReleaseIngestionService,
-  type StoredReplayPlan,
-} from "../providers/provider-release-ingestion-service.js";
+import { ProviderReleaseIngestionService } from "../providers/provider-release-ingestion-service.js";
 import { PROVIDER_TRACK_MATCHER_VERSION } from "./provider-track-matcher.js";
 import {
   ACQUISITION_PLANNER_VERSION,
   getAcquisitionProviderPriority,
   previewEditionPolicyHashes,
   replanMonitoredEditions,
-  type MonitoredEditionRef,
 } from "./acquisition-planning-service.js";
 import {
   AcquisitionPlanInUseError,
@@ -101,17 +96,6 @@ function acquisitionPlanIdsTouchedByRelease(releaseItemId: number): number[] {
     .map((row) => row.id);
 }
 
-function monitoredEditionsForReplay(releaseItemId: number): MonitoredEditionRef[] {
-  return db.prepare(`
-    SELECT DISTINCT library_edition.library_id AS libraryId,
-      library_edition.edition_id AS editionId
-    FROM LibraryEditions library_edition
-    JOIN ProviderEditionMatches edition_match
-      ON edition_match.edition_id = library_edition.edition_id
-    WHERE edition_match.provider_edition_item_id = ?
-  `).all(releaseItemId) as MonitoredEditionRef[];
-}
-
 function plansAcceptHash(libraryId: number, editionId: number, hashBefore: string): boolean {
   const summary = db.prepare(`
     SELECT
@@ -128,30 +112,38 @@ function plansAcceptHash(libraryId: number, editionId: number, hashBefore: strin
 }
 
 /**
+ * What a replay of this release would write. A library has a hundred thousand
+ * releases and each reads from all over the database, so this runs on a read worker.
+ */
+export function prepareReplay(releaseId: number) {
+  const service = new ProviderReleaseIngestionService(db);
+  const plan = service.prepareStoredReplay(releaseId);
+  if (!plan) return null;
+  if (!service.storedReplayAssignmentsUnchanged(plan)) return { plan, bumpedIds: [], previews: null };
+  const bumpedIds = service.staleAutomaticMatchIds(plan);
+  const providerPriority = getAcquisitionProviderPriority();
+  const previews = service.monitoredEditionsForRelease(releaseId).map((edition) => ({
+    edition,
+    preview: previewEditionPolicyHashes(db, {
+      libraryId: edition.libraryId,
+      editionId: edition.editionId,
+      providerPriority,
+      bumpedTrackMatchIds: new Set(bumpedIds),
+      nextMatcherVersion: plan.matcherVersion,
+    }),
+  }));
+  return { plan, bumpedIds, previews };
+}
+
+/**
  * One release, one transaction. An in-use plan throws before any write so the
  * caller can defer that release without rolling back its neighbours.
  * Unchanged assignments bump `matcher_version` and the plan hash only.
  */
 async function commitReplayRelease(
   service: ProviderReleaseIngestionService,
-  plan: StoredReplayPlan,
+  { plan, bumpedIds, previews }: NonNullable<ReturnType<typeof prepareReplay>>,
 ): Promise<void> {
-  const unchanged = service.storedReplayAssignmentsUnchanged(plan);
-  const bumpedIds = unchanged ? service.staleAutomaticMatchIds(plan) : [];
-  const bumped = new Set(bumpedIds);
-  const providerPriority = unchanged ? getAcquisitionProviderPriority() : [];
-  const previews = unchanged
-    ? monitoredEditionsForReplay(plan.providerEditionItemId).map((edition) => ({
-      edition,
-      preview: previewEditionPolicyHashes(db, {
-        libraryId: edition.libraryId,
-        editionId: edition.editionId,
-        providerPriority,
-        bumpedTrackMatchIds: bumped,
-        nextMatcherVersion: plan.matcherVersion,
-      }),
-    }))
-    : null;
   const fastPathReady = previews != null && previews.every((entry) => entry.preview != null);
 
   await withSqliteWriteGate(() => {
@@ -202,11 +194,10 @@ export async function replayReleases(
   const inUse: number[] = [];
   let replayed = 0;
   for await (const releaseId of releaseIds) {
-    await yieldToEventLoop();
     try {
-      const plan = service.prepareStoredReplay(releaseId);
-      if (!plan) continue;
-      await commitReplayRelease(service, plan);
+      const prepared = await runRead("replay", releaseId);
+      if (!prepared) continue;
+      await commitReplayRelease(service, prepared);
       replayed += 1;
     } catch (error) {
       if (error instanceof AcquisitionPlanInUseError) inUse.push(releaseId);

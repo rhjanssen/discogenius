@@ -16,6 +16,7 @@ import {
 import {
   assignRankedTrackMatches,
   describeTrackMatch,
+  hasOtherSongTitle,
   trackMatchMethodRank,
   TRACK_MATCH_THRESHOLD,
   type MatchProviderTrack,
@@ -31,6 +32,8 @@ import { providerTrackComparableTitle } from "../mediafiles/import-matching-util
 import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
 
 const MIN_AMBIGUITY_MARGIN = 0.1;
+/** A title match with the length or the position to back it. */
+const NAMED_TRACK_SCORE = 0.9;
 
 /** Same digit-strip rules as provider-release-group-matcher (UPC identity). */
 function normalizeBarcodeDigits(value?: string | null): string {
@@ -1322,10 +1325,17 @@ export class ProviderReleaseIngestionService {
 
   /** What a one-track release calls itself, unless its barcode already says that it is this edition. */
   private singleTitle(providerEditionItemId: number, editionId: number): string | null {
-    const release = this.db.prepare("SELECT title, version, upc FROM ProviderItems WHERE id = ?")
-      .get(providerEditionItemId) as { title: string | null; version: string | null; upc: string | null };
-    const barcode = normalizeBarcodeDigits(release.upc);
-    return barcode && this.findEditionIdsByBarcode(barcode).includes(editionId) ? null : providerTrackComparableTitle(release);
+    return this.isSameProduct(providerEditionItemId, editionId)
+      ? null
+      : providerTrackComparableTitle(this.db.prepare("SELECT title, version FROM ProviderItems WHERE id = ?")
+        .get(providerEditionItemId) as { title: string | null; version: string | null });
+  }
+
+  private isSameProduct(providerEditionItemId: number, editionId: number): boolean {
+    const barcode = normalizeBarcodeDigits(
+      this.db.prepare("SELECT upc FROM ProviderItems WHERE id = ?").pluck().get(providerEditionItemId) as string | null,
+    );
+    return barcode !== "" && this.findEditionIdsByBarcode(barcode).includes(editionId);
   }
 
   /**
@@ -1360,8 +1370,9 @@ export class ProviderReleaseIngestionService {
       ...source,
       sourceIndex,
     }));
+    const options = { sameProduct: this.isSameProduct(input.providerEditionItemId, input.editionId) };
     const evidence = audioSources.map(({ member }) =>
-      targets.map((target) => describeTrackMatch(target.target, providerTrack(member, singleTitle))));
+      targets.map((target) => describeTrackMatch(target.target, providerTrack(member, singleTitle), options)));
 
     // Identity exclusivity per provider track: if any target hits via ISRC/MBID
     // (external_id), drop soft edges for that source so Munkres cannot also
@@ -1371,6 +1382,14 @@ export class ProviderReleaseIngestionService {
         (row) => row.method === "external_id" && row.score >= TRACK_MATCH_THRESHOLD,
       );
       if (!hasIdentity) continue;
+      const source = providerTrack(audioSources[sourceIndex].member, singleTitle);
+      if (targets.some(({ target }, index) => evidence[sourceIndex][index].method === "external_id" && hasOtherSongTitle(target, source))) {
+        const byTitle = targets.map(({ target }) => describeTrackMatch(target, { ...source, isrc: null }, options));
+        if (byTitle.some((row) => row.score >= NAMED_TRACK_SCORE)) {
+          evidence[sourceIndex] = byTitle;
+          continue;
+        }
+      }
       for (let targetIndex = 0; targetIndex < evidence[sourceIndex].length; targetIndex += 1) {
         if (evidence[sourceIndex][targetIndex].method !== "external_id") {
           evidence[sourceIndex][targetIndex] = { score: 0, method: "none" };
@@ -1766,8 +1785,9 @@ export class ProviderReleaseIngestionService {
     return this.db.transaction(run)();
   }
 
-  private monitoredEditionsForRelease(providerEditionItemId: number): MonitoredEditionRef[] {
-    return this.db.prepare(`
+  /** Monitored editions whose choice of sources this release can change: linked to it, or with a plan that takes songs from it. */
+  monitoredEditionsForRelease(providerEditionItemId: number): MonitoredEditionRef[] {
+    const linked = this.db.prepare(`
       SELECT DISTINCT library_edition.library_id AS libraryId,
         library_edition.edition_id AS editionId
       FROM LibraryEditions library_edition
@@ -1775,6 +1795,13 @@ export class ProviderReleaseIngestionService {
         ON edition_match.edition_id = library_edition.edition_id
       WHERE edition_match.provider_edition_item_id = ?
     `).all(providerEditionItemId) as MonitoredEditionRef[];
+    const isMonitored = this.db.prepare("SELECT 1 FROM LibraryEditions WHERE library_id = ? AND edition_id = ?");
+    const editions = [
+      ...linked,
+      ...this.dependentPlans(providerEditionItemId).filter((plan) => isMonitored.get(plan.libraryId, plan.editionId)),
+    ];
+    return [...new Map(editions.map(({ libraryId, editionId }) =>
+      [`${libraryId}:${editionId}`, { libraryId, editionId }])).values()];
   }
 
   /**
