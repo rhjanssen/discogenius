@@ -11,6 +11,9 @@
   Wanted 4.2-10.8 s (3.5-29). Refilling the queue was not needed. The song list by popularity still takes 10-14 s at a deep
   position: choosing the page reads 13 blocks, but its 50 songs come from 50 albums all over the disk (about 1,100 blocks).
   The app uses 1.8 GB with six page threads.
+- 2.74.4 is live since 31 December 22:14. Opus files tagged by earlier versions can have a gap in their page numbers (7,237 Opus
+  files in 808 album folders on the morning of 31 December). They are checked and renumbered by hand with Mutagen, not by the app.
+  Unreleased on `agent/next`: an address of Plex, Jellyfin or a notification service without `http://` in front works.
 - 2.74.4: the library totals rest ten times as long as a count takes (a count of 25-85 s started again every
   five minutes while somebody had the library open), and failed animated covers and NFO files are logged with their cause.
   The watchdog stops only the import that hangs (`runWatchdogOnce`, `requeueInterruptedImport`); it used to restart every download,
