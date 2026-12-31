@@ -1,10 +1,10 @@
-import { markAcquisitionPlanningStale } from "../music/acquisition-planning-control.js";
 import { AcquisitionPlanInUseError, isAcquisitionPlanOwnedByCommand } from "../music/acquisition-plan-ownership.js";
 import { resolveImportedCatalogIdentity } from "../mediafiles/downloaded-tracks-import-service.js";
 import { ProviderUnavailableError } from "./provider-unavailable-error.js";
 import { RefreshAlbumService } from "../music/refresh-album-service.js";
 import {
     assessOfferDownloadFailure,
+    curateArtistsUsingOffer,
     storeOfferAvailability,
     clearOfferFailureStateOnSuccess,
     clearOfferFailureStreak,
@@ -3201,7 +3201,7 @@ export class DownloadProcessor {
         await withSqliteWriteGate(() => {
             storeOfferAvailability(db, offer, availability, reason);
             clearOfferFailureStreak(db, offer);
-            markAcquisitionPlanningStale();
+            curateArtistsUsingOffer(db, offer);
         }, 'download:unavailable-resource');
     }
 

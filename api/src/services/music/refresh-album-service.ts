@@ -1,6 +1,6 @@
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
 import { replanMonitoredEditionsAsync } from "./acquisition-planning-service.js";
-import { markAcquisitionPlanningStale } from "./acquisition-planning-control.js";
+import { curateArtistsUsingOffer } from "../download/offer-availability.js";
 import { jsonList, SQL_JSON_LIST } from "../../utils/sql-id-list.js";
 import {
     AcquisitionPlanInUseError,
@@ -938,9 +938,9 @@ export class RefreshAlbumService {
                     const variants = providerAudioVariants(provider.id, [...(track.qualityTags ?? []), track.quality]);
                     if (id && variants.length > 0) catalog.replaceAudioVariants(id, variants, { provider: provider.id });
                 }
+                curateArtistsUsingOffer(db, { provider: provider.id, entityType: "release", providerId: albumId });
             })(), "refresh-album:refused-quality");
         }
-        markAcquisitionPlanningStale();
         return !listsLossless();
     }
 

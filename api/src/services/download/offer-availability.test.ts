@@ -19,7 +19,10 @@ const {
   offerBugsResolvedByImport,
   probeOfferStreamability,
   pruneStaleOfferBugs,
+  rejectDeliveredOffer,
 } = await import("./offer-availability.js");
+const { seedSelectedAcquisitionPlan } = await import("../../test-support/acquisition-plan-fixture.js");
+const { getPendingAcquisitionPlanningRevision } = await import("../music/acquisition-planning-control.js");
 
 function insertTrack(providerId: string, availability = "available", reason: string | null = null): void {
   db.prepare(`
@@ -289,4 +292,81 @@ test("pruneStaleOfferBugs removes resolved, unmonitored, unavailable, deleted, a
       "download.offer_bug.tidal.video.p-vid-mon",
     ],
   );
+});
+
+/** One followed artist with one monitored album whose plan takes its only track from Apple Music. */
+function seedPlannedAlbum(name: string): void {
+  const id = (sql: string, ...values: unknown[]) => Number(db.prepare(`${sql} RETURNING id`).pluck().get(...values));
+  const libraryId = Number(db.prepare("SELECT id FROM Libraries ORDER BY id LIMIT 1").pluck().get());
+  const artistId = id("INSERT INTO ArtistMetadata (mbid, name) VALUES (?, ?)", `artist-${name}`, name);
+  const libraryArtistId = id("INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy) VALUES (?, ?, 'all')", libraryId, artistId);
+  const albumId = id(
+    "INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title) VALUES (?, ?, ?, ?)",
+    `rg-${name}`, artistId, `artist-${name}`, name,
+  );
+  const editionId = id(
+    "INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_metadata_id, artist_mbid, title) VALUES (?, ?, ?, ?, ?, ?)",
+    `rel-${name}`, albumId, `rg-${name}`, artistId, `artist-${name}`, name,
+  );
+  const recordingId = id("INSERT INTO Recordings (mbid, title) VALUES (?, ?)", `rec-${name}`, name);
+  const trackId = id(
+    "INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title) VALUES (?, ?, ?, ?, ?, 1, 1, ?)",
+    `track-${name}`, editionId, `rel-${name}`, recordingId, `rec-${name}`, name,
+  );
+  id("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)", libraryId, albumId);
+  const libraryEditionId = id(
+    "INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)",
+    libraryId, editionId,
+  );
+  db.prepare("INSERT INTO LibraryEditionScopes (library_edition_id, library_artist_id, scope_type) VALUES (?, ?, 'primary')")
+    .run(libraryEditionId, libraryArtistId);
+  const item = (type: string, providerId: string) =>
+    id("INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability) VALUES ('apple-music', ?, ?, ?, 'available')", type, providerId, name);
+  const albumItemId = item("release", `album-${name}`);
+  const trackItemId = item("track", `song-${name}`);
+  const memberId = id(
+    "INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, position) VALUES (?, ?, 1)",
+    albumItemId, trackItemId,
+  );
+  const variantId = id(
+    "INSERT INTO ProviderItemAudioVariants (provider_item_id, variant_key, quality_class, availability) VALUES (?, 'lossless', 'lossless', 'available')",
+    trackItemId,
+  );
+  const editionMatchId = id(
+    `INSERT INTO ProviderEditionMatches (provider_edition_item_id, edition_id, match_state, decision_source, relation, confidence, method, matcher_version)
+     VALUES (?, ?, 'accepted', 'automatic', 'exact', 1, 'test', 1)`,
+    albumItemId, editionId,
+  );
+  const trackMatchId = id(
+    `INSERT INTO ProviderTrackMatches (provider_track_item_id, provider_edition_member_id, provider_edition_match_id, track_id, recording_id,
+       match_state, decision_source, confidence, method, matcher_version)
+     VALUES (?, ?, ?, ?, ?, 'accepted', 'automatic', 1, 'test', 1)`,
+    trackItemId, memberId, editionMatchId, trackId, recordingId,
+  );
+  const plan = seedSelectedAcquisitionPlan(db, { libraryEditionId, provider: "apple-music", coverage: 1, targetTrackCount: 1 });
+  const sourceId = id(
+    "INSERT INTO AcquisitionPlanSources (plan_id, provider_edition_match_id, role, sort_order) VALUES (?, ?, 'primary', 0)",
+    plan.id, editionMatchId,
+  );
+  db.prepare(`
+    INSERT INTO AcquisitionPlanTracks (plan_id, track_id, source_id, provider_track_match_id, provider_audio_variant_id)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(plan.id, trackId, sourceId, trackMatchId, variantId);
+}
+
+test("a source that is gone gives a new choice to the artists who used it, not to the whole library", async () => {
+  seedPlannedAlbum("Bastille");
+  seedPlannedAlbum("Bakermat");
+  const curated = () => db.prepare("SELECT ref_id FROM commands WHERE name = 'CurateArtist' AND status = 'queued' ORDER BY id").pluck().all();
+
+  await rejectDeliveredOffer(db, { provider: "apple-music", entityType: "track", providerId: "song-Bastille" }, "other music");
+  assert.deepEqual(curated(), ["artist-Bastille"]);
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await assessOfferDownloadFailure(db, {
+      provider: "apple-music", entityType: "album", providerId: "album-Bakermat", error: new Error("Failed to get album response."),
+    });
+  }
+  assert.deepEqual(curated(), ["artist-Bastille", "artist-Bakermat"]);
+  assert.equal(getPendingAcquisitionPlanningRevision(), null, "a source that is gone must not repeat the curation of every artist");
 });

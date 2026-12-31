@@ -2,8 +2,11 @@ import type Database from "better-sqlite3";
 import { withSqliteWriteGate } from "../../database.js";
 import { readIntEnv } from "../../utils/env.js";
 import { SQL_JSON_LIST, jsonList } from "../../utils/sql-id-list.js";
+import { CommandNames } from "../commands/command-names.js";
+import { CommandQueueManager } from "../commands/command-queue-manager.js";
+import { CommandPriority, CommandTrigger } from "../commands/command-trigger.js";
 import { presentFailure } from "../commands/failure-presentation.js";
-import { markAcquisitionPlanningStale } from "../music/acquisition-planning-control.js";
+import { buildCurateArtistCommand } from "../music/artist-workflow.js";
 import { getYouTubeMusicCredentialState } from "../providers/youtube-music/youtube-music-auth.js";
 
 export const REPEATED_OFFER_FAILURE_THRESHOLD = readIntEnv(
@@ -307,6 +310,48 @@ export async function probeOfferStreamability(target: OfferFailureTarget): Promi
   }
 }
 
+/**
+ * Give the artists whose plans take this offer a new choice. Only they are
+ * curated: one track that a service dropped says nothing about the other plans.
+ */
+export function curateArtistsUsingOffer(database: Database.Database, offer: OfferFailureTarget): void {
+  const entityType = normalizeOfferEntityType(offer.entityType);
+  if (entityType === "video") return;
+  const editions = entityType === "track"
+    ? `SELECT plan.library_id, plan.edition_id
+       FROM ProviderItems item
+       JOIN ProviderTrackMatches match ON match.provider_track_item_id = item.id
+       JOIN AcquisitionPlanTracks planned ON planned.provider_track_match_id = match.id
+       JOIN AcquisitionPlans plan ON plan.id = planned.plan_id`
+    : `SELECT plan.library_id, plan.edition_id
+       FROM ProviderItems item
+       JOIN ProviderEditionMatches match ON match.provider_edition_item_id = item.id
+       JOIN AcquisitionPlans plan ON plan.edition_id = match.edition_id
+       JOIN AcquisitionPlanSources source ON source.plan_id = plan.id AND source.provider_edition_match_id = match.id`;
+  const artists = database.prepare(`
+    SELECT DISTINCT artist.mbid, artist.name
+    FROM (${editions} WHERE item.provider = ? AND item.entity_type = ? AND item.provider_id = ?) planned
+    JOIN LibraryEditions monitored
+      ON monitored.library_id = planned.library_id AND monitored.edition_id = planned.edition_id
+    JOIN LibraryEditionScopes scope ON scope.library_edition_id = monitored.id
+    JOIN LibraryArtists library_artist ON library_artist.id = scope.library_artist_id
+    JOIN ArtistMetadata artist ON artist.id = library_artist.artist_metadata_id
+  `).all(
+    String(offer.provider || "").trim().toLowerCase(),
+    entityType,
+    String(offer.providerId || "").trim(),
+  ) as Array<{ mbid: string; name: string }>;
+  for (const artist of artists) {
+    CommandQueueManager.push(
+      CommandNames.CurateArtist,
+      buildCurateArtistCommand({ artistId: artist.mbid, artistName: artist.name, workflow: "curation" }),
+      artist.mbid,
+      CommandPriority.Normal,
+      CommandTrigger.Unspecified,
+    );
+  }
+}
+
 /** Remember what a service said of an offer, also of a playlist track that no artist refresh has stored yet. */
 export function storeOfferAvailability(
   database: Database.Database,
@@ -331,6 +376,7 @@ export function storeOfferAvailability(
 
 function markOfferUnavailable(database: Database.Database, offer: OfferFailureTarget, detail: string): void {
   storeOfferAvailability(database, offer, "unavailable", `${CONFIRMED_UNAVAILABLE_PREFIX}${detail}`);
+  curateArtistsUsingOffer(database, offer);
 }
 
 /** The service delivered other audio than it lists, so another source has to supply the track. */
@@ -340,7 +386,6 @@ export async function rejectDeliveredOffer(
   detail: string,
 ): Promise<void> {
   await withSqliteWriteGate(() => markOfferUnavailable(database, offer, detail), "import:offer-other-music");
-  markAcquisitionPlanningStale();
 }
 
 function commitOfferFailureProbe(
@@ -424,14 +469,10 @@ export async function assessOfferDownloadFailure(
   } catch {
     verdict = "inconclusive";
   }
-  const committed = await withSqliteWriteGate(
+  return withSqliteWriteGate(
     () => commitOfferFailureProbe(database, input, counted, verdict),
     "download:offer-failure-commit",
   );
-  if (committed.markedUnavailable) {
-    markAcquisitionPlanningStale();
-  }
-  return committed;
 }
 
 const OFFER_BUG_RANGE_END = "download.offer_bug/";

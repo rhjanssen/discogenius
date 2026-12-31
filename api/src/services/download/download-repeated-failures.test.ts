@@ -37,15 +37,6 @@ const {
 const { DownloadMissingService } = await import("../music/download-missing-service.js");
 const { resolvePreferredVideoOffer } = await import("../music/video-offer-resolver.js");
 const { listRankedVideoOffers } = await import("./download-offer-fallback.js");
-const {
-  clearAcquisitionPlanningRevision,
-  getPendingAcquisitionPlanningRevision,
-} = await import("../music/acquisition-planning-control.js");
-
-function resetPlanningStale(): void {
-  const rev = getPendingAcquisitionPlanningRevision();
-  if (rev) clearAcquisitionPlanningRevision(rev);
-}
 const { presentFailure } = await import("../commands/failure-presentation.js");
 const { providerNeedsReauth, recordProviderAuthOk } = await import("../providers/provider-auth-state.js");
 
@@ -102,7 +93,6 @@ function activeEntry(provider: string, type: "album" | "track" | "video", provid
 }
 
 test("Apple exit-0 'Failed to get album response.' counts as a failure and marks the offer unavailable on the 3rd identical failure", async () => {
-  resetPlanningStale();
   db.prepare(`
     INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
     VALUES ('apple-music', 'release', '1121490551', 'Braver Than We Are', 'available')
@@ -144,7 +134,6 @@ test("Apple exit-0 'Failed to get album response.' counts as a failure and marks
       WHERE provider = 'apple-music' AND entity_type = 'release' AND provider_id = '1121490551'
     `).get() as { availability: string; availability_reason: string | null };
     assert.equal(row.availability, "available");
-    assert.equal(getPendingAcquisitionPlanningRevision(), null);
 
     // 2nd identical failure: still stays available
     await assert.rejects(() => runOnce(96002), /Failed to get album response/);
@@ -153,7 +142,6 @@ test("Apple exit-0 'Failed to get album response.' counts as a failure and marks
       WHERE provider = 'apple-music' AND entity_type = 'release' AND provider_id = '1121490551'
     `).get() as { availability: string; availability_reason: string | null };
     assert.equal(row.availability, "available");
-    assert.equal(getPendingAcquisitionPlanningRevision(), null);
 
     // 3rd identical failure: marked unavailable and planning goes stale
     await assert.rejects(() => runOnce(96003), /Failed to get album response/);
@@ -163,7 +151,6 @@ test("Apple exit-0 'Failed to get album response.' counts as a failure and marks
     `).get() as { availability: string; availability_reason: string | null };
     assert.equal(row.availability, "unavailable");
     assert.match(String(row.availability_reason), /Failed to get album response/);
-    assert.notEqual(getPendingAcquisitionPlanningRevision(), null);
   } finally {
     clearInterval(processor.progressFlushTimer);
     processor.progressBuffer?.clear();
@@ -171,7 +158,6 @@ test("Apple exit-0 'Failed to get album response.' counts as a failure and marks
 });
 
 test("transient network failures do not mark an offer unavailable even after 3 consecutive failures, and success resets a failure streak", async () => {
-  resetPlanningStale();
   db.prepare(`
     INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
     VALUES
@@ -270,7 +256,6 @@ test("transient network failures do not mark an offer unavailable even after 3 c
 
 test("age-restricted YouTube video is marked needs_cookies and skipped until YouTube cookies are configured", async () => {
   clearYouTubeMusicCredentials();
-  resetPlanningStale();
 
   db.prepare(`INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-yt-age', 'King Dark')`).run();
   seedLibraryArtistMonitoring(db, "artist-yt-age");
@@ -336,7 +321,6 @@ test("age-restricted YouTube video is marked needs_cookies and skipped until You
     `).get() as { availability: string; availability_reason: string | null };
     assert.equal(itemRow.availability, "needs_cookies");
     assert.match(String(itemRow.availability_reason), /Sign in to confirm your age/i);
-    assert.notEqual(getPendingAcquisitionPlanningRevision(), null);
 
     // Without cookies configured, DownloadMissing and offer resolvers skip it
     const withoutCookies = await DownloadMissingService.queueMonitoredItems();
@@ -452,7 +436,6 @@ test("a failed bundled music video inside an Apple Music album download does not
 });
 
 test("repeated failure on a fallback provider marks the fallback ProviderItems row unavailable and DownloadMissing skips unavailable videos", async () => {
-  resetPlanningStale();
   db.prepare(`INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-cher', 'Cher')`).run();
   seedLibraryArtistMonitoring(db, "artist-cher");
   const artist = db.prepare(`SELECT id FROM ArtistMetadata WHERE mbid = 'artist-cher'`).get() as { id: number };
