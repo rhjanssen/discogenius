@@ -434,20 +434,22 @@ function loadArtistReleaseGroupDownloadStats(
 
 /** Songs you have of albums that are not monitored, such as those a playlist brought. */
 function addUnmonitoredAlbumFiles(
-    releaseGroupRows: Array<{ mbid: string; wanted?: number | boolean }>,
+    releaseGroupRows: Array<{ id: number; mbid: string; wanted?: number | boolean }>,
     stats: Map<string, AlbumDownloadStats>,
 ): void {
+    const unmonitored = new Map(releaseGroupRows.filter(({ wanted }) => !wanted).map(({ id, mbid }) => [id, mbid]));
     const rows = db.prepare(`
-      SELECT file.canonical_release_group_mbid AS mbid, MAX(edition.track_count) AS total, COUNT(DISTINCT file.recording_id) AS present
+      SELECT file.release_group_id AS id, MAX(edition.track_count) AS total, COUNT(DISTINCT file.recording_id) AS present
       FROM json_each(?) target
-      CROSS JOIN TrackFiles file INDEXED BY idx_track_files_canonical_release_group
-        ON file.canonical_release_group_mbid = target.value
+      CROSS JOIN TrackFiles file INDEXED BY idx_track_files_release_group_id
+        ON file.release_group_id = target.value
       CROSS JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
       CROSS JOIN AlbumEditions edition ON edition.id = file.album_edition_id
       WHERE file.file_class = 'audio' AND file.missing_since IS NULL
-      GROUP BY file.canonical_release_group_mbid
-    `).all(jsonList(releaseGroupRows.filter(({ wanted }) => !wanted).map(({ mbid }) => mbid))) as Array<{ mbid: string; total: number | null; present: number }>;
-    for (const { mbid, total, present } of rows) {
+      GROUP BY file.release_group_id
+    `).all(jsonList([...unmonitored.keys()])) as Array<{ id: number; total: number | null; present: number }>;
+    for (const { id, total, present } of rows) {
+        const mbid = unmonitored.get(id)!;
         const totalTracks = Math.max(Number(total ?? 0), present);
         stats.set(mbid, {
             albumId: mbid,
@@ -533,6 +535,8 @@ export class ArtistQueryService {
             switch (sortParam) {
                 case "popularity":
                     return ` ORDER BY COALESCE(a.popularity, 0) ${sortDir}, a.name ASC, a.id ASC`;
+                case "size":
+                    return ` ORDER BY size_on_disk ${sortDir}, a.name ASC, a.id ASC`;
                 case "scannedAt":
                     return ` ORDER BY (last_scanned IS NULL) ASC, last_scanned ${sortDir}, a.id ASC`;
                 case "addedAt":
@@ -577,7 +581,8 @@ export class ArtistQueryService {
         a.status,
         managed.last_scanned,
         managed.user_date_added,
-        managed.followed AS effective_monitor
+        managed.followed AS effective_monitor,
+        COALESCE((SELECT MAX(size_on_disk) FROM ArtistStatistics WHERE artist_metadata_id = a.id), 0) AS size_on_disk
       FROM managed
       JOIN ArtistMetadata a ON a.id = managed.artist_metadata_id
       ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}

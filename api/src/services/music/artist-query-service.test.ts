@@ -578,6 +578,23 @@ test("artist list and album helper count canonical release groups and tracks", (
   assert.equal(albums.some((album: any) => album.title === "Stale provider Album"), false);
 });
 
+test("the artist list sorts by the space an artist takes, and tells it", () => {
+  seedCanonicalArtistPage();
+  dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-big', 'Zappa')").run();
+  seedLibraryArtistMonitoring(dbModule.db, "artist-big");
+  artistStatisticsModule.ArtistStatisticsService.refresh();
+  dbModule.db.prepare(`
+    INSERT INTO ArtistStatistics (library_id, artist_metadata_id, artist_mbid, size_on_disk)
+    SELECT library_id, artist_metadata_id, 'artist-big', 5000 FROM LibraryArtists
+    WHERE artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE mbid = 'artist-big')
+    ON CONFLICT(library_id, artist_metadata_id) DO UPDATE SET size_on_disk = 5000
+  `).run();
+  const list = (dir: string) => artistQueryModule.ArtistQueryService.listArtists({ limit: 10, offset: 0, sort: "size", dir })
+    .items.map((artist: any) => [artist.name, artist.size_on_disk]);
+  assert.deepEqual(list("desc")[0], ["Zappa", 5000]);
+  assert.deepEqual(list("asc").at(-1), ["Zappa", 5000]);
+});
+
 test("artist page does not treat a due metadata refresh as needs_scan", async () => {
   const { artistId } = seedCanonicalArtistPage();
   dbModule.  db.prepare(`
@@ -937,7 +954,7 @@ test("getArtistPage eliminates redundant ArtistMetadata queries, duplicate album
   db.exec(`
     DELETE FROM LibraryAlbums;
     UPDATE AlbumEditions SET track_count = 12;
-    UPDATE TrackFiles SET canonical_release_group_mbid = (SELECT mbid FROM Albums LIMIT 1) WHERE file_type = 'track';
+    UPDATE TrackFiles SET release_group_id = (SELECT id FROM Albums LIMIT 1) WHERE file_type = 'track';
   `);
   const unmonitored = (artistQueryModule.ArtistQueryService.getArtistPage(artistId) as any).rows
     .flatMap((row: any) => row.modules || [])

@@ -399,21 +399,6 @@ export class RenameTrackFileService {
   }
 
   /** The stored flag means the absolute paths differ. A relative_path never equals an absolute expected_path. */
-  static clearStaleRenameFlags(): number {
-    let cleared = 0;
-    for (const table of ["TrackFiles", "MetadataFiles", "ExtraFiles", "LyricFiles"] as const) {
-      const result = db.prepare(`
-        UPDATE ${table}
-        SET needs_rename = 0
-        WHERE needs_rename = 1
-          AND expected_path IS NOT NULL
-          AND file_path = expected_path
-      `).run();
-      cleared += result.changes;
-    }
-    return cleared;
-  }
-
   static getRenamePreviews(options: RenameScopeOptions): RenamePreviewItem[] {
     // Preview lists media files only; their extras co-move silently on apply.
     return this.evaluateRenameRows(this.getRenameRows(options, true), { persist: false });

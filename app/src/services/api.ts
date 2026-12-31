@@ -779,10 +779,6 @@ class ApiClient {
     return this.request('/v1/config/metadata', {}, parseMetadataConfigContract);
   }
 
-  async cleanupArtworkCache() {
-    return this.request('/v1/config/artwork-cache/cleanup', {method:'POST'});
-  }
-
   async updateMetadataConfig(config: Partial<MetadataConfigContract>) {
     return this.request('/v1/config/metadata', {
       method: 'POST',
@@ -924,19 +920,12 @@ class ApiClient {
     });
   }
 
-  /**
-   * Monitor an Album. The library scope is never implicit: pass one library, or
-   * say `allLibraries` and mean every audio library (the Video Library curates
-   * canonical video recordings and never takes part).
-   */
-  async monitorAlbum(albumId: string, scope: AlbumLibraryScope, monitored = true) {
-    return this.request(`/v1/album/${albumId}/monitor`, {
-      method: 'POST',
-      body: JSON.stringify({ monitored, ...scope }),
-    });
+  /** For every audio library. Monitoring can add an album that is not in the catalog yet; unmonitoring can remove its files. */
+  async setAlbumMonitored(albumId: string, monitored: boolean): Promise<{ removedFiles?: number; recycleBinDays?: number }> {
+    return monitored
+      ? this.request(`/v1/album/${albumId}/monitor`, { method: 'POST', body: JSON.stringify({ allLibraries: true }) })
+      : this.updateAlbum(albumId, { monitored }, { allLibraries: true });
   }
-
-
 
   async getAlbums(params?: {
     limit?: number;
@@ -1013,7 +1002,7 @@ class ApiClient {
   }
 
   /** `scope` is required for monitored/monitored_lock changes — see monitorAlbum. */
-  async updateAlbum(albumId: string, updates: any, scope: AlbumLibraryScope) {
+  async updateAlbum(albumId: string, updates: any, scope: AlbumLibraryScope): Promise<{ removedFiles?: number; recycleBinDays?: number }> {
     return this.request(`/v1/album/${albumId}`, {
       method: 'PATCH',
       body: JSON.stringify({ ...updates, ...scope }),
@@ -1233,6 +1222,14 @@ class ApiClient {
     if (params?.releaseMbid) queryParams.set('releaseMbid', params.releaseMbid);
     const query = queryParams.toString();
     return this.request(`/retag${query ? `?${query}` : ''}`);
+  }
+
+  async retagLibrary(): Promise<{ commandId: number }> {
+    return this.request('/retag/library', { method: 'POST' });
+  }
+
+  async renameLibrary(): Promise<{ commandId: number }> {
+    return this.request('/mediaFile/rename/library', { method: 'POST' });
   }
 
   async applyRetags(params: {

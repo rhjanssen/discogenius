@@ -3627,6 +3627,7 @@ export class LibraryFilesService {
   private static collectEditionLinkageRebinds(artistMetadataId: number): Array<{
     fileId: number;
     albumEditionId: number;
+    releaseGroupId: number | null;
     trackId: number;
     recordingId: number | null;
     releaseMbid: string;
@@ -3639,18 +3640,21 @@ export class LibraryFilesService {
     // without looking up two MBIDs per file.
     const rows = (db.prepare(`
       SELECT
-        id, file_path, canonical_release_group_mbid, canonical_release_mbid,
+        id, file_path, release_group_id, canonical_release_group_mbid, canonical_release_mbid,
         canonical_track_mbid, canonical_recording_mbid,
-        (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(track.id) END FROM Tracks track
+        release_group_id IS (SELECT edition.release_group_id FROM AlbumEditions edition WHERE edition.id = file.album_edition_id)
+          AND (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(track.id) END FROM Tracks track
           WHERE track.album_edition_id = file.album_edition_id
             AND track.recording_id = file.recording_id) IS file.track_id AND track_id IS NOT NULL AS on_its_track
       FROM TrackFiles file
       WHERE artist_metadata_id = ?
         AND file_type IN ('track', 'video')
         AND canonical_recording_mbid IS NOT NULL
+        AND NOT (needs_rename = 1 AND expected_path IS NULL)
     `).all(artistMetadataId) as Array<{
       id: number;
       file_path: string;
+      release_group_id: number | null;
       canonical_release_group_mbid: string | null;
       canonical_release_mbid: string | null;
       canonical_track_mbid: string | null;
@@ -3661,13 +3665,15 @@ export class LibraryFilesService {
 
     const lookupCatalogIds = db.prepare(`
       SELECT
-        (SELECT id FROM AlbumEditions WHERE mbid = ?) AS album_edition_id,
-        (SELECT id FROM Tracks WHERE mbid = ?) AS track_id,
-        (SELECT id FROM Recordings WHERE mbid = ?) AS recording_id
+        (SELECT id FROM AlbumEditions WHERE mbid = @releaseMbid) AS album_edition_id,
+        (SELECT release_group_id FROM AlbumEditions WHERE mbid = @releaseMbid) AS release_group_id,
+        (SELECT id FROM Tracks WHERE mbid = @trackMbid) AS track_id,
+        (SELECT id FROM Recordings WHERE mbid = @recordingMbid) AS recording_id
     `);
     const updates: Array<{
       fileId: number;
       albumEditionId: number;
+      releaseGroupId: number | null;
       trackId: number;
       recordingId: number | null;
       releaseMbid: string;
@@ -3692,25 +3698,24 @@ export class LibraryFilesService {
       const releaseGroupMbid = folderTrack?.releaseGroupMbid ?? row.canonical_release_group_mbid;
       const recordingMbid = row.canonical_recording_mbid;
       if (!trackMbid) continue;
-      if (
-        releaseMbid === row.canonical_release_mbid
-        && trackMbid === row.canonical_track_mbid
-      ) {
-        continue;
-      }
-      const catalogIds = lookupCatalogIds.get(
-        releaseMbid,
-        trackMbid,
-        recordingMbid,
-      ) as {
+      const catalogIds = lookupCatalogIds.get({ releaseMbid, trackMbid, recordingMbid }) as {
         album_edition_id: number | null;
+        release_group_id: number | null;
         track_id: number | null;
         recording_id: number | null;
       };
       if (!catalogIds.album_edition_id || !catalogIds.track_id) continue;
+      if (
+        releaseMbid === row.canonical_release_mbid
+        && trackMbid === row.canonical_track_mbid
+        && catalogIds.release_group_id === row.release_group_id
+      ) {
+        continue;
+      }
       updates.push({
         fileId: row.id,
         albumEditionId: catalogIds.album_edition_id,
+        releaseGroupId: catalogIds.release_group_id,
         trackId: catalogIds.track_id,
         recordingId: catalogIds.recording_id,
         releaseMbid,
@@ -3729,7 +3734,8 @@ export class LibraryFilesService {
    * rename move correctly linked audio onto a different edition. This no
    * longer consults LibraryEditions or provider identity for that purpose.
    * Track identity may still be corrected within the path's edition from the
-   * filename. Files whose path does not name an edition are left alone.
+   * filename. Files whose path does not name an edition are left alone, and so
+   * are files that still have to move to the folder of their edition.
    */
   static async rebindFilesToMonitoredEditions(artistId: string): Promise<{ rebound: number }> {
     const artistMetadataId = resolveArtistMetadataId(artistId);
@@ -3746,6 +3752,7 @@ export class LibraryFilesService {
     const update = db.prepare(`
       UPDATE TrackFiles
       SET album_edition_id = ?,
+          release_group_id = ?,
           track_id = ?,
           recording_id = ?,
           canonical_release_mbid = ?,
@@ -3757,6 +3764,7 @@ export class LibraryFilesService {
     const rebound = await runGatedChunkedWrite(updates, (item) => {
       update.run(
         item.albumEditionId,
+        item.releaseGroupId,
         item.trackId,
         item.recordingId,
         item.releaseMbid,
@@ -4334,19 +4342,20 @@ export class LibraryFilesService {
   static async removeFilesUserUnmonitored(
     releaseGroupMbid: string,
     options: { libraryIds: readonly number[]; editionIds?: readonly number[] },
-  ): Promise<void> {
-    if (getConfigSection("monitoring")?.remove_unmonitored_files !== true) return;
+  ): Promise<number> {
+    if (getConfigSection("monitoring")?.remove_unmonitored_files !== true) return 0;
     const album = db.prepare(`
       SELECT artist_mbid, id FROM Albums WHERE mbid = ?
     `).get(releaseGroupMbid) as { artist_mbid: string | null; id: number } | undefined;
-    if (!album?.artist_mbid) return;
-    await this.pruneUnmonitoredFiles(album.artist_mbid, {
+    if (!album?.artist_mbid) return 0;
+    const { deleted } = await this.pruneUnmonitoredFiles(album.artist_mbid, {
       mode: "immediate",
       libraryIds: options.libraryIds,
       releaseGroupIds: [album.id],
       editionIds: options.editionIds,
       filesOnly: true,
     });
+    return deleted;
   }
 
   /**

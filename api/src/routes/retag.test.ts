@@ -137,7 +137,7 @@ test("an unscoped rename preview is rejected instead of walking the whole librar
   const res = createMockResponse();
   await getGetHandler("/rename/preview", renameRouter)({ query: {} }, res);
   assert.equal(res.statusCode, 400);
-  assert.match(String(res.body.detail), /library-wide rename preview/i);
+  assert.match(String(res.body.detail), /needs an artist, album or edition/i);
 });
 
 test("the retag preview lists every file of the artist, and needs a scope", async () => {
@@ -169,26 +169,12 @@ test("the retag preview lists every file of the artist, and needs a scope", asyn
   assert.equal(AudioTagService.getRetagWorkIds({ artistId: "preview-artist" }).length, 249);
 });
 
-test("library rename command status is returned for preview and apply", async () => {
-  const queue = await import("../services/commands/command-queue-manager.js");
-  const previewId = queue.CommandQueueManager.push(
-    queue.CommandNames.RenameFiles,
-    { library: true, dryRun: true, title: "Rename library preview" },
-  );
-  const applyId = queue.CommandQueueManager.push(
-    queue.CommandNames.RenameFiles,
-    { library: true, dryRun: false, previewCommandId: previewId, title: "Rename library" },
-  );
-
-  const previewRes = createMockResponse();
-  await getGetHandler("/rename/library/preview", renameRouter)({ query: { commandId: String(previewId) } }, previewRes);
-  assert.equal(previewRes.statusCode, 200);
-  assert.equal(previewRes.body.mode, "preview");
-  assert.equal(previewRes.body.commandId, previewId);
-
-  const applyRes = createMockResponse();
-  await getGetHandler("/rename/library/preview", renameRouter)({ query: { commandId: String(applyId) } }, applyRes);
-  assert.equal(applyRes.statusCode, 200);
-  assert.equal(applyRes.body.mode, "apply");
-  assert.equal(applyRes.body.commandId, applyId);
+test("renaming and retagging the whole library each queue one command", async () => {
+  const queued = () => dbModule.db.prepare("SELECT name, json_extract(payload, '$.library') AS library FROM commands WHERE json_extract(payload, '$.library') = 1 ORDER BY name").all();
+  for (const [route, router] of [["/rename/library", renameRouter], ["/library", retagRouter], ["/library", retagRouter]] as const) {
+    const res = createMockResponse();
+    await getPostHandler(route, router)({ body: {} }, res);
+    assert.equal(res.statusCode, 202);
+  }
+  assert.deepEqual(queued(), [{ name: "RenameFiles", library: 1 }, { name: "RetagFiles", library: 1 }], "asking twice does not run it twice");
 });

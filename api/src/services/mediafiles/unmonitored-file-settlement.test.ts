@@ -15,6 +15,8 @@ const { readConfig, updateConfig, writeConfig } = await import("../config/config
 const { CurationService } = await import("../music/curation-service.js");
 const { applyLibrarySettingsFromConfig } = await import("../music/library-settings-sync.js");
 const { previewUnmonitoredFiles, settleArtistFiles } = await import("./unmonitored-file-settlement.js");
+const { LibraryFilesService } = await import("./library-files.js");
+const { RenameTrackFileService } = await import("./rename-track-file-service.js");
 const { MusicBrainzReleaseGroupReadService } = await import("../metadata/musicbrainz-release-group-read-service.js");
 
 const ARTIST = "0a000000-0000-4000-8000-000000000001";
@@ -128,6 +130,20 @@ test("a better copy moves to the monitored edition instead of being deleted", as
   assert.deepEqual(
     db.prepare("SELECT json_extract(payload, '$.ids') FROM commands WHERE name = 'RetagFiles'").pluck().all(), [JSON.stringify([better])],
   );
+});
+
+test("a move that did not reach the disk is finished later, and a scan does not undo it", async (t) => {
+  const id = file(101, CD, "2008");
+  const interrupted = t.mock.method(RenameTrackFileService, "executeRenameFiles", async () => ({ renamed: 0, errors: [] }));
+  const place = () => db.prepare("SELECT album_edition_id, needs_rename FROM TrackFiles WHERE id = ?").get(id);
+  await CurationService.processAll(ARTIST);
+  assert.deepEqual([place(), onDisk()], [{ album_edition_id: 102, needs_rename: 1 }, on(101, "2008")]);
+
+  await LibraryFilesService.rebindFilesToMonitoredEditions(ARTIST);
+  assert.deepEqual(place(), { album_edition_id: 102, needs_rename: 1 });
+  interrupted.mock.restore();
+  await settleArtistFiles(ARTIST);
+  assert.deepEqual([place(), onDisk()], [{ album_edition_id: 102, needs_rename: 0 }, on(102, "2008")]);
 });
 
 test("a library that is content with lossless keeps its copy", async () => {
@@ -546,7 +562,6 @@ test("unmonitored-files:move updates only populated sidecar tables and preserves
   let metadataStateAfterMove: Array<{ track_file_id: number; canonical_release_group_mbid: string | null; canonical_release_mbid: string | null; canonical_track_mbid: string | null; canonical_recording_mbid: string | null }> | undefined;
   let extraStateAfterMove: Array<{ track_file_id: number; canonical_release_group_mbid: string | null; canonical_release_mbid: string | null; canonical_track_mbid: string | null; canonical_recording_mbid: string | null }> | undefined;
 
-  const { LibraryFilesService } = await import("./library-files.js");
   const origPrune = LibraryFilesService.pruneUnmonitoredFiles.bind(LibraryFilesService);
   t.mock.method(LibraryFilesService, "pruneUnmonitoredFiles", async (...args: Parameters<typeof LibraryFilesService.pruneUnmonitoredFiles>) => {
     if (!loserStateAfterMove) {
@@ -726,6 +741,21 @@ test("repeated settlements coalesce moved-file RetagFiles jobs into a single que
   const rows = db.prepare("SELECT payload FROM commands WHERE name = 'RetagFiles' AND status = 'queued'").all() as Array<{ payload: string }>;
   assert.equal(rows.length, 1, "two settlement passes must coalesce into one queued RetagFiles command");
   assert.deepEqual(JSON.parse(rows[0].payload).ids, [firstMove, secondMove]);
+});
+
+test("unmonitoring an album says how many files went, and how long the recycle bin keeps them", async () => {
+  const { AlbumCommandService } = await import("../music/album-command-service.js");
+  const unmonitor = () => AlbumCommandService.updateAlbum("group-1", false, undefined, { kind: "all-audio-libraries" });
+  await CurationService.processAll(ARTIST);
+  file(102, CD, "2018");
+  updateConfig("monitoring", { remove_unmonitored_files: false, recycle_bin_days: 7 });
+  assert.equal((await unmonitor()).removedFiles, 0);
+  assert.deepEqual(onDisk(), on(102, "2018"), "with the setting off, files stay");
+
+  updateConfig("monitoring", { remove_unmonitored_files: true });
+  const { removedFiles, recycleBinDays } = await unmonitor();
+  assert.deepEqual({ removedFiles, recycleBinDays }, { removedFiles: 1, recycleBinDays: 7 });
+  assert.equal(db.prepare("SELECT COUNT(*) FROM TrackFiles").pluck().get(), 0);
 });
 
 function captureMoveGateSql(

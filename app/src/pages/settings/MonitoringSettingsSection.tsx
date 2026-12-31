@@ -64,7 +64,7 @@ export function MonitoringSettingsSection() {
                                 />
                                 <SettingsToggle
                                     title="Follow newly found artists"
-                                    description="When a folder scan finds an artist you don't follow yet, follow them and complete their library."
+                                    description="When a scan of your folders finds music of an artist you don't follow yet, follow them and add the rest of their music. Off only adds the files it found."
                                     checked={config?.monitorNewArtists === true}
                                     onChange={(monitorNewArtists) => void monitoring.update({ monitorNewArtists })}
                                 />
@@ -85,8 +85,9 @@ export function MonitoringSettingsSection() {
                                     title="Remove unmonitored files"
                                     description={(
                                         <>
-                                            Deletes the files of an album when you stop keeping it. When Discogenius drops an album as a
-                                            duplicate, a file goes only once the same recording is on an album it keeps.{" "}
+                                            Unmonitor an album, and its files go at once. When Discogenius itself drops an album as a
+                                            duplicate, a file goes only once the same recording is on an album it keeps. Unmonitoring an
+                                            artist removes nothing: what you have stays, only new music stops.{" "}
                                             <Link
                                                 inline
                                                 aria-label="Show unmonitored files that would be removed"

@@ -130,7 +130,7 @@ it.each([
   ["media-management", "textbox", "Music"],
   ["metadata", "combobox", "Write tags"],
   ["metadata-source", "radio", /MusicBrainz metadata through Servarr/],
-  ["audio-quality", "radiogroup", "Audio quality"],
+  ["audio-quality", "toolbar", "Audio quality"],
   ["music-videos", "checkbox", "Lyric"],
   ["curation", "switch", "Remove duplicates"],
   ["monitoring", "switch", "Remove unmonitored files"],

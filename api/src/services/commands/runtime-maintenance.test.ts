@@ -313,7 +313,7 @@ test("runRuntimeMaintenance cancels promptly during video cover relocation and l
 
 test("housekeeping relocates merged video MediaCover folders safely across restarts", async (t) => {
   const { VIDEO_MEDIA_COVER_RELOCATE_PREFIX } = await import("../catalog/catalog-recording-reconciliation.js");
-  const { reconcilePendingVideoMediaCoverFolders } = await import("../metadata/media-cover-cache-retirement.js");
+  const { reconcilePendingVideoMediaCoverFolders } = await import("../metadata/media-cover-video-relocation.js");
   const videosRoot = path.join(root, "media-cover", "Videos");
   fs.mkdirSync(videosRoot, { recursive: true });
 

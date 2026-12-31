@@ -22,6 +22,7 @@ import {
     bundleIcon,
 } from "@fluentui/react-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ApplyToLibraryRow } from "@/components/settings/ApplyToLibraryRow";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsLoaded } from "@/components/settings/SettingsLoaded";
 import { SettingsFields, SettingsGroup, SettingsRow, SettingsToggle } from "@/components/settings/SettingsRow";
@@ -662,7 +663,7 @@ export const NamingSettingsSection = ({
             title="Media management"
             description="Where your music lives, and how folders and files are named."
         >
-            <SettingsGroup title="Folders" description="Libraries can have a folder each, or share one: a Dolby Atmos file then gets its own name next to the stereo file. After a change, rename the library to move the files.">
+            <SettingsGroup title="Folders" description="Libraries can have a folder each, or share one: a Dolby Atmos file then gets its own name next to the stereo file.">
                 <SettingsCard>
                     <SettingsFields>
                         {LIBRARY_PATH_FIELDS.map(({ key, label }) => (
@@ -737,6 +738,18 @@ export const NamingSettingsSection = ({
                             </Field>
                         </SettingsFields>
                     ))}
+                </SettingsCard>
+            </SettingsGroup>
+
+            <SettingsGroup title="Files you already have">
+                <SettingsCard>
+                    <ApplyToLibraryRow
+                        title="Folders and names"
+                        description="New downloads always follow the settings above. This moves and renames the rest of your library, with the lyrics, covers and other files that belong to it."
+                        action="Rename library"
+                        warning="Every file that is not yet in the right place is moved or renamed. Save the names above first, and check the examples. In a large library this can take hours."
+                        run={() => api.renameLibrary()}
+                    />
                 </SettingsCard>
             </SettingsGroup>
 

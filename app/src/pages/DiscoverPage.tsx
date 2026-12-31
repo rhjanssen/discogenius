@@ -15,6 +15,7 @@ import { PageLoading } from "@/components/loading/PageLoading";
 import { CardGridSkeleton } from "@/components/ui/CardGridSkeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useHorizontalScrollRestore } from "@/hooks/useHorizontalScrollRestore";
+import { describeRemovedFiles } from "@/hooks/useAlbumMonitoring";
 import { useToast } from "@/hooks/useToast";
 import { api } from "@/services/api";
 import { getAlbumPath } from "@/utils/albumNavigation";
@@ -39,13 +40,15 @@ const useStyles = makeStyles({
 });
 
 /** Refreshes the page's own marks and the rest of the app after a change. */
-function useLibraryChange<Item extends { mbid: string }>(change: (item: Item) => Promise<unknown>, title: (item: Item) => string) {
+function useLibraryChange<Item extends { mbid: string }, Result = unknown>(
+  change: (item: Item) => Promise<Result>, title: (item: Item) => string, description?: (result: Result) => string | undefined,
+) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: change,
-    onSuccess: (_, item) => {
-      toast({ title: title(item) });
+    onSuccess: (result, item) => {
+      toast({ title: title(item), description: description?.(result) });
       dispatchLibraryUpdated();
       dispatchActivityRefresh();
       return queryClient.invalidateQueries({ queryKey: [DISCOVER_KEY] });
@@ -95,9 +98,10 @@ function Shelf<Item>({ title, description, items, isLoading, renderCard }: Shelf
 type RowProps<Item> = Omit<ShelfProps<Item>, "renderCard">;
 
 function AlbumRow(props: RowProps<DiscoverAlbumContract>) {
-  const monitor = useLibraryChange<DiscoverAlbumContract>(
-    (album) => api.monitorAlbum(album.mbid, { allLibraries: true }, !album.monitored),
+  const monitor = useLibraryChange(
+    (album: DiscoverAlbumContract) => api.setAlbumMonitored(album.mbid, !album.monitored),
     (album) => `${album.title} is ${album.monitored ? "no longer" : "now"} monitored`,
+    describeRemovedFiles,
   );
   return (
     <Shelf

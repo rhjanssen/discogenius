@@ -12,7 +12,7 @@ import { LibraryFilesService, removeEmptyParents } from "../mediafiles/library-f
 import { ArtistStatisticsService } from "../music/artist-statistics-service.js";
 import { buildArtistInLibrarySql } from "../music/managed-artists.js";
 import { pruneUnreferencedCatalog } from "../catalog/catalog-pruning-service.js";
-import { reconcilePendingVideoMediaCoverFolders } from "../metadata/media-cover-cache-retirement.js";
+import { reconcilePendingVideoMediaCoverFolders } from "../metadata/media-cover-video-relocation.js";
 
 export interface RuntimeMaintenanceSummary {
   duplicateTrackedAssetsRemoved: number;

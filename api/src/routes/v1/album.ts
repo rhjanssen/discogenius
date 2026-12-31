@@ -214,10 +214,9 @@ router.post("/:albumId/monitor", async (req, res) => {
   try {
     const albumId = req.params.albumId;
     const body = getObjectBody(req.body);
-    rejectUnknownKeys(body, ["monitored", "libraryId", "allLibraries"], "Album monitor");
-    const monitored = getOptionalBoolean(body, "monitored") ?? true;
+    rejectUnknownKeys(body, ["libraryId", "allLibraries"], "Album monitor");
     const scope = parseAlbumLibraryScope(body);
-    const result = await AlbumCommandService.setAlbumMonitored(albumId, monitored, scope);
+    const result = await AlbumCommandService.setAlbumMonitored(albumId, true, scope);
 
     if (result.status === 404) {
       return res.status(404).json({ detail: "Album not found" });

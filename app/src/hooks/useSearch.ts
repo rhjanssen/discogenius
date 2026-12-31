@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, type ArtistLibraryScope } from "@/services/api";
+import { describeRemovedFiles } from "@/hooks/useAlbumMonitoring";
 import { useToast } from "@/hooks/useToast";
 import type { SearchResponseContract, SearchResultContract } from "@contracts/catalog";
 import { formatDurationSeconds } from "@/utils/format";
@@ -288,7 +289,7 @@ export const useSearch = () => {
                     });
                     break;
                 case 'album':
-                    await api.monitorAlbum(item.providerId, { allLibraries: true });
+                    await api.setAlbumMonitored(item.providerId, true);
                     toastRef.current({
                         title: "Album monitored",
                         description: `${item.name} is now being monitored`,
@@ -373,6 +374,7 @@ export const useSearch = () => {
 
         try {
             let resultingMonitored = false;
+            let removedText: string | undefined;
             switch (item.type) {
                 case 'artist':
                     if (!artistScope) throw new Error("Choose at least one library for this artist.");
@@ -382,7 +384,7 @@ export const useSearch = () => {
                     }) as { monitored?: boolean })?.monitored);
                     break;
                 case 'album':
-                    await api.updateAlbum(item.providerId, { monitored: false }, { allLibraries: true });
+                    removedText = describeRemovedFiles(await api.setAlbumMonitored(item.providerId, false));
                     break;
                 case 'video':
                     await api.updateVideo(item.providerId, { monitored: false });
@@ -412,7 +414,7 @@ export const useSearch = () => {
                 title: item.type === "artist" ? "Artist libraries updated" : "Item unmonitored",
                 description: resultingMonitored
                     ? `${item.name} remains monitored in another library.`
-                    : `${item.name} is no longer being monitored.`,
+                    : [`${item.name} is no longer being monitored.`, removedText].filter(Boolean).join(" "),
             });
 
             reconcileMonitorQueries(item);

@@ -317,7 +317,7 @@ export const useCardStyles = makeStyles({
 });
 
 /** Cards in a row, by the width the page has beside the navigation pane. */
-const cardColumnSteps = { 520: 4, 780: 5, 1060: 6, 1680: 7, 2000: 8, 2400: 9, 2800: 10, 3200: 12 };
+const cardColumnSteps = { 520: 4, 720: 5, 900: 6, 1120: 7, 1400: 8, 1760: 9, 2000: 10, 2400: 12, 2800: 14, 3200: 16 };
 const cardGap = tokens.spacingHorizontalM;
 const cardGapCompact = tokens.spacingHorizontalS;
 

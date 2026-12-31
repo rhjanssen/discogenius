@@ -7,6 +7,7 @@ import type { CommandHandler } from "./handler-context.js";
 import { handleImportProviderArtists, handleImportUnmappedFiles } from "./import-handlers.js";
 import { handleLibraryBulkAction } from "./library-bulk-action-handler.js";
 import {
+    handleConfigPrune,
     handleMoveArtist,
     handleRenameArtist,
     handleRenameFiles,
@@ -52,5 +53,5 @@ export const commandHandlers: { [K in (typeof NON_DOWNLOAD_COMMAND_NAMES)[number
     ReconcileLyrics: handleLowCouplingMaintenance,
     BackfillReplayGain: handleLowCouplingMaintenance,
     CheckFlacCompression: handleLowCouplingMaintenance,
-    ConfigPrune: handleLowCouplingMaintenance,
+    ConfigPrune: handleConfigPrune,
 };

@@ -38,7 +38,6 @@ test("a task has one name: on the Tasks page, in a waiting reason and in the his
   assert.equal(commandTitle("CheckUpgrades"), "Check upgrades");
   assert.equal(commandTitle("ImportDownload", { type: "album" }), "Import album");
   assert.equal(commandTitle("RescanFolders", { addNewArtists: true }), "Scan library");
-  assert.equal(commandTitle("ConfigPrune", { cleanupArtworkCache: true }), "Clean artwork cache");
 });
 
 test("command registry exposes canonical command and task metadata", () => {

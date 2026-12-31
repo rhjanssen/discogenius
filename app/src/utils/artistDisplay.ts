@@ -1,5 +1,6 @@
 import { tokens } from "@fluentui/react-components";
 import { getDiscogeniusAccentCssVariable } from "@/theme/theme";
+import { formatCompactNumber, formatFileSize } from "@/utils/format";
 
 export function formatArtistLastScanned(date: string | null): string | null {
   if (!date) return null;
@@ -10,6 +11,21 @@ export function formatArtistLastScanned(date: string | null): string | null {
   if (days === 1) return "Yesterday";
   if (days < 7) return `${days}d ago`;
   return parsed.toLocaleDateString();
+}
+
+/** Under an artist: what the list is sorted by, first because a phone cuts the line off, and how many albums you keep. */
+export function artistSubtitle(
+  artist: { monitored_album_count?: number; popularity?: number; size_on_disk?: number; last_scanned: string | null; user_date_added?: string | null },
+  sortBy: string,
+): string {
+  const albums = artist.monitored_album_count ?? 0;
+  const sorted: Record<string, string | null | undefined> = {
+    popularity: artist.popularity ? `${formatCompactNumber(artist.popularity)} listeners` : null,
+    size: artist.size_on_disk ? formatFileSize(artist.size_on_disk) : null,
+    scannedAt: formatArtistLastScanned(artist.last_scanned),
+    releaseDate: formatArtistLastScanned(artist.user_date_added ?? null),
+  };
+  return [sorted[sortBy], `${albums} ${albums === 1 ? "album" : "albums"}`].filter(Boolean).join(" · ");
 }
 
 type ArtistState = {

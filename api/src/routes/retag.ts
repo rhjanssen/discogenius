@@ -2,7 +2,6 @@ import { Router } from "express";
 import { withSqliteWriteGate } from "../database.js";
 import { AudioTagService, isAudioTagMaintenanceEnabled } from "../services/mediafiles/audio-tag-service.js";
 import { getConfigSection } from "../services/config/config.js";
-import { readLibraryMaintenanceCommand } from "../services/commands/library-maintenance-work.js";
 import { parseFileSelectionIds } from "../services/mediafiles/file-selection.js";
 import { CommandNames } from "../services/commands/command-names.js";
 import { CommandQueueManager } from "../services/commands/command-queue-manager.js";
@@ -19,7 +18,7 @@ router.get("/", async (req, res) => {
     const releaseMbid = req.query.releaseMbid as string | undefined;
     if (![artistId, albumId, editionId, releaseMbid].some((value) => String(value ?? "").trim().length > 0)) {
       return res.status(400).json({
-        detail: "A library-wide retag preview runs in the background. POST /api/v1/retag/library/preview",
+        detail: "A preview needs an artist, album or edition",
       });
     }
     res.json({ items: await AudioTagService.preview({ artistId, albumId, editionId, releaseMbid }) });
@@ -28,59 +27,19 @@ router.get("/", async (req, res) => {
   }
 });
 
-router.post("/library/preview", async (_req, res) => {
+router.post("/library", async (_req, res) => {
   try {
+    if (!isAudioTagMaintenanceEnabled(getConfigSection("metadata"))) {
+      return res.status(400).json({ detail: "Turn on Write tags or Covers in music files first." });
+    }
     const commandId = await withSqliteWriteGate(() => CommandQueueManager.push(
       CommandNames.RetagFiles,
-      { library: true, dryRun: true, title: "Retag library preview" },
-      "library-retag-preview",
+      { library: true, title: "Retag library" },
+      "library-retag",
       CommandPriority.Low,
       CommandTrigger.Manual,
     ), "route:retag");
     res.status(202).json({ commandId });
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
-  }
-});
-
-router.get("/library/preview", (req, res) => {
-  try {
-    const raw = req.query.commandId;
-    if (typeof raw !== "string" || !/^\d+$/.test(raw)) {
-      return res.status(400).json({ detail: "commandId is required" });
-    }
-    const report = readLibraryMaintenanceCommand(Number(raw), CommandNames.RetagFiles);
-    if (!report) {
-      return res.status(404).json({ detail: "Retag library command was not found" });
-    }
-    res.json(report);
-  } catch (error: any) {
-    res.status(500).json({ detail: error.message });
-  }
-});
-
-router.post("/library/apply", async (req, res) => {
-  try {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const previewCommandId = Number(body.previewCommandId);
-    if (!Number.isSafeInteger(previewCommandId) || previewCommandId < 1) {
-      return res.status(400).json({ detail: "previewCommandId is required" });
-    }
-    const preview = readLibraryMaintenanceCommand(previewCommandId, CommandNames.RetagFiles);
-    if (!preview || preview.mode !== "preview" || preview.status !== "completed") {
-      return res.status(400).json({ detail: "A completed library retag preview is required" });
-    }
-    if (!isAudioTagMaintenanceEnabled(getConfigSection("metadata"))) {
-      return res.status(400).json({ detail: "Enable fingerprinting, imported audio tag correction, or ReplayGain tagging before applying retag operations." });
-    }
-    const commandId = await withSqliteWriteGate(() => CommandQueueManager.push(
-      CommandNames.RetagFiles,
-      { library: true, dryRun: false, previewCommandId, title: "Retag library" },
-      "library-retag-apply",
-      CommandPriority.Low,
-      CommandTrigger.Manual,
-    ), "route:retag");
-    res.status(202).json({ commandId, previewCommandId });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }

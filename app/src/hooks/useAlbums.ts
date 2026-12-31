@@ -5,14 +5,11 @@ import {
 } from "@tanstack/react-query";
 import type { AlbumContract as Album } from "@contracts/catalog";
 import { api } from "@/services/api";
-import { useToast } from "@/hooks/useToast";
 import { useCatalogInfiniteResource, type CatalogPage } from "@/hooks/useCatalogInfiniteResource";
 import { useDebouncedQueryInvalidation } from "@/hooks/useDebouncedQueryInvalidation";
 import {
   LIBRARY_UPDATED_EVENT,
   MONITOR_STATE_CHANGED_EVENT,
-  dispatchLibraryUpdated,
-  dispatchMonitorStateChanged,
   type MonitorStateChangedDetail,
 } from "@/utils/appEvents";
 
@@ -75,7 +72,6 @@ function updateAlbumPages(
 }
 
 export const useAlbums = (options?: UseAlbumsOptions) => {
-  const { toast } = useToast();
   const queryClient = useQueryClient();
   const enabled = options?.enabled ?? true;
   const queryKey = albumsQueryKey(options ?? {});
@@ -141,71 +137,6 @@ export const useAlbums = (options?: UseAlbumsOptions) => {
     await query.fetchNextPage();
   }, [enabled, query]);
 
-  const toggleMonitor = useCallback(async (albumId: string, nextState: boolean) => {
-    queryClient.setQueriesData<InfiniteData<AlbumsPage>>(
-      { queryKey: ["albums"] },
-      (current) => updateAlbumPages(current, (album) => (
-        album.id === albumId
-          ? { ...album, is_monitored: nextState }
-          : album
-      )),
-    );
-
-    try {
-      await api.updateAlbum(albumId, { monitored: nextState }, { allLibraries: true });
-      dispatchMonitorStateChanged({
-        type: "album",
-        providerId: albumId,
-        monitored: nextState,
-      });
-      dispatchLibraryUpdated();
-    } catch (error) {
-      queryClient.setQueriesData<InfiniteData<AlbumsPage>>(
-        { queryKey: ["albums"] },
-        (current) => updateAlbumPages(current, (album) => (
-          album.id === albumId
-            ? { ...album, is_monitored: !nextState }
-            : album
-        )),
-      );
-      toast({
-        title: "Failed to update album",
-        description: error instanceof Error ? error.message : "Could not update album monitoring",
-        variant: "destructive",
-      });
-    }
-  }, [queryClient, toast]);
-
-  const toggleLock = useCallback(async (albumId: string, nextState: boolean) => {
-    queryClient.setQueriesData<InfiniteData<AlbumsPage>>(
-      { queryKey: ["albums"] },
-      (current) => updateAlbumPages(current, (album) => (
-        album.id === albumId
-          ? { ...album, monitored_lock: nextState }
-          : album
-      )),
-    );
-
-    try {
-      await api.updateAlbum(albumId, { monitored_lock: nextState }, { allLibraries: true });
-      dispatchLibraryUpdated();
-    } catch (error) {
-      queryClient.setQueriesData<InfiniteData<AlbumsPage>>(
-        { queryKey: ["albums"] },
-        (current) => updateAlbumPages(current, (album) => (
-          album.id === albumId
-            ? { ...album, monitored_lock: !nextState }
-            : album
-        )),
-      );
-      toast({
-        title: "Failed to update album lock",
-        description: error instanceof Error ? error.message : "Could not update album lock",
-        variant: "destructive",
-      });
-    }
-  }, [queryClient, toast]);
-
   return {
     albums: query.items,
     loading: query.loading,
@@ -214,8 +145,6 @@ export const useAlbums = (options?: UseAlbumsOptions) => {
     isFetchingMore: query.isFetchingNextPage,
     loadMore,
     refetch: () => query.refetch(),
-    toggleMonitor,
-    toggleLock,
     hasRefreshError: query.hasRefreshError,
     refreshErrorMessage: query.refreshErrorMessage,
   };

@@ -272,7 +272,7 @@ export async function convertLibraryLosslessFile(
             managed_tag_fingerprint = NULL,
             flac_level8_checked = 1,
             expected_path = COALESCE(?, expected_path),
-            needs_rename = CASE WHEN ? IS NOT NULL AND ? != ? THEN 1 ELSE 0 END,
+            needs_rename = CASE WHEN ? IS NULL THEN needs_rename ELSE ? != ? END,
             replaygain_track_gain = COALESCE(replaygain_track_gain, ?),
             replaygain_track_peak = CASE WHEN replaygain_track_gain IS NULL THEN ? ELSE replaygain_track_peak END,
             replaygain_album_gain = CASE WHEN replaygain_track_gain IS NULL THEN ? ELSE replaygain_album_gain END,

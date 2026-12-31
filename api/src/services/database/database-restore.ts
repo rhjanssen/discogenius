@@ -59,7 +59,6 @@ function dropUnfinishedWork(filePath: string): void {
       for (const journal of ["FileMutationJournal", "LibraryCleanupJournal", "ArtworkMutationJournal"]) {
         copy.exec(`DELETE FROM ${journal}`);
       }
-      copy.exec("DELETE FROM ArtworkCacheRetirement WHERE phase = 'prepared'");
       copy.exec("DELETE FROM DownloadQueue; DELETE FROM commands WHERE status IN ('queued', 'started')");
     })();
   } finally {

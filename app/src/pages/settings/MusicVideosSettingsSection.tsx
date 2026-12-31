@@ -60,7 +60,7 @@ export function MusicVideosSettingsSection() {
                         </SettingsGroup>
                         <SettingsCard>
                             <SettingsSegments
-                                title="Highest quality"
+                                title="Video quality"
                                 description="Downloads this resolution, or the best one below it."
                                 value={qualitySettings?.video_quality ?? "uhd"}
                                 options={QUALITIES}
@@ -68,7 +68,7 @@ export function MusicVideosSettingsSection() {
                             />
                             <SettingsSegments
                                 title="Preferred codec"
-                                description="Used when a video comes in several codecs at the same resolution, which only YouTube Music offers. H.264 plays on every device; AV1 files are smaller."
+                                description="Used when a video comes in several codecs at the same resolution, which only YouTube Music offers. H.264 plays on every device. VP9 files are smaller and play on most. AV1 files are the smallest and need a recent device."
                                 value={qualitySettings?.video_codec ?? "h264"}
                                 options={CODECS}
                                 onChange={(video_codec) => void updateQualitySettings({ video_codec })}

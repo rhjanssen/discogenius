@@ -59,6 +59,7 @@ export async function settleArtistFiles(artistId: string, options: {
 } = {}): Promise<SettlementResult> {
   if (!removesUnmonitoredFiles() || !isArtistFollowed(artistId)) return { moved: 0, deleted: 0, missing: 0, errors: 0 };
   const oldFolders = new Map<string, { directory: string; libraryRoot: string }>();
+  const heldUp = options.recordingIds ? [] : movesNotOnDisk(artistId);
   const decisions = decide(artistId, options.recordingIds);
   const moves = movesIn(decisions);
   if (moves.length > 0) {
@@ -78,9 +79,24 @@ export async function settleArtistFiles(artistId: string, options: {
   }
   for (const [reason, count] of kept) console.log(`[unmonitored-files] ${artistId}: ${count} kept, ${reason}`);
 
-  const moved = moves.length > 0 ? await renameMovedFiles(artistId, moves, oldFolders) : 0;
+  for (const row of heldUp) {
+    oldFolders.set(path.dirname(row.file_path), { directory: path.dirname(row.file_path), libraryRoot: row.library_root });
+  }
+  // Last mover first on disk: it frees the name the better copy gets.
+  const ids = [...new Set([...moves.map((move) => move.id).reverse(), ...heldUp.map((row) => row.id)])];
+  const moved = ids.length > 0 ? await renameMovedFiles(artistId, ids, moves, oldFolders) : 0;
   const pruned = await LibraryFilesService.pruneUnmonitoredFiles(artistId, options);
   return { moved, ...pruned };
+}
+
+/** Moves that were decided, and not carried out on disk: a restart or an unfinished file operation came in between. */
+function movesNotOnDisk(artistId: string): Array<{ id: number; file_path: string; library_root: string }> {
+  return db.prepare(`
+    SELECT file.id, file.file_path, file.library_root
+    FROM ArtistMetadata artist
+    CROSS JOIN TrackFiles file INDEXED BY idx_track_files_artist_metadata ON file.artist_metadata_id = artist.id
+    WHERE artist.mbid = ? AND file.needs_rename = 1 AND file.expected_path IS NULL
+  `).all(artistId) as Array<{ id: number; file_path: string; library_root: string }>;
 }
 
 function decide(artistId: string, recordingIds?: readonly number[]): UnmonitoredFileDecision[] {
@@ -157,7 +173,8 @@ function assignMoves(moves: readonly UnmonitoredFileDecision[], state: Preloaded
     UPDATE TrackFiles
     SET track_id = @track_id, album_edition_id = @edition_id, release_group_id = @album_id, recording_id = @recording_id,
         canonical_track_mbid = @track_mbid, canonical_release_mbid = @edition_mbid,
-        canonical_release_group_mbid = @album_mbid, canonical_recording_mbid = @recording_mbid
+        canonical_release_group_mbid = @album_mbid, canonical_recording_mbid = @recording_mbid,
+        expected_path = NULL, needs_rename = 1
     WHERE id = @fileId
   `);
   const sidecarStatements = new Map<SidecarTable, ReturnType<typeof db.prepare>>();
@@ -211,15 +228,17 @@ function assignMoves(moves: readonly UnmonitoredFileDecision[], state: Preloaded
 }
 
 async function renameMovedFiles(
-  artistId: string, moves: readonly UnmonitoredFileDecision[], oldFolders: Map<string, { directory: string; libraryRoot: string }>,
+  artistId: string, ids: number[], moves: readonly UnmonitoredFileDecision[],
+  oldFolders: Map<string, { directory: string; libraryRoot: string }>,
 ): Promise<number> {
-  // Last mover first on disk: it frees the name the better copy gets.
-  const ids = moves.map((move) => move.id).reverse();
   const replaced = moves.flatMap((move) => move.replacesFileId ?? []);
   if (replaced.length > 0) {
     await LibraryFilesService.pruneUnmonitoredFiles(artistId, { fileIds: replaced, filesOnly: true });
   }
-  const { renamed } = await RenameTrackFileService.executeRenameFiles(ids);
+  const { renamed, errors } = await RenameTrackFileService.executeRenameFiles(ids);
+  if (renamed < ids.length) {
+    console.warn(`[unmonitored-files] ${artistId}: ${ids.length - renamed} of ${ids.length} files wait in their old folder. ${errors[0]?.error ?? ""}`);
+  }
   await LibraryFilesService.pruneLeftoversInEditionDirectories(oldFolders);
   await withSqliteWriteGate(
     () => CommandQueueManager.enqueueOrCoalesceRetagFiles(ids, `retag-files:moved:${ids.join(",")}`), "unmonitored-files:retag",

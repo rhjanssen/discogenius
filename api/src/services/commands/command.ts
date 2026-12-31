@@ -59,8 +59,7 @@ function isHeavyLibraryFilePass(jobType: string, definition: CommandDefinition):
 export class CommandManager {
     /**
      * Check if a command can be started based on exclusivity rules.
-     * When payload is provided, dynamic exclusivity overrides are applied
-     * (e.g. RescanFolders with addNewArtists becomes exclusive).
+     * A scan that adds new artists is the only one of its kind at a time.
      */
     static canStartCommand(jobType: string, payload?: CommandBodyCommon, refId?: string | null, options?: CanStartCommandOptions): { canStart: boolean; reason?: string } {
         const definition = this.getDefinition(jobType);
@@ -82,18 +81,16 @@ export class CommandManager {
             return { canStart: false, reason: 'A completed download is imported first' };
         }
 
-        // Dynamic exclusivity: RescanFolders with addNewArtists behaves as exclusive + type-exclusive
-        const isLibraryWideScan = jobType === CommandNames.RescanFolders && (payload as any)?.addNewArtists === true;
-        const effectiveIsExclusive = definition.isExclusive || isLibraryWideScan;
-        const effectiveIsTypeExclusive = definition.isTypeExclusive || isLibraryWideScan;
+        const isTypeExclusive = definition.isTypeExclusive
+            || (jobType === CommandNames.RescanFolders && (payload as any)?.addNewArtists === true);
 
         // Get currently processing jobs, excluding types from a different processor pipeline
         const excludeSet = options?.excludeRunningTypes && options.excludeRunningTypes.length > 0
             ? new Set(options.excludeRunningTypes)
             : null;
         const allProcessing = db.prepare(`
-            SELECT id, name, progress_phase, ref_id, payload FROM commands WHERE status = 'started'
-        `).all() as Array<{ id: number; name: string; progress_phase: string | null; ref_id: string | null; payload: string | null }>;
+            SELECT id, name, progress_phase, ref_id FROM commands WHERE status = 'started'
+        `).all() as Array<{ id: number; name: string; progress_phase: string | null; ref_id: string | null }>;
         const processingJobs = allProcessing
             .filter(job => job.id !== options?.excludeCommandId)
             .map(job => (DOWNLOAD_COMMAND_NAMES as readonly string[]).includes(job.name) && job.progress_phase === "importing"
@@ -109,17 +106,7 @@ export class CommandManager {
         // Check for exclusive commands currently running
         for (const running of processingJobs) {
             const runningDef = this.getDefinition(running.name);
-            let runningIsExclusive = runningDef.isExclusive;
-            // Check if a running RescanFolders job is a library-wide scan
-            if (running.name === CommandNames.RescanFolders && !runningIsExclusive) {
-                try {
-                    const runningPayload = JSON.parse(running.payload || '{}');
-                    if (runningPayload.addNewArtists === true) {
-                        runningIsExclusive = true;
-                    }
-                } catch { /* ignore parse errors */ }
-            }
-            if (runningIsExclusive) {
+            if (runningDef.isExclusive) {
                 return {
                     canStart: false,
                     reason: `"${runningDef.name}" is running`
@@ -128,7 +115,7 @@ export class CommandManager {
         }
 
         // If this command is exclusive, check if anything is running
-        if (effectiveIsExclusive && processingJobs.length > 0) {
+        if (definition.isExclusive && processingJobs.length > 0) {
             return {
                 canStart: false,
                 reason: `It runs alone, and ${processingJobs.length} other task${processingJobs.length === 1 ? " is" : "s are"} running`
@@ -136,7 +123,7 @@ export class CommandManager {
         }
 
         // Check type exclusivity
-        if (effectiveIsTypeExclusive) {
+        if (isTypeExclusive) {
             const sameTypeRunning = processingJobs.find(j => j.name === jobType);
             if (sameTypeRunning) {
                 return {
@@ -214,14 +201,13 @@ export class CommandManager {
         const row = db.prepare(`
             SELECT name FROM commands
             WHERE status = 'queued'
-              AND (name IN ${SQL_JSON_LIST}
-                OR (name = '${CommandNames.RescanFolders}' AND json_extract(payload, '$.addNewArtists') = 1))
+              AND name IN ${SQL_JSON_LIST}
               AND created_at <= datetime('now', ?)
               AND (retry_after IS NULL OR julianday(retry_after) <= julianday('now'))
             ORDER BY created_at, id LIMIT 1
         `).get(jsonList(RUN_ALONE_COMMAND_NAMES), `-${RUN_ALONE_PATIENCE_MINUTES} minutes`) as { name: CommandName } | undefined;
         return row
-            ? { name: row.name, exclusive: row.name === CommandNames.RescanFolders || this.getDefinition(row.name).isExclusive }
+            ? { name: row.name, exclusive: this.getDefinition(row.name).isExclusive }
             : null;
     }
 

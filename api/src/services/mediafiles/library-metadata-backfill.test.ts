@@ -125,6 +125,24 @@ before(async () => {
     } as any);
 });
 
+async function updateLibraryArtwork() {
+    const { CommandNames, CommandQueueManager } = await import("../commands/command-queue-manager.js");
+    const { CommandContinuation } = await import("../commands/command-continuation.js");
+    const { handleConfigPrune } = await import("../commands/handlers/library-handlers.js");
+    const id = CommandQueueManager.push(CommandNames.ConfigPrune, { refreshArtworkPreference: true });
+    CommandQueueManager.claimForExecution(id, "artwork", 60_000);
+    for (;;) {
+        try {
+            await handleConfigPrune(CommandQueueManager.get(id) as never, {
+                updateCommandDescription: () => {}, yieldToEventLoop: async () => {},
+            } as never);
+            return CommandQueueManager.complete(id, "artwork");
+        } catch (error) {
+            if (!(error instanceof CommandContinuation)) throw error;
+        }
+    }
+}
+
 test("disk scan metadata repair never rewrites embedded media metadata", async () => {
     const originalFill = backfillModule.libraryMetadataBackfillService.fillMissingMetadataFiles;
     let receivedOptions: import("./library-metadata-backfill.js").MetadataFillOptions | undefined;
@@ -853,8 +871,7 @@ test("explicit artwork preference job replaces existing full-resolution sidecar 
         return { url: new URL(url), response: new Response(selected, { headers: { "content-type": "image/jpeg" } }) };
     });
     try {
-        const { runConfigPruneMaintenance } = await import("../commands/scheduler-maintenance-handlers.js");
-        await runConfigPruneMaintenance({id:1,name:"ConfigPrune",payload:{refreshArtworkPreference:true},status:"started",progress:0} as any,{updateCommandDescription:()=>{}});
+        await updateLibraryArtwork();
         assert.equal(requests.some(url => url.includes("unmanaged.jpg")),false,"library artwork changes must not fetch the unrelated catalog");
         assert.deepEqual(fs.readFileSync(cover),selected,"selected source must replace an existing cover, not only fill missing files");
         assert.deepEqual(dbModule.db.prepare("SELECT id FROM MetadataFiles WHERE file_path=?").get(cover),owner);
@@ -872,7 +889,7 @@ test("explicit artwork preference job replaces existing full-resolution sidecar 
         const image = jpeg.decode(fs.readFileSync(cover));
         assert.equal(image.width,800); assert.equal(image.height,600);
         const settledAudio = fs.readFileSync(track.file_path);
-        await runConfigPruneMaintenance({id:1,name:"ConfigPrune",payload:{refreshArtworkPreference:true},status:"started",progress:0} as any,{updateCommandDescription:()=>{}});
+        await updateLibraryArtwork();
         assert.deepEqual(fs.readFileSync(cover),selected);
         assert.deepEqual(fs.readFileSync(track.file_path),settledAudio,"unchanged repeat must not rewrite the audio container");
     } finally { setArtworkHttpFetcher(null); globalThis.fetch = previousFetch; }

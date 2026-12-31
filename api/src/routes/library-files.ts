@@ -10,7 +10,6 @@ import { findLibraryFileById, findTextLibraryFileByPath } from "../services/medi
 import { resolveStoredLibraryPath } from "../services/mediafiles/library-paths.js";
 import {CommandNames} from "../services/commands/command-names.js";
 import {CommandQueueManager} from "../services/commands/command-queue-manager.js";
-import { readLibraryMaintenanceCommand } from "../services/commands/library-maintenance-work.js";
 import { requiresBrowserCompatibleAudioStream, spawnBrowserCompatibleAudioTranscode } from "../services/mediafiles/audioUtils.js";
 import { isRequestValidationError, RequestValidationError, getObjectBody, getRequiredInteger, getOptionalBoolean, rejectUnknownKeys } from "../utils/request-validation.js";
 import { runRead } from "../services/database/read-workers.js";
@@ -109,7 +108,7 @@ router.get("/rename/preview", async (req, res) => {
   try {
     if (!hasRenameScope(req.query as Record<string, unknown>)) {
       return res.status(400).json({
-        detail: "A library-wide rename preview runs in the background. POST /api/v1/mediaFile/rename/library/preview",
+        detail: "A preview needs an artist, album or edition",
       });
     }
     const text = (value: unknown) => value as string | undefined;
@@ -128,57 +127,18 @@ router.get("/rename/preview", async (req, res) => {
   }
 });
 
-router.post("/rename/library/preview", async (_req, res) => {
+router.post("/rename/library", async (_req, res) => {
   try {
     const commandId = await withSqliteWriteGate(() => CommandQueueManager.push(
       CommandNames.RenameFiles,
-      { library: true, dryRun: true, title: "Rename library preview" },
-      "library-rename-preview",
+      { library: true, title: "Rename library" },
+      "library-rename",
       CommandPriority.Low,
       CommandTrigger.Manual,
-    ), "route:library-files:rename-preview");
+    ), "route:library-files:rename-library");
     res.status(202).json({ commandId });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
-  }
-});
-
-router.get("/rename/library/preview", (req, res) => {
-  try {
-    const raw = req.query.commandId;
-    if (typeof raw !== "string" || !/^\d+$/.test(raw)) {
-      return res.status(400).json({ detail: "commandId is required" });
-    }
-    const commandId = Number(raw);
-    const report = readLibraryMaintenanceCommand(commandId, CommandNames.RenameFiles);
-    if (!report) {
-      return res.status(404).json({ detail: "Rename library command was not found" });
-    }
-    res.json(report);
-  } catch (error: any) {
-    res.status(isRequestValidationError(error) ? 400 : 500).json({ detail: error.message });
-  }
-});
-
-router.post("/rename/library/apply", async (req, res) => {
-  try {
-    const body = getObjectBody(req.body);
-    rejectUnknownKeys(body, ["previewCommandId"]);
-    const previewCommandId = getRequiredInteger(body, "previewCommandId");
-    const preview = readLibraryMaintenanceCommand(previewCommandId, CommandNames.RenameFiles);
-    if (!preview || preview.mode !== "preview" || preview.status !== "completed") {
-      return res.status(400).json({ detail: "A completed library rename preview is required" });
-    }
-    const commandId = await withSqliteWriteGate(() => CommandQueueManager.push(
-      CommandNames.RenameFiles,
-      { library: true, dryRun: false, previewCommandId, title: "Rename library" },
-      "library-rename-apply",
-      CommandPriority.Low,
-      CommandTrigger.Manual,
-    ), "route:library-files:rename-apply");
-    res.status(202).json({ commandId, previewCommandId });
-  } catch (error: any) {
-    res.status(isRequestValidationError(error) ? 400 : 500).json({ detail: error.message });
   }
 });
 

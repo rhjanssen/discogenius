@@ -67,7 +67,7 @@ const CheckmarkCircle24 = bundleIcon(CheckmarkCircle24Filled, CheckmarkCircle24R
 const Filter24 = bundleIcon(Filter24Filled, Filter24Regular);
 const MoreHorizontal24 = bundleIcon(MoreHorizontal24Filled, MoreHorizontal24Regular);
 
-export type LibrarySortBy = "name" | "releaseDate" | "popularity" | "scannedAt";
+export type LibrarySortBy = "name" | "releaseDate" | "popularity" | "scannedAt" | "size";
 export type LibrarySortDirection = "asc" | "desc";
 export type LibraryViewMode = "grid" | "list";
 
@@ -204,7 +204,7 @@ function LibrarySortMenu({
   const sortDirectionOptions: LibrarySortDirection[] = sortBy === "name" ? ["asc", "desc"] : ["desc", "asc"];
   const getSortDirectionLabel = (dir: LibrarySortDirection) => {
     if (sortBy === "name") return dir === "asc" ? "A → Z" : "Z → A";
-    if (sortBy === "popularity") return dir === "asc" ? "Low → High" : "High → Low";
+    if (sortBy === "popularity" || sortBy === "size") return dir === "asc" ? "Low → High" : "High → Low";
     return dir === "asc" ? "Oldest → Newest" : "Newest → Oldest";
   };
 
@@ -250,6 +250,7 @@ function LibrarySortMenu({
             <MenuItemRadio name="sortBy" value="popularity">
               Popularity
             </MenuItemRadio>
+            {selectedTab === "artists" ? <MenuItemRadio name="sortBy" value="size">Size on Disk</MenuItemRadio> : null}
             <MenuItemRadio name="sortBy" value="scannedAt">
               Last Scanned
             </MenuItemRadio>

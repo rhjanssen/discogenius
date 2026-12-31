@@ -1360,3 +1360,25 @@ test("playlist same-artist resolution batches via idx_artist_metadata_name and l
     }
   }
 });
+
+test("an update clears what is left of the artwork clean-up and never runs a waiting preview as a real rename", () => {
+  db.exec(`
+    CREATE TABLE ArtworkCacheRetirement (command_id INTEGER, phase TEXT);
+    CREATE TRIGGER preserve_prepared_artwork_cache_retirement BEFORE DELETE ON commands
+      WHEN EXISTS (SELECT 1 FROM ArtworkCacheRetirement WHERE command_id = OLD.id)
+      BEGIN SELECT RAISE(ABORT, 'Recover prepared artwork cache retirement'); END;
+    INSERT INTO commands (id, name, payload, status) VALUES
+      (9001, 'CleanupArtworkCache', '{}', 'completed'),
+      (9002, 'RenameFiles', '{"library":true,"dryRun":true}', 'queued'),
+      (9003, 'RetagFiles', '{"library":true,"dryRun":true}', 'started'),
+      (9004, 'RenameFiles', '{"library":true}', 'queued');
+    INSERT INTO ArtworkCacheRetirement VALUES (9001, 'prepared');
+  `);
+
+  dbModule.initDatabase();
+
+  assert.deepEqual(db.prepare("SELECT id, status FROM commands WHERE id > 9001 ORDER BY id").all(), [
+    { id: 9002, status: "cancelled" }, { id: 9003, status: "cancelled" }, { id: 9004, status: "queued" },
+  ]);
+  db.exec("DELETE FROM commands");
+});

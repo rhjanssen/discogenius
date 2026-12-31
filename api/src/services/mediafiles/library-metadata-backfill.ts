@@ -112,28 +112,6 @@ class LibraryMetadataBackfillService {
         return result;
     }
 
-    async fillMissingMetadataFilesForLibrary(
-        options: MetadataFillOptions = {},
-    ): Promise<MetadataFillResult> {
-        const artistRows = db.prepare(`
-      SELECT DISTINCT artist_metadata_id
-      FROM TrackFiles
-      WHERE artist_metadata_id IS NOT NULL
-      ORDER BY artist_metadata_id ASC
-    `).all() as Array<{ artist_metadata_id: number }>;
-
-        const totals: MetadataFillResult = { downloaded: 0, failed: 0, skipped: 0 };
-
-        for (const row of artistRows) {
-            const result = await this.fillMissingMetadataFiles(String(row.artist_metadata_id), options);
-            totals.downloaded += result.downloaded;
-            totals.failed += result.failed;
-            totals.skipped += result.skipped;
-        }
-
-        return totals;
-    }
-
     private async fillArtistMetadata(
         artistId: string,
         artistFolder: string,

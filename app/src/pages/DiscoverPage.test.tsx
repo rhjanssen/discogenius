@@ -46,7 +46,7 @@ function renderPage(recent: DiscoverAlbumContract[], popular: PopularMusicContra
 beforeEach(() => { vi.restoreAllMocks(); });
 
 it("adds an album or an artist only when you ask for it", async () => {
-  const monitorAlbum = vi.spyOn(api, "monitorAlbum").mockResolvedValue(undefined);
+  const monitorAlbum = vi.spyOn(api, "setAlbumMonitored").mockResolvedValue({});
   const monitorArtist = vi.spyOn(api, "monitorArtist").mockResolvedValue(undefined);
   renderPage([album("1")], {
     enabled: true, freshReleases: [], albums: [album("2"), { ...album("3"), monitored: true }],
@@ -58,11 +58,11 @@ it("adds an album or an artist only when you ask for it", async () => {
   expect(monitorAlbum).not.toHaveBeenCalled();
   const recent = screen.getByRole("region", { name: "New from your artists" });
   fireEvent.click(await within(recent).findByRole("button", { name: /monitor/i }));
-  await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("1", { allLibraries: true }, true));
+  await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("1", true));
   fireEvent.click(within(popular).getByRole("button", { name: "Monitor Album 2" }));
-  await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("2", { allLibraries: true }, true));
+  await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("2", true));
   fireEvent.click(within(popular).getByRole("button", { name: "Unmonitor Album 3" }));
-  await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("3", { allLibraries: true }, false));
+  await waitFor(() => expect(monitorAlbum).toHaveBeenCalledWith("3", false));
 
   expect(screen.queryByRole("button", { name: "Monitor Bastille" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Monitor Bakermat" }));

@@ -571,7 +571,18 @@ function ensureIndexDefinition(name: string, createSql: string): void {
  */
 function ensureLibraryLookupIndexes(): void {
   db.exec(RETIRED_INDEXES.map((index) => `DROP INDEX IF EXISTS ${index};`).join("\n"));
-  db.exec("DROP TABLE IF EXISTS MediaCoverProxyCache");
+  db.exec(`
+    DROP TABLE IF EXISTS MediaCoverProxyCache;
+    DROP TRIGGER IF EXISTS preserve_prepared_artwork_cache_retirement;
+    DROP TABLE IF EXISTS ArtworkCacheFolders;
+    DROP TABLE IF EXISTS ArtworkCacheInventories;
+    DROP TABLE IF EXISTS ArtworkCacheRuns;
+    DROP TABLE IF EXISTS ArtworkCacheRetirement;
+    -- Previews of a whole-library rename or retag, which exist no more, must not run as the real thing.
+    UPDATE commands SET status = 'cancelled', completed_at = CURRENT_TIMESTAMP
+      WHERE status IN ('queued', 'started') AND name IN ('RenameFiles', 'RetagFiles')
+        AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.dryRun') END = 1;
+  `);
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_track_files_artist_size
       ON TrackFiles(canonical_artist_mbid, file_type, file_size);
