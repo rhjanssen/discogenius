@@ -107,3 +107,14 @@ test("the lyrics of a file come from its sidecar, in playing order and without L
   fs.rmSync(plain);
   assert.equal((await fetch(lyricsUrl.replace(/\d+\/lyrics$/u, "999/lyrics"))).status, 404);
 });
+
+test("the stray files page finds the last completed scan that listed them", async () => {
+  const latest = () => fetch(url.replace(/stream\/\d+$/, "cleanup/latest"));
+  assert.equal((await latest()).status, 404);
+  const scan = dbModule.db.prepare("INSERT INTO commands (name, status, payload) VALUES ('RescanFolders', ?, ?)");
+  const listed = JSON.stringify({ rootInventory: { cleanupPlanVersion: 1 } });
+  const expected = Number(scan.run("completed", listed).lastInsertRowid);
+  scan.run("completed", "{}");
+  scan.run("started", listed);
+  assert.deepEqual(await (await latest()).json(), { inventoryCommandId: expected });
+});

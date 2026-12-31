@@ -44,7 +44,7 @@ const {
 } = await import("../services/download/download-offer-fallback.js");
 const { resolveProviderPreviewTrackForCanonicalTrack } = await import("../services/metadata/provider-track-resolver.js");
 const { countReleaseTracks } = await import("../services/mediafiles/organizer.js");
-const { listMissingEditions } = await import("../services/music/missing-editions-service.js");
+const { listMissingEditions } = await import("../test-support/library-lists.js");
 const { recordProviderAuthFailure, recordProviderAuthOk } = await import("../services/providers/provider-auth-state.js");
 const { ArtworkMutationJournal } = await import("../services/metadata/artwork-mutation-journal.js");
 const { getLyricsForProviderMedia } = await import("../services/extras/lyrics/lyric-service.js");
@@ -720,7 +720,7 @@ test("choosing the next download reads the order from an index, not every waitin
 });
 
 test("a queue page works out the positions without opening the waiting rows ahead of it", async () => {
-  const { readQueuePage } = await import("../services/download/download-queue-reader.js");
+  const { selectQueuePage } = await import("../services/download/download-queue-reader.js");
   db.exec("DELETE FROM DownloadQueue");
   const insert = db.prepare(`
     INSERT INTO DownloadQueue (ref_key, media_kind, command_name, provider, title, queue_order, payload)
@@ -728,13 +728,13 @@ test("a queue page works out the positions without opening the waiting rows ahea
   `);
   [1, 2, 2, 2, 3].forEach((order, index) => insert.run(`page-${index}`, `Song ${index}`, order));
   const statements = await captureStatements(() => {
-    const first = readQueuePage(db, { limit: 2, offset: 0 });
-    const second = readQueuePage(db, { limit: 2, offset: 2 });
+    const first = selectQueuePage(db, { limit: 2, offset: 0 });
+    const second = selectQueuePage(db, { limit: 2, offset: 2 });
     assert.deepEqual(second.queuePositionEntries.map(([, position]) => position), [3, 4]);
-    const next = readQueuePage(db, { limit: 2, cursor: first.nextCursor ?? undefined });
-    assert.deepEqual(next.rows.map((row) => row.id), second.rows.map((row) => row.id));
+    const next = selectQueuePage(db, { limit: 2, cursor: first.nextCursor ?? undefined });
+    assert.deepEqual(next.ids, second.ids);
     assert.deepEqual(
-      readQueuePage(db, { limit: 5, offset: 0, provider: "tidal" }).queuePositionEntries.map(([, position]) => position),
+      selectQueuePage(db, { limit: 5, offset: 0, provider: "tidal" }).queuePositionEntries.map(([, position]) => position),
       [1, 2, 3, 4, 5],
     );
   });

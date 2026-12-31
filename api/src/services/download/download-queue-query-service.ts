@@ -2,10 +2,11 @@ import { presentFailure } from "../commands/failure-presentation.js";
 import { db } from "../../database.js";
 import {
   attachStartedCommandPayloads,
-  readQueuePage,
+  readQueueRows,
+  selectQueuePage,
   WAIT_QUEUE_LIST_SQL,
   type QueuePageQuery,
-  type QueuePageRawResult,
+  type QueuePageSelection,
   type WaitQueueJoinedRow,
 } from "./download-queue-reader.js";
 import { planTrackDisplayQualitySql, variantDisplayQualitySql, variantTierRankSql } from "../../utils/display-quality-sql.js";
@@ -17,8 +18,8 @@ import type {
   QueueListResponseContract,
   QueueStatusContract,
 } from "../../contracts/status.js";
-import { runRead } from "../database/read-workers.js";
-import { providerAudioQualityRank } from "../providers/provider-offer-ranking.js";
+import { readInParts, runRead } from "../database/read-workers.js";
+import { bestOfferedQuality } from "../providers/provider-offer-ranking.js";
 import { downloadProcessor } from "./download-processor.js";
 import { downloadEvents } from "./download-events.js";
 import { DownloadWaitQueue } from "./download-wait-queue.js";
@@ -205,18 +206,6 @@ function resetTracksForImport(tracks?: QueueItemContract["tracks"]): QueueItemCo
     ...track,
     status: track.status === "skipped" ? "skipped" : "queued",
   }));
-}
-
-/** The best quality among the tracks a download asks for. Its plan can be gone by the time it is history. */
-function resolveOfferedQuality(payload: Record<string, unknown> | undefined): string | null {
-  const provider = getOptionalString(payload?.provider);
-  const offers = Array.isArray(payload?.trackOffers) ? payload.trackOffers as Array<{ quality?: unknown }> : [];
-  return offers
-    .map((offer) => getOptionalString(offer?.quality))
-    .filter((quality): quality is string => Boolean(quality))
-    .reduce<string | null>((best, quality) => (
-      best && providerAudioQualityRank(provider, best) >= providerAudioQualityRank(provider, quality) ? best : quality
-    ), null);
 }
 
 type QueueMetadataBatch = {
@@ -850,7 +839,7 @@ function loadQueueMetadataBatch(jobs: QueueJobRow[]): QueueMetadataBatch {
       cover = resolvedAlbumCovers.get(albumId) ?? cover;
     }
     const acquisitionPlanId = getOptionalNumber(job.payload?.acquisitionPlanId);
-    const directQuality = getOptionalString(job.payload?.quality) ?? resolveOfferedQuality(job.payload);
+    const directQuality = getOptionalString(job.payload?.quality) ?? bestOfferedQuality(job.payload);
     if (!directQuality && acquisitionPlanId != null && acquisitionPlanId > 0) {
       planIds.push(acquisitionPlanId);
     }
@@ -1347,29 +1336,30 @@ export class DownloadQueueQueryService {
     return counts;
   }
 
-  private static mapRawQueuePage(raw: QueuePageRawResult): QueueListResponseContract {
-    const jobs = raw.rows.map((row) => waitRowToQueueJob(row));
-    const queuePositionById = new Map<number, number>(raw.queuePositionEntries);
+  /** Rows in the order asked. `selectQueuePage` says which ones are on a page. */
+  static readQueueItems(ids: number[]): QueueItemContract[] {
+    const jobs = readQueueRows(db, ids).map((row) => waitRowToQueueJob(row));
     const batch = loadQueueMetadataBatch(jobs);
-    const items = jobs.map((job, index) => this.mapDownloadQueueJob(job, queuePositionById.get(job.id), batch, index));
+    return jobs.map((job, index) => this.mapDownloadQueueJob(job, batch, index));
+  }
 
-    return {
-      items,
-      total: raw.total,
-      limit: raw.limit,
-      offset: raw.offset,
-      hasMore: raw.hasMore,
-      nextCursor: raw.nextCursor,
-    };
+  private static toQueuePage(selection: QueuePageSelection, items: QueueItemContract[]): QueueListResponseContract {
+    const { ids: _ids, queuePositionEntries, ...page } = selection;
+    const positions = new Map(queuePositionEntries);
+    return { ...page, items: items.map((item) => ({ ...item, queuePosition: positions.get(item.id) })) };
   }
 
   static getQueue(params: QueuePageQuery): QueueListResponseContract {
-    return this.mapRawQueuePage(readQueuePage(db, params));
+    const selection = selectQueuePage(db, params);
+    return this.toQueuePage(selection, this.readQueueItems(selection.ids));
   }
 
   static getQueueAsync(params: QueuePageQuery): Promise<QueueListResponseContract> {
     const key = `queue:${params.limit}:${params.offset ?? 0}:${params.cursor ?? ""}:${params.status ?? ""}:${params.provider ?? ""}:${params.album ?? ""}`;
-    return this.getSnapshot(key, () => runRead("queuePage", params));
+    return this.getSnapshot(key, async () => {
+      const selection = await runRead("selectQueuePage", params);
+      return this.toQueuePage(selection, await readInParts(selection.ids, (ids) => runRead("readQueueItems", ids)));
+    });
   }
 
   static getQueueHistoryAsync(params: QueueHistoryPageQuery): Promise<QueueListResponseContract> {
@@ -1426,7 +1416,7 @@ export class DownloadQueueQueryService {
 
     const batch = loadQueueMetadataBatch(jobs);
     return {
-      items: jobs.map((job, index) => this.mapDownloadQueueJob(job, undefined, batch, index)),
+      items: jobs.map((job, index) => this.mapDownloadQueueJob(job, batch, index)),
       total,
       limit: params.limit,
       offset: params.offset,
@@ -1450,13 +1440,12 @@ export class DownloadQueueQueryService {
     const jobs = rows.map((row) => waitRowToQueueJob(row));
     const batch = loadQueueMetadataBatch(jobs);
     return jobs
-      .map((job, index) => buildProgressFromQueueItem(this.mapDownloadQueueJob(job, undefined, batch, index)))
+      .map((job, index) => buildProgressFromQueueItem(this.mapDownloadQueueJob(job, batch, index)))
       .filter((item): item is DownloadProgressContract => item !== null);
   }
 
   static mapDownloadQueueJob(
     job: QueueJobRow,
-    queuePosition?: number,
     batch?: QueueMetadataBatch,
     batchIndex = 0,
   ): QueueItemContract {
@@ -1488,7 +1477,7 @@ export class DownloadQueueQueryService {
     );
     const acquisitionPlanId = getOptionalNumber(job.payload?.acquisitionPlanId);
     let quality = getOptionalString(job.payload?.quality)
-      ?? resolveOfferedQuality(job.payload)
+      ?? bestOfferedQuality(job.payload)
       ?? (acquisitionPlanId != null ? metadataBatch.planQualities.get(acquisitionPlanId) ?? null : null);
     const slot = getOptionalString(job.payload?.slot)
       ?? getOptionalString(job.payload?.librarySlot)
@@ -1595,7 +1584,6 @@ export class DownloadQueueQueryService {
       size: typeof downloadState.size === "number" ? downloadState.size : undefined,
       sizeleft: typeof downloadState.sizeleft === "number" ? downloadState.sizeleft : undefined,
       tracks,
-      queuePosition,
       slot,
       ref_key: job.ref_id ?? null,
       plan_id: job.plan_id ?? null,

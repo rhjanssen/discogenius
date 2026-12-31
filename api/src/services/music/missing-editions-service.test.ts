@@ -6,7 +6,8 @@ import { closeActiveSchemaDb, openActiveSchemaDb, prepareActiveSchemaEnv } from 
 
 const { tempDir } = prepareActiveSchemaEnv("missing-editions");
 const { db, dbModule } = await openActiveSchemaDb();
-const { downloadMissingEdition, listMissingEditions } = await import("./missing-editions-service.js");
+const { downloadMissingEdition } = await import("./missing-editions-service.js");
+const { listMissingEditions } = await import("../../test-support/library-lists.js");
 after(() => closeActiveSchemaDb(dbModule, tempDir));
 
 const insertId = (sql: string, ...values: unknown[]) => Number(db.prepare(sql).run(...values).lastInsertRowid);

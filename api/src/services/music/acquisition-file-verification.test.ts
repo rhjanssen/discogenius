@@ -12,6 +12,8 @@ const { withVerifiedAcquisitionFiles, importedQualitySatisfies, importedFidelity
 const { observedFactsFromFile } = await import('../providers/audio-facts.js');
 const { QualityProfileRepository } = await import('./quality-profile-policy.js');
 const { DownloadWaitQueue } = await import('../download/download-wait-queue.js');
+const { DownloadQueueQueryService } = await import('../download/download-queue-query-service.js');
+const { queueAcquisitionPlan } = await import('./acquisition-plan-executor.js');
 const { acquireMediaFileLocks } = await import('../mediafiles/media-file-lock.js');
 const { DownloadProcessor } = await import('../download/download-processor.js');
 const {persistDownloadedProviderProvenance} = await import('../mediafiles/downloaded-tracks-import-service.js');
@@ -133,6 +135,19 @@ test('verified complete acquisition retires its exact waiting row with completed
     assert.equal(history.length, 1);
     assert.equal(history[0].status, 'completed');
     assert.equal(JSON.parse(history[0].payload).downloadState.statusMessage, 'Everything on offer is already imported; files verified');
+});
+test('a waiting album keeps its request and quality; its tracks come from the plan when it starts', () => {
+    db.exec('DELETE FROM TrackFiles');
+    const queued = queueAcquisitionPlan(db, 1);
+    const waiting = DownloadWaitQueue.get(queued.commandId!)!;
+    assert.equal(waiting.payload.releaseMbid, 'release');
+    assert.equal(waiting.payload.trackOffers, undefined);
+    assert.equal(waiting.payload.downloadState, undefined);
+    assert.equal(DownloadQueueQueryService.getQueue({ limit: 10, offset: 0 }).items[0].quality, 'lossless');
+    const claimed = DownloadWaitQueue.claim(waiting.id);
+    const command = JSON.parse((db.prepare('SELECT payload FROM commands WHERE id=?').get(claimed!.commandId) as { payload: string }).payload);
+    assert.equal(command.trackOffers.length, 1);
+    assert.equal(command.downloadState.tracks.length, 1);
 });
 test('an album leaves the queue when every track on offer is imported, also when the offer lacks one', async () => {
     db.exec('UPDATE AcquisitionPlans SET target_track_count=2');
