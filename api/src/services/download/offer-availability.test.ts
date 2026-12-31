@@ -294,7 +294,7 @@ test("pruneStaleOfferBugs removes resolved, unmonitored, unavailable, deleted, a
   );
 });
 
-/** One followed artist with one monitored album whose plan takes its only track from Apple Music. */
+/** One followed artist with one monitored album whose plan takes its only track from another edition at Apple Music. */
 function seedPlannedAlbum(name: string): void {
   const id = (sql: string, ...values: unknown[]) => Number(db.prepare(`${sql} RETURNING id`).pluck().get(...values));
   const libraryId = Number(db.prepare("SELECT id FROM Libraries ORDER BY id LIMIT 1").pluck().get());
@@ -304,15 +304,20 @@ function seedPlannedAlbum(name: string): void {
     "INSERT INTO Albums (mbid, artist_metadata_id, artist_mbid, title) VALUES (?, ?, ?, ?)",
     `rg-${name}`, artistId, `artist-${name}`, name,
   );
-  const editionId = id(
-    "INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_metadata_id, artist_mbid, title) VALUES (?, ?, ?, ?, ?, ?)",
-    `rel-${name}`, albumId, `rg-${name}`, artistId, `artist-${name}`, name,
-  );
   const recordingId = id("INSERT INTO Recordings (mbid, title) VALUES (?, ?)", `rec-${name}`, name);
-  const trackId = id(
-    "INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title) VALUES (?, ?, ?, ?, ?, 1, 1, ?)",
-    `track-${name}`, editionId, `rel-${name}`, recordingId, `rec-${name}`, name,
-  );
+  const edition = (key: string) => {
+    const editionId = id(
+      "INSERT INTO AlbumEditions (mbid, release_group_id, release_group_mbid, artist_metadata_id, artist_mbid, title) VALUES (?, ?, ?, ?, ?, ?)",
+      `${key}-${name}`, albumId, `rg-${name}`, artistId, `artist-${name}`, name,
+    );
+    const trackId = id(
+      "INSERT INTO Tracks (mbid, album_edition_id, release_mbid, recording_id, recording_mbid, medium_position, position, title) VALUES (?, ?, ?, ?, ?, 1, 1, ?)",
+      `track-${key}-${name}`, editionId, `${key}-${name}`, recordingId, `rec-${name}`, name,
+    );
+    return { editionId, trackId };
+  };
+  const { editionId, trackId } = edition("rel");
+  const source = edition("source");
   id("INSERT INTO LibraryAlbums (library_id, release_group_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)", libraryId, albumId);
   const libraryEditionId = id(
     "INSERT INTO LibraryEditions (library_id, edition_id, selection_mode, curation_version) VALUES (?, ?, 'auto', 1)",
@@ -335,13 +340,13 @@ function seedPlannedAlbum(name: string): void {
   const editionMatchId = id(
     `INSERT INTO ProviderEditionMatches (provider_edition_item_id, edition_id, match_state, decision_source, relation, confidence, method, matcher_version)
      VALUES (?, ?, 'accepted', 'automatic', 'exact', 1, 'test', 1)`,
-    albumItemId, editionId,
+    albumItemId, source.editionId,
   );
   const trackMatchId = id(
     `INSERT INTO ProviderTrackMatches (provider_track_item_id, provider_edition_member_id, provider_edition_match_id, track_id, recording_id,
        match_state, decision_source, confidence, method, matcher_version)
      VALUES (?, ?, ?, ?, ?, 'accepted', 'automatic', 1, 'test', 1)`,
-    trackItemId, memberId, editionMatchId, trackId, recordingId,
+    trackItemId, memberId, editionMatchId, source.trackId, recordingId,
   );
   const plan = seedSelectedAcquisitionPlan(db, { libraryEditionId, provider: "apple-music", coverage: 1, targetTrackCount: 1 });
   const sourceId = id(

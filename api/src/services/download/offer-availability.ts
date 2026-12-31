@@ -317,25 +317,22 @@ export async function probeOfferStreamability(target: OfferFailureTarget): Promi
 export function curateArtistsUsingOffer(database: Database.Database, offer: OfferFailureTarget): void {
   const entityType = normalizeOfferEntityType(offer.entityType);
   if (entityType === "video") return;
-  const editions = entityType === "track"
-    ? `SELECT plan.library_id, plan.edition_id
-       FROM ProviderItems item
-       JOIN ProviderTrackMatches match ON match.provider_track_item_id = item.id
-       JOIN AcquisitionPlanTracks planned ON planned.provider_track_match_id = match.id
-       JOIN AcquisitionPlans plan ON plan.id = planned.plan_id`
-    : `SELECT plan.library_id, plan.edition_id
-       FROM ProviderItems item
-       JOIN ProviderEditionMatches match ON match.provider_edition_item_id = item.id
-       JOIN AcquisitionPlans plan ON plan.edition_id = match.edition_id
-       JOIN AcquisitionPlanSources source ON source.plan_id = plan.id AND source.provider_edition_match_id = match.id`;
+  const trackMatches = entityType === "track"
+    ? "JOIN ProviderTrackMatches match ON match.provider_track_item_id = item.id"
+    : `JOIN ProviderEditionMembers member ON member.provider_edition_item_id = item.id
+       JOIN ProviderTrackMatches match ON match.provider_edition_member_id = member.id`;
   const artists = database.prepare(`
     SELECT DISTINCT artist.mbid, artist.name
-    FROM (${editions} WHERE item.provider = ? AND item.entity_type = ? AND item.provider_id = ?) planned
+    FROM ProviderItems item
+    ${trackMatches}
+    JOIN AcquisitionPlanTracks planned ON planned.provider_track_match_id = match.id
+    JOIN AcquisitionPlans plan ON plan.id = planned.plan_id
     JOIN LibraryEditions monitored
-      ON monitored.library_id = planned.library_id AND monitored.edition_id = planned.edition_id
+      ON monitored.library_id = plan.library_id AND monitored.edition_id = plan.edition_id
     JOIN LibraryEditionScopes scope ON scope.library_edition_id = monitored.id
     JOIN LibraryArtists library_artist ON library_artist.id = scope.library_artist_id
     JOIN ArtistMetadata artist ON artist.id = library_artist.artist_metadata_id
+    WHERE item.provider = ? AND item.entity_type = ? AND item.provider_id = ?
   `).all(
     String(offer.provider || "").trim().toLowerCase(),
     entityType,
