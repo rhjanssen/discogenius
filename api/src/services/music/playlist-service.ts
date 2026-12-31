@@ -1022,9 +1022,10 @@ async function lookUpAlbumOfSingle(recordingId: number, wantedTitle: string): Pr
 /**
  * Ask for what is new on the list, each thing once, and again for what failed.
  * A track is downloaded from the best known source, else as the service of the
- * playlist has it (for our own lists the services are searched first), or its album is monitored if that is what you chose. One that
- * is not in the catalogue is looked up there first, unless its artist is to be
- * followed too: then that brings the album.
+ * playlist has it (for our own lists the services are searched first), or its
+ * album is monitored if that is what you chose. One that is not in the catalogue
+ * is looked up there first, unless its artist is to be followed too: then that
+ * brings the album.
  */
 export async function requestNewMusic(
   playlistId: number,

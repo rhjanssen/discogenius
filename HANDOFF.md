@@ -81,8 +81,8 @@
   is stored without waste. 6,803 albums were queued on 31 December, about 3.4 TB, with 7.8 TB free: at least four days.
 
 ## Not verified yet
-- 2.73.0: the three playlist levels were tested with made-up lists and on a copy, not with a real list of a service. The
-  live library follows no playlist yet.
+- 2.73.0: the playlist levels ran with a real Deezer list and with Popular this week on a copy, up to the queue; the live library
+  follows no playlist yet, so no download came from one.
 - 2.72.4: that the re-check of all links has finished on the server, and that the search for better versions then replaces the
   103 files with another song and the 76 short ones. It runs only when no missing download waits.
 - After command 62563: resume the pool scrub.

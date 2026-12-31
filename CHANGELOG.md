@@ -19,6 +19,10 @@ All notable changes to this project are documented in this file.
 - Downloads are limited per streaming service and no longer in total as well, so a slow service never holds up another.
   `DISCOGENIUS_MAX_CONCURRENT_DOWNLOADS` no longer does anything.
 
+### Fixed
+- An artist you add after having looked at it earlier could stay without albums. The clean-up of unused data had removed
+  them, and the app did not ask for them again because the artist itself had not changed.
+
 ## [2.72.6] - 2026-12-31
 
 ### Fixed
