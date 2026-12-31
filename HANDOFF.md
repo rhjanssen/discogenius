@@ -1,11 +1,16 @@
 # Handoff
 
 ## State (31 December 2026)
-- 2.72.4 is the newest release: a source that is gone queues a curation of the artists who used it (`curateArtistsUsingOffer`)
+- 2.72.5 is the newest release: recordings with one ISRC and one length are the same song when only "extended", "edit" or
+  "single version" differs. For 95 artists of the live library that is 15 editions and 191 tracks less. Editions that do not
+  fit on the album page go into a menu. The check of the Apple Music wrapper no longer fails because the app waited for the disk.
+- 2.72.4: a source that is gone queues a curation of the artists who used it (`curateArtistsUsingOffer`)
   and no longer marks every plan of the library as outdated. Only a change of services or their order still does that.
   Matcher version 7: an ISRC that MusicBrainz lists under another song no longer decides. After the update every stored
-  link is decided again once (144,160 provider releases, about 20 minutes on a laptop, longer on hard disks); on a copy 97
-  releases changed, 144 songs moved to the track they are.
+  link is decided again once (144,160 provider releases, 15 minutes on a laptop, longer on hard disks). Whole run on a copy of
+  31 December: 278,229 of 278,542 planned songs stay covered, 105 of 23,851 plans cover fewer songs, 47 more, 18 plans end,
+  none stays outdated. About 58,000 of 1,386,219 links end, nearly all because the release has the barcode of a sibling
+  edition. Releases with the edition's own barcode are matched by length when titles miss their version (`sameProduct`).
 - 2.72.3: SQLite gets fixed statistics for acquisition plans, so a curation no longer reads the plans
   of the whole library per artist (Elton John: 32,842 to 13,372 pages for choosing editions, the same choice for 13 artists),
   and two reads of the download queue use only an index.
@@ -41,13 +46,16 @@
   (four club mixes on a Boney M. album from YouTube, one intro of a David Guetta mix) are there in another mix or edition.
 - 3,017 files stand on 430 editions that are not monitored. 2,046 belong to artists who are not followed, whose files stay.
   685 hold music that no monitored edition has, and stay. The other files of followed artists wait for a download to end.
+- 2.72.4 is live since 31 December 09:53. Healthy, no snapshot left, twelve downloads completed in the first minutes. With
+  curation and downloads running, the first page of queue, artists and albums takes 2-25 ms when warm (6.4 s for the queue
+  just after the start). The second library-wide curation (command 62563) went on after the restart: 254 of 610 at 10:37.
 - 2.72.3: the curation of all 610 artists (command 62182) ended on 31 December at 07:59. On the busy server it did 28
   artists in 8 minutes instead of 17 in 21, though artists differ in size.
 - Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
   even hold an HTML error page. The import did not notice until 2.72.1. Reading the last 128 kB of a FLAC finds suspects;
-  playing each one fully proves it (2 of 51 suspects were fine). 162 proven files went to the recycle bin with
-  `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. Of the bad period part 3 of 7
-  is done as well (6,000 files, 5 more proven and removed); parts 4 to 7 are being read.
+  playing each one fully proves it (2 of 51 suspects were fine). 181 proven files went to the recycle bin with
+  `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. The whole bad period has been
+  read (8 parts), so this check is finished.
 - Every file against the length its service lists (207,450 files, on a copy of 31 December): 83 are shorter than both the
   service and MusicBrainz say. Seven were clips of 15 seconds from Apple Music (Bruckner's Seventh, Rush, Armin van Buuren) and
   went to the recycle bin. The other 76 are mostly short edits that YouTube Music delivered for a 12" version; they stay until
@@ -55,7 +63,13 @@
 - 103 files hold another song than their track. The wrong links behind them are repaired by matcher version 7.
 - 2.72.0: while an artist page waited 21 s for the disk, `queue/status` and `stats` answered in 0.2-0.5 s.
 
+- The internet line sets the pace of the downloads: 12.3 MB/s, which is 100 Mbit/s, for minutes on end, and what comes in
+  is stored without waste. 6,803 albums were queued on 31 December, about 3.4 TB, with 7.8 TB free: at least four days.
+
 ## Not verified yet
+- 2.72.4: that the re-check of all links has finished on the server, and that the search for better versions then replaces the
+  103 files with another song and the 76 short ones. It runs only when no missing download waits.
+- After command 62563: resume the pool scrub.
 - 2.71.2: 26 albums of 30 December were checked file by file (421 songs): folders, numbers and lengths were right.
   Of three, older files carried another cover, and hybrid albums had labels of the donor album. Both are repaired
   by the library retag, which opens every file once because the stored stamps are of the old form.

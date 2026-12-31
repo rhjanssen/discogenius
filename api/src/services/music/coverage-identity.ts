@@ -195,6 +195,9 @@ const NEUTRAL_QUALIFIERS = new Set([
 /** How a title says it is the shorter version made for a single. */
 const SINGLE_VERSION_QUALIFIERS = new Set(["edit", "radio edit", "radio version", "single version"]);
 
+/** Words that only say how long a version is. "mix" belongs to them in "extended mix". */
+const LENGTH_QUALIFIERS = new Set([...SINGLE_VERSION_QUALIFIERS, "extended", "full length"]);
+
 /** `Title (live at X) [remix]` → base `title`, qualifiers `live`, `remix`. */
 export interface RecordingVersion {
   baseTitle: string;
@@ -586,7 +589,7 @@ function factsCompatible(left: RecordingFacts, right: RecordingFacts): Compatibi
   }
   if (otherArtist(left, right)) return { compatible: false, reason: "artist_mismatch" };
   if (statementsConflict(left, right)
-    || (left.versionKey !== right.versionKey && !occasionWordingOnly(left, right))) {
+    || (left.versionKey !== right.versionKey && !occasionWordingOnly(left, right) && !lengthWordingOnly(left, right))) {
     return { compatible: false, reason: "version_mismatch" };
   }
   const lengthUnknown = lengthGap(left.recording, right.recording) === Number.POSITIVE_INFINITY;
@@ -615,6 +618,23 @@ function occasionWordingOnly(left: RecordingFacts, right: RecordingFacts): boole
     if (!leftQualifiers.has(qualifier) && !OCCASION_QUALIFIERS.has(qualifier)) return false;
   }
   return true;
+}
+
+/**
+ * "DJ Fresh remix" and "DJ Fresh extended remix" with one ISRC and one length
+ * are one track: what the words claim about the length is then not true of one.
+ */
+function lengthWordingOnly(left: RecordingFacts, right: RecordingFacts): boolean {
+  if (lengthGap(left.recording, right.recording) >= 1000) return false;
+  const isrcs = new Set((left.recording.isrcs ?? []).map(normalizeIsrc).filter(Boolean));
+  if (!right.recording.isrcs?.some((isrc) => isrcs.has(normalizeIsrc(isrc)))) return false;
+  const [ours, theirs] = [left, right].map(({ versionKey }) => versionKey.split(",").filter(Boolean));
+  const different = [...ours.filter((word) => !theirs.includes(word)), ...theirs.filter((word) => !ours.includes(word))];
+  return onlyLengthWords(different);
+}
+
+function onlyLengthWords(words: readonly string[]): boolean {
+  return words.every((word) => LENGTH_QUALIFIERS.has(word) || (word === "mix" && words.includes("extended")));
 }
 
 /**
@@ -995,7 +1015,8 @@ export function resolveCoverageUnits(
       const lengths = candidateLengths(facts.recording);
       if (facts.recording.albumIds?.length || lengths.length === 0 || !isSingleVersion(facts)) continue;
       const longer = namesakes(id)
-        .filter(({ members }) => members.every((other) => other.versionKey === ""))
+        .filter(({ members }) => members.some((other) => other.versionKey === "")
+          && members.every((other) => onlyLengthWords(other.versionKey.split(",").filter(Boolean))))
         .map(({ root, members }) => ({
           root,
           length: Math.min(...members.flatMap((other) => other.recording.albumIds?.length ? candidateLengths(other.recording) : [])

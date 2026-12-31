@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.72.5] - 2026-12-31
+
+### Changed
+- Album editions that do not fit beside each other go into a menu instead of behind a scrollbar.
+
+### Fixed
+- An extra edition was followed for a song the library already had when MusicBrainz calls it "extended" or "edit" on one
+  release and not on the other. With the same recording code and the same length it is one song.
+- Apple Music was reported as gone, and came back seconds later, when the app itself was waiting for a slow disk at the
+  moment it checked the connection.
+- The log blamed another task for the database being busy when the app's own thread was the one that was slow.
+
 ## [2.72.4] - 2026-12-31
 
 ### Changed

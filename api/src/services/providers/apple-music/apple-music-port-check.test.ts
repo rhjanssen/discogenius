@@ -59,6 +59,18 @@ test("a hanging address does not hide an address that already accepted", async (
   }
 });
 
+test("an open port is not called closed because this thread was busy", async () => {
+  const { server, port } = await listenOnV4();
+  try {
+    const answer = checkTcpPort("127.0.0.1", port, 300);
+    const busyUntil = Date.now() + 600;
+    while (Date.now() < busyUntil);
+    assert.equal(await answer, true);
+  } finally {
+    await new Promise((resolve) => server.close(() => resolve(undefined)));
+  }
+});
+
 test("a port that refuses every address is closed", async () => {
   const { server, port } = await listenOnV4();
   await new Promise((resolve) => server.close(() => resolve(undefined)));

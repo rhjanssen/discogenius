@@ -398,7 +398,7 @@ test("ungated SQL labels fold to verb + table and long labels keep one slot", ()
   }
 });
 
-test("a writer that waits more than five seconds logs its wait and the holder that blocked it", async () => {
+async function slowWaits(jumps: number, jumpMs: number): Promise<string[]> {
   const actualNow = Date.now;
   let offset = 0;
   Date.now = () => actualNow() + offset;
@@ -407,12 +407,14 @@ test("a writer that waits more than five seconds logs its wait and the holder th
   console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
   registerSqliteWriteHoldBudget("retag:album-apply", {
     maxHoldMs: 10_000,
-    reason: "test simulates a 6s hold via clock jump to verify slow-wait logging",
+    reason: "test simulates a 6s hold via clock jumps to verify slow-wait logging",
   });
   try {
     const holder = withSqliteWriteMutexAsync(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      offset += 6_000;
+      for (let index = 0; index < jumps; index++) {
+        await new Promise((resolve) => setTimeout(resolve, 110));
+        offset += jumpMs;
+      }
     }, "retag:album-apply");
     const waiter = withSqliteWriteMutexAsync(() => "claimed", "download:claim");
     const quick = withSqliteWriteMutexAsync(() => "quick", "download:progress");
@@ -424,11 +426,20 @@ test("a writer that waits more than five seconds logs its wait and the holder th
     Date.now = actualNow;
     console.warn = actualWarn;
   }
-  const slow = warnings.filter((line) => line.startsWith("[SQLITE-WRITE]"));
+  return warnings.filter((line) => line.startsWith("[SQLITE-WRITE]"));
+}
+
+test("a writer that waits more than five seconds logs its wait and the holder that blocked it", async () => {
+  const slow = await slowWaits(25, 250);
   assert.equal(slow.length, 2, slow.join("\n"));
   assert.match(slow[0], /^\[SQLITE-WRITE\] download:claim waited (\d+)ms for the writer mutex \(acquired\); held by: retag:album-apply ~\d+ms$/);
   assert.ok(Number(/waited (\d+)ms/.exec(slow[0])![1]) >= 6_000);
   assert.match(slow[1], /download:progress waited \d+ms .*held by: .*retag:album-apply/);
+});
+
+test("a writer whose own thread did not run for seconds does not blame the holder", async () => {
+  const [line] = await slowWaits(1, 6_000);
+  assert.match(line, /^\[SQLITE-WRITE\] download:claim waited \d+ms .*held by: own thread busy ~6\d{3}ms/);
 });
 
 test("a writer that waits under five seconds logs nothing", async () => {
