@@ -222,9 +222,9 @@ class LibraryMetadataBackfillService {
         AND lf.album_edition_id IS NOT NULL
       GROUP BY lf.release_group_id, lf.library_id, lf.album_edition_id
     `).all(artistId) as any[];
-        await readFoldersAhead(db.prepare(
+        await readFoldersAhead((db.prepare(
             "SELECT file_path FROM TrackFiles WHERE artist_metadata_id = ? AND file_type = 'track'",
-        ).pluck().all(artistId) as string[]);
+        ).pluck().all(artistId) as string[]).map((file) => path.dirname(file)));
         const processedLibraryAlbums = new Set<string>();
 
         for (const [index, sourceAlbum] of albums.entries()) {

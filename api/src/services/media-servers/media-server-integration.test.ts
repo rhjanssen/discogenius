@@ -485,6 +485,13 @@ test("each changed folder is scanned once, only in the Plex library that has it"
   assert.deepEqual(scannedByPlex(), [], "a folder is not scanned again without a new change");
 });
 
+test("an address typed without http in front reaches the server", async () => {
+  const { checkMediaServer } = await import("./media-server-check.js");
+  configModule.updateConfig("media_servers", { plex_url: ` ${plexUrl.replace("http://", "")}/ ` });
+  assert.equal(configModule.getConfigSection("media_servers")!.plex_url, plexUrl);
+  assert.notEqual((await checkMediaServer("plex")).status, "error");
+});
+
 test("a folder that Plex could not be told about is told again later", async (t) => {
   const roots = await libraryRoots();
   const later: Array<() => void> = [];

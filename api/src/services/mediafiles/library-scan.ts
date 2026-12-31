@@ -927,7 +927,7 @@ export class DiskScanService {
             missing_since: string | null;
             missed_before: number | null;
         }>;
-        await readFoldersAhead(rows.map((row) => row.file_path));
+        await readFoldersAhead(rows.map((row) => path.dirname(row.file_path)));
 
         let removed = 0;
 

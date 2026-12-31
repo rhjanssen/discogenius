@@ -640,6 +640,12 @@ function normalizeNamingConfig(raw?: Partial<NamingConfig> | null): NamingConfig
   return { ...DEFAULT_CONFIG.naming, ...(raw || {}) };
 }
 
+/** People type 192.168.1.5:32400, as in the address bar of a browser. */
+function serverAddress(typed: string): string {
+  const address = typed.trim().replace(/\/+$/, "");
+  return !address || /^https?:\/\//i.test(address) ? address : `http://${address}`;
+}
+
 function normalizeMediaServersConfig(
   raw: Partial<MediaServersConfig> | null | undefined,
   pathConfig: PathConfig,
@@ -658,13 +664,13 @@ function normalizeMediaServersConfig(
   };
   return {
     plex_enabled: typeof raw?.plex_enabled === "boolean" ? raw.plex_enabled : defaults.plex_enabled,
-    plex_url: text(raw?.plex_url).replace(/\/+$/, ""),
+    plex_url: serverAddress(text(raw?.plex_url)),
     plex_token: text(raw?.plex_token),
     plex_music_path: folder("plex", "music"),
     plex_spatial_path: folder("plex", "spatial"),
     plex_video_path: folder("plex", "video"),
     jellyfin_enabled: typeof raw?.jellyfin_enabled === "boolean" ? raw.jellyfin_enabled : defaults.jellyfin_enabled,
-    jellyfin_url: text(raw?.jellyfin_url).replace(/\/+$/, ""),
+    jellyfin_url: serverAddress(text(raw?.jellyfin_url)),
     jellyfin_api_key: text(raw?.jellyfin_api_key),
     jellyfin_music_path: folder("jellyfin", "music"),
     jellyfin_spatial_path: folder("jellyfin", "spatial"),

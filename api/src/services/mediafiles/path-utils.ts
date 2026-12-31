@@ -132,15 +132,14 @@ async function asyncPathExists(targetPath: string): Promise<boolean> {
 }
 
 /**
- * List the folders of files that are about to be checked one by one. ZFS reads the facts of all files in a folder
+ * List folders whose files are about to be checked one by one. ZFS reads the facts of all files in a folder
  * along with their names, and a hard disk orders requests that wait together. On a busy pool a check took 19 ms per
  * file after this and 124 ms without.
  */
-export async function readFoldersAhead(filePaths: Iterable<string>): Promise<void> {
+export async function readFoldersAhead(folders: Iterable<string>): Promise<void> {
     const limit = pLimit(FOLDERS_READ_AT_ONCE);
-    const folders = new Set(Array.from(filePaths, (filePath) => path.dirname(filePath)));
     // A folder that is gone or closed is for the check itself to report.
-    await Promise.all(Array.from(folders, (folder) => limit(() => fs.promises.readdir(folder).catch(() => []))));
+    await Promise.all(Array.from(new Set(folders), (folder) => limit(() => fs.promises.readdir(folder).catch(() => []))));
 }
 
 /**

@@ -24,7 +24,7 @@ test("each folder is listed once before its files are checked, a few at a time, 
     }
   });
 
-  await readFoldersAhead([...albums, path.join(root, "gone")].flatMap((album) => [1, 2].map((track) => path.join(album, `${track}.flac`))));
+  await readFoldersAhead([...albums, path.join(root, "gone")].flatMap((album) => [album, album]));
 
   assert.deepEqual(listed.sort(), [...albums, path.join(root, "gone")].sort());
   assert.ok(most > 1 && most <= 8, `${most} at a time`);

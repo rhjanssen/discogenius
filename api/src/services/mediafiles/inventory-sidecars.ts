@@ -85,6 +85,21 @@ export function inspectInventorySidecar(file: string, root: string, siblings: st
         UNION ALL SELECT 1 FROM UnmappedFiles WHERE file_path=? LIMIT 1`).get(file,file,file)) {
         return { status: "owned" };
     }
+    const existingMetadata = db.prepare("SELECT * FROM MetadataFiles WHERE file_path=?").get(file) as Record<string,unknown> | undefined;
+    const existingLyric = db.prepare("SELECT * FROM LyricFiles WHERE file_path=?").get(file) as Record<string,unknown> | undefined;
+    if (existingMetadata && existingLyric) return { status: "unresolved" };
+    // A complete row is left as it is below, so spare the look at the album, the
+    // track and the recording of every song. Libraries that share a folder do get it.
+    const linked = lyric ? existingLyric : folderCover || folderNfo ? existingMetadata : undefined;
+    const needed = ["canonical_artist_mbid","canonical_release_group_mbid","canonical_release_mbid",
+        ...(lyric ? ["canonical_track_mbid","canonical_recording_mbid"] : [])];
+    // A lyric belongs to one song, a cover to the whole folder.
+    if (linked && needed.every(key => linked[key] != null) && (linked.track_file_id != null) === lyric) {
+        const libraries = db.prepare("SELECT id FROM Libraries WHERE root_path=?").pluck().all(root) as number[];
+        if (libraries.length === 1 && ExtraFileService.libraryIds(lyric ? "LyricFiles" : "MetadataFiles",Number(linked.id)).includes(libraries[0])) {
+            return { status: "owned" };
+        }
+    }
     // Jellyfin saves music backgrounds as backdrop, backdrop1, backdrop2,
     // etc. These roles can belong to either an artist or an edition: prefer
     // an exact artist directory, otherwise require unambiguous media siblings.
@@ -144,9 +159,6 @@ export function inspectInventorySidecar(file: string, root: string, siblings: st
         canonicalTrackMbid: folderScoped ? null : owner.track,
         canonicalRecordingMbid: folderScoped ? null : owner.recording,
     };
-    const existingMetadata = db.prepare("SELECT * FROM MetadataFiles WHERE file_path=?").get(file) as Record<string,unknown> | undefined;
-    const existingLyric = db.prepare("SELECT * FROM LyricFiles WHERE file_path=?").get(file) as Record<string,unknown> | undefined;
-    if (existingMetadata && existingLyric) return { status: "unresolved" };
     const existing = existingMetadata ? {table:"MetadataFiles" as const,row:existingMetadata}
         : existingLyric ? {table:"LyricFiles" as const,row:existingLyric} : undefined;
     if (existing) {

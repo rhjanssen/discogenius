@@ -108,17 +108,17 @@ test("a download in progress is neither reviewed nor offered for cleanup", async
 });
 
 test("inventory checkpoints large directories and resumes after database reopen", async () => {
-    for (let n = 0; n < 210; n++) fs.writeFileSync(path.join(root, `${n}.txt`), "preserved");
+    for (let n = 0; n < 610; n++) fs.writeFileSync(path.join(root, `${n}.txt`), "preserved");
     const job = claim();
     let continuation: unknown;
     try { await inventory.runRootInventoryWorkUnit(job, ctx); } catch (error) { continuation = error; }
     assert.equal(await outcome.persistCommandOutcome(job, continuation), "requeued");
     const checkpoint = queue.CommandQueueManager.get(job.id)!.payload.rootInventory!;
     assert.equal(checkpoint.complete, false);
-    assert.ok(checkpoint.files > 0 && checkpoint.files < 210);
+    assert.ok(checkpoint.files > 0 && checkpoint.files < 610);
     database.dbModule.closeDatabase(); database.dbModule.initDatabase();
     const result = await finish(claim(job.id));
-    assert.equal(result.files, 210);
+    assert.equal(result.files, 610);
     assert.equal(result.reviewFiles, 0);
 });
 
@@ -160,7 +160,7 @@ test("a discovered directory disappearing cannot complete the inventory", async 
 });
 
 test("root replacement between batches invalidates the persisted inventory", async () => {
-    for (let n = 0; n < 210; n++) fs.writeFileSync(path.join(root, `${n}.txt`), "original");
+    for (let n = 0; n < 610; n++) fs.writeFileSync(path.join(root, `${n}.txt`), "original");
     const job = claim();
     let continuation: unknown;
     try { await inventory.runRootInventoryWorkUnit(job, ctx); } catch (error) { continuation = error; }
@@ -178,7 +178,7 @@ test("root replacement between batches invalidates the persisted inventory", asy
 test("a listed album directory replacement cannot reuse its file cursor", async () => {
     const album = path.join(root, "Album");
     fs.mkdirSync(album);
-    for (let n = 0; n < 210; n++) fs.writeFileSync(path.join(album, `${n}.txt`), "original");
+    for (let n = 0; n < 610; n++) fs.writeFileSync(path.join(album, `${n}.txt`), "original");
     const job = claim();
     let continuation: unknown;
     try { await inventory.runRootInventoryWorkUnit(job, ctx); } catch (error) { continuation = error; }
