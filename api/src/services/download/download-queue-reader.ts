@@ -190,18 +190,15 @@ function computePendingPositions(
 
   if (!hasFilter) {
     // Unfiltered pending rows on the page are contiguous in (queue_order, id).
-    // Compute the anchor position once using idx_download_queue_unclaimed_order
-    // instead of running N correlated subqueries.
+    // Compute the anchor position once instead of running N correlated subqueries.
+    // As a row value: an OR of the two columns opens every row, with its payload.
     const first = pendingUnclaimed[0];
     const anchor = database.prepare(`
       SELECT COUNT(*) AS pos
       FROM DownloadQueue ahead
       WHERE ahead.command_id IS NULL
-        AND (
-          ahead.queue_order < ?
-          OR (ahead.queue_order = ? AND ahead.id <= ?)
-        )
-    `).get(first.queue_order, first.queue_order, first.id) as { pos?: number } | undefined;
+        AND (ahead.queue_order, ahead.id) <= (?, ?)
+    `).get(first.queue_order, first.id) as { pos?: number } | undefined;
     const basePos = Number(anchor?.pos || 1);
     return pendingUnclaimed.map((row, index) => [Number(row.id), basePos + index]);
   }
@@ -217,10 +214,7 @@ function computePendingPositions(
         SELECT COUNT(*)
         FROM DownloadQueue ahead
         WHERE ahead.command_id IS NULL
-          AND (
-            ahead.queue_order < page.queue_order
-            OR (ahead.queue_order = page.queue_order AND ahead.id <= page.id)
-          )
+          AND (ahead.queue_order, ahead.id) <= (page.queue_order, page.id)
       ) AS queuePosition
     FROM DownloadQueue page
     WHERE page.id IN (${idPlaceholders})
@@ -286,7 +280,7 @@ export function readQueuePage(database: Database.Database, params: QueuePageQuer
   // 1. Running rows (status = 'started')
   if (statusFilter !== "queued" && runningCount > 0 && (!cursor || cursor.s === 0)) {
     const runningKeyset = cursor
-      ? "AND (dq.queue_order > @cursorOrder OR (dq.queue_order = @cursorOrder AND dq.id > @cursorId))"
+      ? "AND (dq.queue_order, dq.id) > (@cursorOrder, @cursorId)"
       : "";
     const runningRows = database.prepare(`
       SELECT dq.id
@@ -309,7 +303,7 @@ export function readQueuePage(database: Database.Database, params: QueuePageQuer
   const remaining = fetchLimit - selectedIds.length;
   if (remaining > 0 && statusFilter !== "started" && pendingCount > 0) {
     const pendingKeyset = cursor && cursor.s === 1
-      ? "AND (dq.queue_order > @cursorOrder OR (dq.queue_order = @cursorOrder AND dq.id > @cursorId))"
+      ? "AND (dq.queue_order, dq.id) > (@cursorOrder, @cursorId)"
       : "";
     const pendingOffset = cursor ? 0 : Math.max(0, offset - runningCount);
 

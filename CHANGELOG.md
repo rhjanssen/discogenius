@@ -11,6 +11,10 @@ All notable changes to this project are documented in this file.
 ### Changed
 - Choosing the next download read up to two hundred waiting downloads with everything they carry, 7 to 9 seconds on a
   busy disk. It reads their order from an index and then only the one that is next.
+- A page far down the download queue took 15 seconds on a busy disk, to count how many downloads go before it.
+- Curating an artist read the plans of the whole library to see which songs other artists already bring in, 60%
+  of all reads for that step. The check for better versions did the same for every track. SQLite now knows how
+  many plans a library has, and starts from the songs.
 
 ## [2.72.2] - 2026-12-31
 
