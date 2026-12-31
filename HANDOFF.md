@@ -1,7 +1,10 @@
 # Handoff
 
 ## State (31 December 2026)
-- 2.72.2 is the newest release: steps that kept the one database writer busy while they read a slow disk (plans during a
+- 2.72.3 is the newest release: SQLite gets fixed statistics for acquisition plans, so a curation no longer reads the plans
+  of the whole library per artist (Elton John: 32,842 to 13,372 pages for choosing editions, the same choice for 13 artists),
+  and two reads of the download queue use only an index.
+- 2.72.2: steps that kept the one database writer busy while they read a slow disk (plans during a
   curation, up to 35 s; deleting from a page; the rebind after a scan) read first or make room, and a curation that gets
   on is not stopped by restarts.
 - 2.72.1: the import refuses a FLAC that was cut off between two frames, which decodes without
@@ -20,6 +23,9 @@
   resume it with `sudo zpool scrub HDDs` when the library-wide curation is done. Pausing halved the megabytes read, but the disks
   stayed 72-83% busy (about 120 random reads per second each) and pages were not clearly faster. An SSD for the app data, which
   Robert plans, is what would help.
+- 2.72.2: with the scrub paused the app read 3.6 MB/s from the disks instead of 53 (one sample of 45 s each) and the disks were
+  49-68% busy. A page of the queue took 0.4 to 0.9 s. The app has no memory limit (1.2 GB in use); more memory would not help,
+  because free memory is already the ZFS cache of the same database file.
 
 - 2.71.2: 29 lossless files that a compressed download had replaced are back from the recycle bin. Put back beside the
   compressed file, that one deleted with `DELETE /api/v1/trackfile/:id`, then a scan of the artist links the original.

@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.72.3] - 2026-12-31
+
 ### Fixed
 - The message after a partly imported album called every other song "still wanted", also one that the library already had
   in a better copy.
