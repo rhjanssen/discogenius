@@ -485,14 +485,20 @@ test("a list Discogenius makes itself downloads too, after a search at the servi
   assert.equal(db.prepare("SELECT COUNT(*) FROM commands WHERE name = 'FindTrack' AND status = 'queued'").pluck().get(), 1, "searched again after a failure");
   await choose("albums");
   assert.deepEqual(policies(), ["none"]);
-  db.exec(`CREATE TEMP TRIGGER refuse BEFORE INSERT ON LibraryArtists
-    WHEN NEW.artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE name = 'Dire Straits') BEGIN SELECT RAISE(ABORT, 'no'); END`);
-  await choose("artists");
-  db.exec("DROP TRIGGER refuse");
+  const artistsWithout = async (name: string) => {
+    db.exec(`CREATE TEMP TRIGGER refuse BEFORE INSERT ON LibraryArtists
+      WHEN NEW.artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE name = '${name}') BEGIN SELECT RAISE(ABORT, 'no'); END`);
+    await choose("artists");
+    db.exec("DROP TRIGGER refuse");
+  };
+  const requested = (title: string) => db.prepare("SELECT requested FROM PlaylistTracks WHERE title = ?").pluck().all(title);
+  await artistsWithout("Dire Straits");
   assert.deepEqual(policies(), ["all"], "also when another artist of the list fails");
-  assert.deepEqual(
-    db.prepare("SELECT requested FROM PlaylistTracks WHERE title = 'A new song'").pluck().all(), [null], "that one is asked for again",
-  );
+  assert.deepEqual(requested("A new song"), [null], "that one is asked for again");
+  await ask(POPULAR, "DELETE");
+  db.exec("DELETE FROM LibraryArtists; DELETE FROM LibraryAlbums");
+  await artistsWithout("BTS");
+  assert.deepEqual(requested("SWIM"), [null], "also when the song itself could be downloaded");
 
   await ask(POPULAR, "DELETE");
   updateConfig("metadata", { enable_discovery: false });

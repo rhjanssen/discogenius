@@ -1145,6 +1145,7 @@ export async function requestNewMusic(
     for (const { providerTrackId } of [...strangers, ...notFound]) if (!failedIds.has(providerTrackId)) requested.run("artist", playlist.id, providerTrackId);
     for (const { providerTrackId } of [...albums.values()].flat()) if (!failedIds.has(providerTrackId)) requested.run("track", playlist.id, providerTrackId);
     for (const { track, queue } of downloads) {
+      if (failedIds.has(track.providerTrackId)) continue;
       queue();
       requested.run("track", playlist.id, track.providerTrackId);
     }
