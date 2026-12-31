@@ -438,15 +438,14 @@ function addUnmonitoredAlbumFiles(
     stats: Map<string, AlbumDownloadStats>,
 ): void {
     const rows = db.prepare(`
-      SELECT file.canonical_release_group_mbid AS mbid, edition.track_count AS total, COUNT(DISTINCT file.track_id) AS present
+      SELECT file.canonical_release_group_mbid AS mbid, MAX(edition.track_count) AS total, COUNT(DISTINCT file.recording_id) AS present
       FROM json_each(?) target
       CROSS JOIN TrackFiles file INDEXED BY idx_track_files_canonical_release_group
         ON file.canonical_release_group_mbid = target.value
       CROSS JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
       CROSS JOIN AlbumEditions edition ON edition.id = file.album_edition_id
       WHERE file.file_class = 'audio' AND file.missing_since IS NULL
-      GROUP BY file.canonical_release_group_mbid, file.album_edition_id
-      ORDER BY present
+      GROUP BY file.canonical_release_group_mbid
     `).all(jsonList(releaseGroupRows.filter(({ wanted }) => !wanted).map(({ mbid }) => mbid))) as Array<{ mbid: string; total: number | null; present: number }>;
     for (const { mbid, total, present } of rows) {
         const totalTracks = Math.max(Number(total ?? 0), present);

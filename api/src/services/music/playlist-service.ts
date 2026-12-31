@@ -1005,18 +1005,21 @@ function albumToMonitor(recordingId: number, wantedTitle: string): AlbumOfTrack 
     || (left.released ?? "9999").localeCompare(right.released ?? "9999"))[0] ?? "track";
 }
 
-/** A service often lists the single of a song whose album came out later; that album is looked up too. */
+/** A service often lists the single of a song; the studio albums that came out around it are looked up too. */
 async function lookUpAlbumOfSingle(recordingId: number, wantedTitle: string): Promise<ReturnType<typeof albumToMonitor>> {
   const chosen = albumToMonitor(recordingId, wantedTitle);
   if (chosen === "track" || chosen?.type !== "Single" || !chosen.released) return chosen;
-  const album = db.prepare(`
+  const nearest = (order: string) => db.prepare(`
     SELECT mbid FROM Albums
-    WHERE artist_mbid = ? AND primary_type = 'Album' AND COALESCE(secondary_types, '[]') IN ('', '[]') AND first_release_date >= ?
-    ORDER BY first_release_date LIMIT 1
+    WHERE artist_mbid = ? AND primary_type = 'Album' AND COALESCE(secondary_types, '[]') IN ('', '[]') AND first_release_date ${order} LIMIT 1
   `).pluck().get(chosen.artistMbid, chosen.released) as string | undefined;
-  if (!album) return chosen;
-  await servarrMetadata.syncReleaseGroup(album, chosen.artistMbid);
-  return albumToMonitor(recordingId, wantedTitle);
+  for (const album of [nearest(">= ? ORDER BY first_release_date"), nearest("< ? ORDER BY first_release_date DESC")]) {
+    if (!album) continue;
+    await servarrMetadata.syncReleaseGroup(album, chosen.artistMbid);
+    const found = albumToMonitor(recordingId, wantedTitle);
+    if (found === null || found === "track" || found.mbid !== chosen.mbid) return found;
+  }
+  return chosen;
 }
 
 /**
@@ -1038,7 +1041,7 @@ export async function requestNewMusic(
   // A track that did arrive and that somebody deleted is not asked for again.
   const failed = new Set(db.prepare(`
     SELECT json_extract(payload, '$.canonicalTrackMbid') FROM commands
-    WHERE name = 'DownloadTrack' AND status = 'failed' AND json_valid(payload)
+    WHERE name IN ('DownloadTrack', 'FindTrack') AND status = 'failed' AND json_valid(payload)
   `).pluck().all());
   const all = db.prepare("SELECT * FROM PlaylistTracks WHERE playlist_id = ? ORDER BY position").all(playlist.id) as TrackRow[];
   const retry = new Set(describeTracks(playlist.provider, failed.size > 0 ? all.filter(({ requested }) => requested === "track") : [])
@@ -1114,12 +1117,24 @@ export async function requestNewMusic(
     }
   }
 
-  for (const album of albums.keys()) {
-    await AlbumCommandService.setAlbumMonitored(album, true, { kind: "all-audio-libraries" }, { priority: CommandPriority.Normal, trigger: CommandTrigger.Scheduled });
+  // What fails here is asked for again at the next refresh of the list.
+  const failedIds = new Set<string>();
+  const attempt = async (tracks: PlaylistTrackContract[], monitor: () => Promise<unknown>) => {
+    try {
+      await monitor();
+    } catch (error) {
+      console.warn(`[Playlists] "${tracks[0].artistName}" of "${playlist.title}" could not be monitored:`, error);
+      for (const { providerTrackId } of tracks) failedIds.add(providerTrackId);
+    }
+  };
+  const intake = { priority: CommandPriority.Normal, trigger: CommandTrigger.Scheduled };
+  for (const [album, tracks] of albums) {
+    await attempt(tracks, () => AlbumCommandService.setAlbumMonitored(album, true, { kind: "all-audio-libraries" }, intake));
   }
   if (isOwn) {
-    for (const [artistId, artistName] of new Map(strangers.map(({ providerArtistId, artistName }) => [providerArtistId, artistName]))) {
-      await monitorArtistAndQueueIntake({ artistId, artistName, priority: CommandPriority.Normal, trigger: CommandTrigger.Scheduled });
+    for (const artistId of new Set(strangers.map(({ providerArtistId }) => providerArtistId))) {
+      const tracks = strangers.filter(({ providerArtistId }) => providerArtistId === artistId);
+      await attempt(tracks, () => monitorArtistAndQueueIntake({ artistId, artistName: tracks[0].artistName, ...intake }));
     }
   }
   await withSqliteWriteGate(() => db.transaction(() => {
@@ -1127,8 +1142,8 @@ export async function requestNewMusic(
     const requested = db.prepare("UPDATE PlaylistTracks SET requested = ? WHERE playlist_id = ? AND provider_track_id = ?");
     const recognised = db.prepare("UPDATE PlaylistTracks SET recording_id = ? WHERE playlist_id = ? AND provider_track_id = ? AND recording_id IS NULL");
     for (const row of rows) if (row.recording_id !== null) recognised.run(row.recording_id, playlist.id, row.provider_track_id);
-    for (const track of [...strangers, ...notFound]) requested.run("artist", playlist.id, track.providerTrackId);
-    for (const track of [...albums.values()].flat()) requested.run("track", playlist.id, track.providerTrackId);
+    for (const { providerTrackId } of [...strangers, ...notFound]) if (!failedIds.has(providerTrackId)) requested.run("artist", playlist.id, providerTrackId);
+    for (const { providerTrackId } of [...albums.values()].flat()) if (!failedIds.has(providerTrackId)) requested.run("track", playlist.id, providerTrackId);
     for (const { track, queue } of downloads) {
       queue();
       requested.run("track", playlist.id, track.providerTrackId);
@@ -1174,7 +1189,8 @@ export async function followPlaylist(key: PlaylistKey, downloadMode?: PlaylistDo
       VALUES (${id}, @position, @provider_track_id, @title, @artist_name, @artist_provider_id, @album_title, @isrc, @duration, @recording_id, @requested, @cover)
     `);
     for (const track of tracks) insert.run({ ...track, requested: requested.get(track.provider_track_id) ?? null });
-    if (downloadMode === "albums" && existing?.download_mode !== "albums") {
+    // An album brings what a single track did not, and the other way round.
+    if (downloadMode && downloadMode !== existing?.download_mode && [downloadMode, existing?.download_mode].includes("albums")) {
       db.prepare("UPDATE PlaylistTracks SET requested = NULL WHERE playlist_id = ?").run(id);
     }
     if (downloadMode === "artists" && existing?.download_mode !== "artists") {

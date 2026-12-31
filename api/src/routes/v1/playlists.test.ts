@@ -395,27 +395,32 @@ test("a playlist downloads its own tracks of artists you do not have, and nothin
   await ask(MIX, "PUT", { downloadMode: "off" });
 });
 
-test("the single of a song brings the album it came on later, and a compilation of all sorts of artists only the song", async () => {
+test("the single of a song brings the album it is on, and a compilation of all sorts of artists only the song", async () => {
   const { requestNewMusic } = await import("../../services/music/playlist-service.js");
   const artist = "aaaaaaaa-0000-4000-8000-000000000002";
   const [single, album] = ["bbbbbbbb-0000-4000-8000-000000000003", "bbbbbbbb-0000-4000-8000-000000000004"];
-  const recording = "dddddddd-0000-4000-8000-000000000009";
-  const detail = (id: string, title: string, type: string, released: string) => ({
+  const laterSingle = "bbbbbbbb-0000-4000-8000-000000000007";
+  const songs = { "Hit": "dddddddd-0000-4000-8000-000000000009", "Second hit": "dddddddd-0000-4000-8000-000000000008" };
+  const detail = (id: string, title: string, type: string, released: string, names: Array<keyof typeof songs>) => ({
     id, title, artistid: artist, artists: catalogue.artists, type, secondarytypes: [], releasedate: released, images: [],
     Releases: [{
-      Id: id.replace(/^b{8}/, "eeeeeeee"), Title: title, Status: "Official", Country: ["NL"], ReleaseDate: released, TrackCount: 1,
+      Id: id.replace(/^b{8}/, "eeeeeeee"), Title: title, Status: "Official", Country: ["NL"], ReleaseDate: released, TrackCount: names.length,
       Media: [{ Position: 1, Format: "Digital", Name: "" }],
-      Tracks: [{ Id: id.replace(/^b{8}/, "cccccccc"), RecordingId: recording, ArtistId: artist, TrackName: "Hit", TrackNumber: "1", TrackPosition: 1, MediumNumber: 1, DurationMs: 300_000 }],
+      Tracks: names.map((name, index) => ({
+        Id: id.replace(/^b{8}-0000/, `cccccccc-000${index}`), RecordingId: songs[name], ArtistId: artist, TrackName: name,
+        TrackNumber: String(index + 1), TrackPosition: index + 1, MediumNumber: 1, DurationMs: 300_000,
+      })),
     }],
   });
   const group = (id: string, title: string, type: string, released: string) =>
     ({ Id: id, Title: title, Type: type, SecondaryTypes: [], ReleaseStatuses: ["Official"], ReleaseDate: released });
   catalogue.artists = [{
     id: artist, artistname: "Hitmaker", sortname: "Hitmaker", type: "Group", images: [], links: [], artistaliases: [],
-    Albums: [group(single, "Hit", "Single", "2021-01-01"), group(album, "The Album", "Album", "2021-06-01")],
+    Albums: [group(single, "Hit", "Single", "2021-01-01"), group(album, "The Album", "Album", "2021-06-01"), group(laterSingle, "Second hit", "Single", "2021-09-01")],
   }];
-  catalogue.albums[single] = detail(single, "Hit", "Single", "2021-01-01");
-  catalogue.albums[album] = detail(album, "The Album", "Album", "2021-06-01");
+  catalogue.albums[single] = detail(single, "Hit", "Single", "2021-01-01", ["Hit"]);
+  catalogue.albums[laterSingle] = detail(laterSingle, "Second hit", "Single", "2021-09-01", ["Second hit"]);
+  catalogue.albums[album] = detail(album, "The Album", "Album", "2021-06-01", ["Hit", "Second hit"]);
   seedCanonicalAlbum(db, {
     artistMbid: "89ad4ac3-39f7-470e-963a-56509c546377", artistName: "Various Artists",
     releaseGroupMbid: "bbbbbbbb-0000-4000-8000-000000000005", releaseMbid: "eeeeeeee-0000-4000-8000-000000000005", title: "Now 100",
@@ -426,8 +431,10 @@ test("the single of a song brings the album it came on later, and a compilation 
     provider: "test-service", providerEditionId: "now", providerTrackId: "p-One of many",
     releaseMbid: "eeeeeeee-0000-4000-8000-000000000005", trackMbid: "cccccccc-0000-4000-8000-000000000005",
   });
+  const ofSingle = (title: string) => listed(title, "Hitmaker", { album: { providerId: `s-${title}`, title, artist: { providerId: "", name: "Hitmaker" } } });
   tracks = () => [
-    listed("Hit", "Hitmaker", { album: { providerId: "s", title: "Hit", artist: { providerId: "", name: "Hitmaker" } } }),
+    ofSingle("Second hit"),
+    ofSingle("Hit"),
     listed("One of many", "Somebody"),
   ];
   await ask(MIX, "PUT", { downloadMode: "albums" });
@@ -473,10 +480,19 @@ test("a list Discogenius makes itself downloads too, after a search at the servi
   const searched = (db.prepare("SELECT payload FROM commands WHERE name = 'FindTrack'").pluck().all() as string[]).map((payload) => JSON.parse(payload));
   assert.deepEqual(searched.map(({ canonicalTrackMbid, download }) => [canonicalTrackMbid, download.title]), [[track, "SWIM"]]);
   assert.deepEqual(policies(), []);
+  db.exec("UPDATE commands SET status = 'failed'");
+  await choose("tracks");
+  assert.equal(db.prepare("SELECT COUNT(*) FROM commands WHERE name = 'FindTrack' AND status = 'queued'").pluck().get(), 1, "searched again after a failure");
   await choose("albums");
   assert.deepEqual(policies(), ["none"]);
+  db.exec(`CREATE TEMP TRIGGER refuse BEFORE INSERT ON LibraryArtists
+    WHEN NEW.artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE name = 'Dire Straits') BEGIN SELECT RAISE(ABORT, 'no'); END`);
   await choose("artists");
-  assert.deepEqual(policies(), ["all"]);
+  db.exec("DROP TRIGGER refuse");
+  assert.deepEqual(policies(), ["all"], "also when another artist of the list fails");
+  assert.deepEqual(
+    db.prepare("SELECT requested FROM PlaylistTracks WHERE title = 'A new song'").pluck().all(), [null], "that one is asked for again",
+  );
 
   await ask(POPULAR, "DELETE");
   updateConfig("metadata", { enable_discovery: false });
