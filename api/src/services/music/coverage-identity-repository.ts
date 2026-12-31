@@ -177,11 +177,13 @@ export function loadCoverageUnitsForRecordings(
 
 /**
  * For every provider track that more than one recording would be downloaded
- * from: the recording it actually is, by closest length.
+ * from, or that is much shorter or longer than its recording: the recording it
+ * actually is, by closest length.
  *
  * Matching tolerates a wrong length when the title agrees, so the 6:38 stream of
  * "Skateaway" is accepted for both the 6:40 album version and the 6:19 edit. The
- * file that arrives is the same one either way.
+ * file that arrives is the same one either way. A remix of 2:54 is likewise
+ * accepted for the extended remix of 3:39, but it brings only the remix.
  */
 export function loadDeliveredRecordings(
   db: Database.Database,
@@ -196,6 +198,11 @@ export function loadDeliveredRecordings(
     }
   }
   const itemLength = db.prepare("SELECT duration_ms FROM ProviderItems WHERE id = ?").pluck();
+  const recordingLength = db.prepare("SELECT length_ms FROM Recordings WHERE id = ?").pluck();
+  const acceptedFor = db.prepare(`
+    SELECT recording_id FROM ProviderTrackMatches
+    WHERE provider_track_item_id = ? AND match_state = 'accepted' AND recording_id IS NOT NULL
+  `).pluck();
   // The stored recording length can come from another release than its tracks.
   const distanceTo = db.prepare(`
     SELECT MIN(ABS(length_ms - @itemMs)) FROM (
@@ -205,8 +212,13 @@ export function loadDeliveredRecordings(
   `).pluck();
   const delivered = new Map<number, number>();
   for (const [itemId, recordings] of recordingsByItem) {
-    if (recordings.size < 2) continue;
     const itemMs = Number(itemLength.get(itemId) ?? 0);
+    if (recordings.size < 2) {
+      const listed = Number(recordingLength.get([...recordings][0]) ?? 0);
+      if (!itemMs || !listed || Math.abs(itemMs - listed) <= Math.max(10_000, listed * 0.05)) continue;
+      for (const recordingId of acceptedFor.all(itemId) as number[]) recordings.add(recordingId);
+      if (recordings.size < 2) continue;
+    }
     const ranked = [...recordings].map((recordingId) => ({
       recordingId,
       distance: (itemMs > 0 ? distanceTo.get({ itemMs, recordingId }) as number | null : null) ?? Number.POSITIVE_INFINITY,

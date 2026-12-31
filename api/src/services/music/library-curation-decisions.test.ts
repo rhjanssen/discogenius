@@ -399,6 +399,16 @@ test("the recording a shared provider track delivers is found through its track 
   assert.equal(delivered.get(100511), 801);
 });
 
+test("a provider track accepted for a much longer recording is the shorter one it also matches", () => {
+  seedMakingMovies({ editItemId: 100512 });
+  db.prepare("UPDATE ProviderEditionMembers SET member_item_id = 100512 WHERE id = 100511").run();
+  db.prepare("UPDATE ProviderTrackMatches SET provider_track_item_id = 100512 WHERE id = 100511").run();
+  const delivered = () => loadDeliveredRecordings(db, [new Map([[801, 100512]])]).get(100512);
+  assert.equal(delivered(), 802);
+  db.prepare("UPDATE Recordings SET length_ms = 385000 WHERE id = 801").run();
+  assert.equal(delivered(), undefined, "a few seconds do not make it the other one");
+});
+
 test("where a recording is found decides whether a few seconds make it another song", () => {
   reset();
   const artistMbid = "33333333-3333-4333-8333-333333333333";

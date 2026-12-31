@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.72.6] - 2026-12-31
+
+### Fixed
+- When two followed editions of one album share a source, a download for the second one was stored on the first. The
+  second stayed missing and was downloaded again, or the import refused it because the first had a better copy.
+- An edition of extended remixes was followed although the service only has the short ones. A song that is much shorter or
+  longer than asked now counts as the recording it really is, when it is matched to that one too.
+
 ## [2.72.5] - 2026-12-31
 
 ### Changed

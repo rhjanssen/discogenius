@@ -881,12 +881,12 @@ export function resolveLibraryFileIdentities(
           releaseMbid
           && selectedForResolvedGroup?.monitoredReleaseMbids.includes(releaseMbid),
         )) ?? null;
-      // A monitored provider edition is the resource the file came from. It
-      // outranks a different monitored sibling, including one chosen because it
-      // has an extra track.
+      // A service has one song on several editions of an album, so its own
+      // edition only decides when the job names none: a download for the second
+      // edition would otherwise land on the first and stay wanted for ever.
       entry.releaseMbid =
-        monitoredProviderRelease
-        ?? (explicitReleaseIsMonitored ? explicitRelease?.mbid : null)
+        (explicitReleaseIsMonitored ? explicitRelease?.mbid : null)
+        ?? monitoredProviderRelease
         ?? uniqueMonitoredRelease
         ?? selectedForResolvedGroup?.releaseMbid
         ?? explicitRelease?.mbid
