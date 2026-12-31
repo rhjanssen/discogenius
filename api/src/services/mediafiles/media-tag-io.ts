@@ -782,15 +782,34 @@ function leadingMetadataLength(filePath: string, size: number): number | null {
 }
 
 /**
+ * The new tags in front of the untouched audio, read and written front to back.
+ * TagLib would shift the audio in small steps inside one file, which a hard
+ * disk cannot read ahead: 15 to 25 seconds for 60 MB on a busy one.
+ */
+function writeWithNewHead(source: string, target: string, head: Buffer, audioStart: number): void {
+  const input = fs.openSync(source, "r");
+  const output = fs.openSync(target, "wx");
+  try {
+    fs.writeFileSync(output, head);
+    const block = Buffer.allocUnsafe(4 * 1024 * 1024);
+    for (let at = audioStart, length = 0; (length = fs.readSync(input, block, 0, block.length, at)) > 0; at += length) {
+      fs.writeFileSync(output, block.subarray(0, length));
+    }
+  } finally {
+    fs.closeSync(input);
+    fs.closeSync(output);
+  }
+}
+
+/**
  * Lidarr-style in-place tag write. TagLib reuses padding, so when the new
  * metadata fits, only the leading metadata region changes. We render it on a
- * small probe (head + a slice of audio), and only if the region keeps its exact
- * length and the audio bytes are untouched do we overwrite that region of the
- * original, fsync, and verify tags and cover on the real file. The probe's
- * untouched audio tail is the structure check. The old head is fsynced to a
- * sibling undo before the original is patched and restored on any failure.
- * Returns null when the write does not fit or the layout is not eligible; the
- * caller then uses the copy+replace path.
+ * small probe (head + a slice of audio), and only if the audio bytes are
+ * untouched do we use it: over that region of the original when the region
+ * keeps its exact length, and otherwise in a copy that replaces the original.
+ * The probe's untouched audio tail is the structure check. Before an in-place
+ * patch the old head is fsynced to a sibling undo, and restored on any failure.
+ * Returns null when the layout is not eligible.
  */
 function writeAllAtZero(fd: number, data: Buffer): void {
   let offset = 0;
@@ -801,7 +820,7 @@ function writeAllAtZero(fd: number, data: Buffer): void {
   }
 }
 
-function tryWriteTagsInPlace(
+function writeLeadingTags(
   filePath: string,
   tags: Record<string, string>,
   removeKeys: string[],
@@ -824,20 +843,19 @@ function tryWriteTagsInPlace(
   try {
     fs.writeFileSync(probePath, original);
     writeTagLibValues(probePath, tags, removeKeys);
-    if (coverPath) {
-      withTagLibFile(probePath, (file) => {
-        const picture = Picture.fromPath(coverPath);
-        picture.type = PictureType.FrontCover;
-        picture.description = "Cover (front)";
-        file.tag.pictures = [picture];
-        file.save();
-      });
-    }
+    if (coverPath) writeCoverWithTagLib(probePath, coverPath);
     const rendered = fs.readFileSync(probePath);
-    if (rendered.length !== probeLength) return null; // metadata grew/shrank past padding
-    if (leadingMetadataLength(probePath, rendered.length) !== headLength) return null;
-    if (!rendered.subarray(headLength).equals(original.subarray(headLength))) return null;
-    const newHead = rendered.subarray(0, headLength);
+    const newHeadLength = leadingMetadataLength(probePath, rendered.length);
+    if (!newHeadLength || !rendered.subarray(newHeadLength).equals(original.subarray(headLength))) return null;
+    const newHead = rendered.subarray(0, newHeadLength);
+    if (newHeadLength !== headLength) {
+      return replaceWithWorkingFile(
+        filePath,
+        (workingPath) => writeWithNewHead(filePath, workingPath, newHead, headLength),
+        (workingPath) => verifyWrittenTags(workingPath, tags, removeKeys, coverPath),
+        coverPath,
+      );
+    }
     if (!newHead.equals(original.subarray(0, headLength))) {
       armed = armInPlaceUndo(filePath, 0, original.subarray(0, headLength), size, { active: true });
       const fd = fs.openSync(filePath, "r+");
@@ -847,19 +865,13 @@ function tryWriteTagsInPlace(
       } finally { fs.closeSync(fd); }
       noteInPlaceWriteFinished();
     }
-    const expectedCover = coverPath ? fs.readFileSync(coverPath) : null;
-    withTagLibFile(filePath, (file) => {
-      verifyTagLibValuesInFile(file, extension, tags, removeKeys);
-      if (expectedCover) verifyCoverBytes(file, expectedCover);
-    });
+    verifyWrittenTags(filePath, tags, removeKeys, coverPath);
     if (armed) {
       markInPlaceUndoVerified(armed);
       discardInPlaceUndo(armed.id, armed.filePath);
       armed = null;
     }
-    return coverPath
-      ? { handled: true, success: true, backend: "taglib", coverEmbedded: true }
-      : { handled: true, success: true, backend: "taglib" };
+    return writtenResult(coverPath);
   } catch (error) {
     if (isInPlaceTagCrash(error)) {
       if (armed) markInPlaceUndoOrphaned(armed.id);
@@ -1302,9 +1314,9 @@ function writtenResult(coverPath?: string | null): MediaTagWriteResult {
     : { handled: true, success: true, backend: "taglib" };
 }
 
-function copyTagLibWorkingFile(
+function replaceWithWorkingFile(
   filePath: string,
-  mutate: (workingPath: string) => void,
+  write: (workingPath: string) => void,
   verify: (workingPath: string) => void,
   coverPath?: string | null,
 ): MediaTagWriteResult {
@@ -1312,8 +1324,7 @@ function copyTagLibWorkingFile(
   const beforeLayout = MP4_EXTENSIONS.has(extension) ? readMp4Layout(filePath) : null;
   const workingPath = mediaRewritePath(filePath, "tags");
   try {
-    fs.copyFileSync(filePath, workingPath, fs.constants.COPYFILE_EXCL);
-    mutate(workingPath);
+    write(workingPath);
     verify(workingPath);
     if (beforeLayout) assertMp4AudioPreserved(beforeLayout, readMp4Layout(workingPath), false);
     replaceMediaFile(filePath, workingPath);
@@ -1322,6 +1333,18 @@ function copyTagLibWorkingFile(
     fs.rmSync(workingPath, { force: true });
     return { handled: true, success: false, backend: "taglib", error: errorText(error) };
   }
+}
+
+function copyTagLibWorkingFile(
+  filePath: string,
+  mutate: (workingPath: string) => void,
+  verify: (workingPath: string) => void,
+  coverPath?: string | null,
+): MediaTagWriteResult {
+  return replaceWithWorkingFile(filePath, (workingPath) => {
+    fs.copyFileSync(filePath, workingPath, fs.constants.COPYFILE_EXCL);
+    mutate(workingPath);
+  }, verify, coverPath);
 }
 
 export async function writeMediaTagsWithTagLib(
@@ -1355,8 +1378,8 @@ async function writeMediaTagsWithTagLibUnlocked(
 
   const extension = extensionOf(filePath);
   if (extension === ".flac" || extension === ".mp3") {
-    const inPlace = tryWriteTagsInPlace(filePath, tags, removeKeys, coverPath);
-    if (inPlace) return inPlace;
+    const written = writeLeadingTags(filePath, tags, removeKeys, coverPath);
+    if (written) return written;
   } else if (MP4_EXTENSIONS.has(extension)) {
     const attempt = tryMutateMp4InPlace(
       filePath,
