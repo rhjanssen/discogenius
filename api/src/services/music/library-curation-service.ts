@@ -608,8 +608,9 @@ export class LibraryCurationService {
 
   /**
    * Albums whose songs of this artist are all on other chosen albums, and that would stay only for songs of
-   * somebody else which another followed artist already brings in. One solo song of Michael Jackson is no reason
-   * to keep a collection of The Jackson 5.
+   * somebody else which that artist already brings in. One solo song of Michael Jackson is no reason to keep a
+   * collection of The Jackson 5. Only the artist of a song counts: an album that brings an own song never goes here,
+   * so the song stays whatever the order of the artists.
    */
   private dropAlbumsForSongsOfOthers(
     libraryId: number,
@@ -651,7 +652,14 @@ export class LibraryCurationService {
       WHERE track.recording_id IN ${SQL_JSON_LIST}
         AND EXISTS (
           SELECT 1 FROM LibraryEditionScopes scope
-          WHERE scope.library_edition_id = monitored.id AND scope.library_artist_id NOT IN ${SQL_JSON_LIST}
+          JOIN LibraryArtists artist ON artist.id = scope.library_artist_id
+          WHERE scope.library_edition_id = monitored.id AND artist.id NOT IN ${SQL_JSON_LIST}
+            AND (
+              EXISTS (SELECT 1 FROM RecordingArtistCredits credit
+                WHERE credit.recording_id = track.recording_id AND credit.artist_id = artist.artist_metadata_id)
+              OR EXISTS (SELECT 1 FROM TrackArtistCredits credit
+                WHERE credit.track_id = track.id AND credit.artist_id = artist.artist_metadata_id)
+            )
         )
     `).all(libraryId, jsonList(recordingIds), jsonList(passArtistIds)) as Array<{
       release_group_id: number; recording_id: number; item_id: number;
@@ -672,7 +680,8 @@ export class LibraryCurationService {
         && selection.releaseGroupId !== suspect.releaseGroupId);
       if ([...units].every((unitId) =>
         plannedByOthers.some((row) => row.unitId === unitId && row.releaseGroupId !== suspect.releaseGroupId)
-        || others.some(({ editionId }) => candidateById.get(editionId)!.attainableUnitIds.has(unitId)))) {
+        || others.some(({ editionId, libraryArtistId }) => ownUnitsByArtist.get(libraryArtistId)?.has(unitId)
+          && candidateById.get(editionId)!.attainableUnitIds.has(unitId)))) {
         selections.splice(0, selections.length, ...selections.filter((selection) => !of(selection)));
       }
     }
