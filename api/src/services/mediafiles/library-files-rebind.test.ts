@@ -135,6 +135,14 @@ test("rebind leaves a linked file on its edition instead of remapping it onto th
     SELECT track_id, canonical_recording_mbid, (SELECT mbid FROM Recordings WHERE id = recording_id) AS recording
     FROM TrackFiles WHERE file_path = ?
   `).get(filePath), { track_id: siblingTrack.id, canonical_recording_mbid: "rec-relinked", recording: "rec-relinked" });
+
+  // A move to another album that never reached the disk: the file is of the album its edition belongs to.
+  db.exec(`
+    INSERT INTO Albums (mbid, artist_mbid, title) VALUES ('rg-moved-to', 'artist-mbid', 'Greatest Hits');
+    UPDATE TrackFiles SET release_group_id = (SELECT id FROM Albums WHERE mbid = 'rg-moved-to');
+  `);
+  await libraryFilesModule.LibraryFilesService.rebindFilesToMonitoredEditions("artist-mbid");
+  assert.equal(db.prepare("SELECT release_group_id FROM TrackFiles WHERE file_path = ?").pluck().get(filePath), group.id);
 });
 
 test("rebind does not move a linked file onto a monitored provider edition named only by identity", async () => {

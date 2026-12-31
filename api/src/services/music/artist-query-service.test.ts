@@ -937,7 +937,7 @@ test("getArtistPage eliminates redundant ArtistMetadata queries, duplicate album
   db.exec(`
     DELETE FROM LibraryAlbums;
     UPDATE AlbumEditions SET track_count = 12;
-    UPDATE TrackFiles SET canonical_release_group_mbid = (SELECT mbid FROM Albums LIMIT 1) WHERE file_type = 'track';
+    UPDATE TrackFiles SET release_group_id = (SELECT id FROM Albums LIMIT 1) WHERE file_type = 'track';
   `);
   const unmonitored = (artistQueryModule.ArtistQueryService.getArtistPage(artistId) as any).rows
     .flatMap((row: any) => row.modules || [])
