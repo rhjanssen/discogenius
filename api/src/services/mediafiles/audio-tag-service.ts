@@ -10,7 +10,8 @@ import { nativeMediaTagKeys, releaseTypeTokens } from "./media-tag-io.js";
 import { withMediaFileLock } from "./media-file-lock.js";
 import { parseRecordingIsrcs } from "../music/recording-coverage-units.js";
 import path from "node:path";
-import * as mm from "music-metadata";
+import type * as mm from "music-metadata";
+import { readMediaMetadata } from "./media-metadata.js";
 import pLimit from "p-limit";
 import { mapStagedFiles } from "./file-pass-pool.js";
 import { db, runGatedChunkedWrite, withSqliteWriteGate } from "../../database.js";
@@ -2332,7 +2333,7 @@ export class AudioTagService {
               ? await prepareStagedEmbeddedCover(item.coverPath, config, item.stagedPath, embeddedCoverContext)
                 ?? await resolvePreferredEmbeddedCover(row, config, item.stagedPath, embeddedCoverContext)
               : await resolvePreferredEmbeddedCover(row, config, item.stagedPath, embeddedCoverContext);
-            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(item.stagedPath, coverPath, undefined, { coverPrepared: true }))) {
+            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(item.stagedPath, coverPath, { coverPrepared: true }))) {
               combinedCover = coverPath;
             }
           }
@@ -3666,7 +3667,7 @@ export class AudioTagService {
     removals: ManagedTag[] = [],
     scrub = false,
   ): Promise<{ changes: RetagDifference[]; removalKeys: string[] }> {
-    const metadata = await mm.parseFile(filePath, { skipCovers: true, duration: false });
+    const metadata = await readMediaMetadata(filePath, { skipCovers: true, duration: false });
     const lookup = buildNativeLookup(metadata);
     mergeMp4KeyedNativeLookup(metadata, lookup, filePath);
     const extension = path.extname(filePath);
@@ -3808,7 +3809,7 @@ export class AudioTagService {
         try {
           const preferredCover = await resolvePreferredEmbeddedCover(row, config, resolvedPath, coverContext);
           if (preferredCover) {
-            const comparison = await compareEmbeddedAudioCover(resolvedPath, preferredCover, undefined, { coverPrepared: true });
+            const comparison = await compareEmbeddedAudioCover(resolvedPath, preferredCover, { coverPrepared: true });
             if (!shouldSkipCoverEmbed(comparison)) {
               changes.push({
                 field: "Cover Art",
@@ -3909,7 +3910,7 @@ export class AudioTagService {
     if (quality.embed_cover === false) return "unchanged";
     const coverPath = await resolvePreferredEmbeddedCover(row, config, mediaPath, context);
     if (!coverPath) return "unchanged";
-    if (shouldSkipCoverEmbed(await compareEmbeddedAudioCover(mediaPath, coverPath, undefined, { coverPrepared: true }))) {
+    if (shouldSkipCoverEmbed(await compareEmbeddedAudioCover(mediaPath, coverPath, { coverPrepared: true }))) {
       return "unchanged";
     }
     return await embedAudioCover(mediaPath, coverPath, { coverPrepared: true }) ? "embedded" : "failed";
@@ -3965,7 +3966,7 @@ export class AudioTagService {
           if (outcome === "embedded") {
             const coverPath = await resolvePreferredEmbeddedCover(row, config, mediaPath, context);
             const verified = coverPath
-              ? shouldSkipCoverEmbed(await compareEmbeddedAudioCover(mediaPath, coverPath, undefined, { coverPrepared: true }))
+              ? shouldSkipCoverEmbed(await compareEmbeddedAudioCover(mediaPath, coverPath, { coverPrepared: true }))
               : false;
             if (!verified) {
               result.errors.push({ id, error: "Embedded cover verification failed" });
@@ -4189,7 +4190,7 @@ export class AudioTagService {
           let combinedCover: string | null = null;
           if (quality.embed_cover !== false && !onlyTagKeys) {
             const coverPath = await resolvePreferredEmbeddedCover(row, config, resolvedPath, embeddedCoverContext);
-            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(resolvedPath, coverPath, undefined, { coverPrepared: true }))) {
+            if (coverPath && !shouldSkipCoverEmbed(await compareEmbeddedAudioCover(resolvedPath, coverPath, { coverPrepared: true }))) {
               combinedCover = coverPath;
             }
           }

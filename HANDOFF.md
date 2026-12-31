@@ -16,6 +16,9 @@
   The watchdog stops only the import that hangs (`runWatchdogOnce`, `requeueInterruptedImport`); it used to restart every download,
   ten times in the week before 31 December. An import whose worker dies waits to be imported again, at most
   `IMPORT_REPARK_MAX_ATTEMPTS` times. Switching off one edition answers `{ availability, removedFiles, recycleBinDays }`.
+  Ogg and Opus are tagged by Mutagen only: node-taglib-sharp 6.0.3 never renumbers the pages after the tags (an inverted check in
+  `OggPage.overwriteSequenceNumbers`) and leaves out the closing zero of tags whose length is a multiple of 255. Every reader goes
+  through `readMediaMetadata`, because music-metadata stops after twelve Ogg pages. Writing a file also repairs its page numbers.
 - Issue 357: the four artist folders with only a `cover.jpg` (Brahms, Britten, Stravinsky and Tchaikovsky in their old spelling) are
   leftovers. The rescan that runs since 31 December lists them and `CleanupLibrary` removes them after it; check that, then close it.
 - 2.74.2 is live since 31 December 18:50. Between 18:59 and 19:26 the rescan did 359 artists per hour (134 in the half hour before the

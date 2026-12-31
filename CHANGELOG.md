@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file.
 - The log says which animated album cover or NFO file could not be saved, and why.
 - An import that hangs is stopped on its own and tried again. It used to restart every running download as well. An import
   whose worker dies is also tried again instead of being marked as failed.
+- Opus and Ogg files, such as downloads from YouTube Music, keep complete tags beside a large cover. Some could not be read
+  back or tagged again, and the pages of others were numbered wrongly, which strict players report as a gap in the sound.
 - Switching off one edition of an album says how many files that removed, as it already did for a whole album.
 
 ## [2.74.3] - 2026-12-31

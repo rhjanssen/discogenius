@@ -291,13 +291,13 @@ for (const format of FORMATS) {
             tag("acoustid_id", "ACOUSTID_ID", "2b3c4d5e-6f70-8192-a3b4-c5d6e7f8091a"),
             tag("custom", "DISCOGENIUS_CUSTOM", "keep me"),
           ], format.extension);
-          const seeded = await writeMediaTagsWithTagLib(mediaPath, legacy);
-          assert.equal(seeded.success, true, seeded.error);
+          const seeded = await writeMetadata(mediaPath, legacy);
+          assert.equal(seeded, true);
           const before = fileHash(mediaPath);
           const written = AudioTagService.buildAudioTagWriteMap(desiredTags(mode, various), format.extension);
           const removed = AudioTagService.buildAudioTagRemovalKeys(removalTags(), format.extension);
-          const result = await writeMediaTagsWithTagLib(mediaPath, written, removed);
-          assert.equal(result.success, true, result.error);
+          const result = await writeMetadata(mediaPath, written, removed);
+          assert.equal(result, true);
           assert.notEqual(fileHash(mediaPath), before);
           assertPicardFields(readMutagen(mediaPath), format.extension, various, mode);
         } finally {
@@ -438,17 +438,17 @@ for (const format of FORMATS) {
         mediumPosition: 1,
       });
       if (stalePerformer.length > 0) {
-        const seeded = await writeMediaTagsWithTagLib(
+        const seeded = await writeMetadata(
           mediaPath,
           AudioTagService.buildAudioTagWriteMap(stalePerformer, format.extension),
         );
-        assert.equal(seeded.success, true, seeded.error);
+        assert.equal(seeded, true);
       }
       const desired = relationshipManagedTags({ ...fixture, extension: format.extension, mediumPosition: 1 });
       const written = AudioTagService.buildAudioTagWriteMap(desired, format.extension);
       const removed = AudioTagService.buildAudioTagRemovalKeys(relationshipCreditRemovalTags(format.extension), format.extension);
-      const result = await writeMediaTagsWithTagLib(mediaPath, written, removed);
-      assert.equal(result.success, true, result.error);
+      const result = await writeMetadata(mediaPath, written, removed);
+      assert.equal(result, true);
       assertCreditFields(readMutagen(mediaPath), format.extension);
       const again = await AudioTagService.evaluateFileTags(mediaPath, desired, relationshipCreditRemovalTags(format.extension));
       assert.deepEqual(again.changes, [], "a file with the right credits needs no rewrite");

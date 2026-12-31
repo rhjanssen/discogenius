@@ -7,6 +7,7 @@ import { createHash, randomFillSync } from "node:crypto";
 import { PNG } from "pngjs";
 import test from "node:test";
 
+import { OGG_EXTENSIONS } from "./media-metadata.js";
 import { UpgradableSpecification } from "../config/upgradable-specification.js";
 import {
     buildMetadataWriteArgs,
@@ -303,7 +304,6 @@ test("replacing a multi-page Opus cover verifies the complete stored picture", {
         assert.equal((await compareEmbeddedAudioCover(audioPath, oldCover)).matches, true);
         assert.equal(await embedAudioCover(audioPath, newCover), true);
         assert.equal((await compareEmbeddedAudioCover(audioPath, newCover)).matches, true);
-        assert.equal((await compareEmbeddedAudioCover(audioPath, newCover, Buffer.from("truncated parser picture"))).matches, true);
     } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
     }
@@ -530,7 +530,8 @@ test("writeMetadataWithCover enforces resolution and byte budget across FLAC, MP
 
       const write = await writeMetadataWithCover(mediaPath, { title: "Budget Track" }, [], cover);
       assert.equal(write.success, true, `${container.ext}: ${write.error || "write failed"}`);
-      assert.equal(write.coverEmbedded, true, `${container.ext}: expected coverEmbedded=true`);
+      assert.equal(write.coverEmbedded, !OGG_EXTENSIONS.has(container.ext), `${container.ext}: written in one go, except in Ogg`);
+      if (!write.coverEmbedded) assert.equal(await embedAudioCover(mediaPath, cover), true);
 
       const compared = await compareEmbeddedAudioCover(mediaPath, cover);
       assert.equal(compared.matches, true, `${container.ext}: embedded cover must match prepared derivative`);
@@ -680,7 +681,7 @@ test("numeric cap always derives deterministic yuvj420p -q:v 4 JPEGs while origi
     const wrote = await writeMetadataWithCover(flac, { title: "Prepared" }, [], prepared, { coverPrepared: true });
     assert.equal(wrote.success, true, wrote.error);
     assert.equal(wrote.coverEmbedded, true);
-    const compared = await compareEmbeddedAudioCover(flac, prepared, undefined, { coverPrepared: true });
+    const compared = await compareEmbeddedAudioCover(flac, prepared, { coverPrepared: true });
     assert.equal(compared.matches, true);
     assert.equal(createdTempDirs.length, beforeReuse, "coverPrepared must skip prepareEmbeddedAudioCover");
   } finally {

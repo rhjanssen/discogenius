@@ -3,6 +3,7 @@ import { CLEAR_BYTE_FACTS_SQL } from "../../database/schema/track-file-byte-fact
 import fs from "fs";
 import path from "path";
 import type { IFormat } from "music-metadata";
+import { readMediaMetadata } from "./media-metadata.js";
 import { db, isSqliteBusyError, withSqliteWriteGate } from "../../database.js";
 import { Config, getConfigSection } from "../config/config.js";
 import { resolveArtistFolderFromRecord } from "../config/naming.js";
@@ -760,8 +761,7 @@ export class DiskScanService {
             let musicbrainzTrackId: string | null = null;
             let musicbrainzAlbumId: string | null = null;
             try {
-                const mm = await import("music-metadata");
-                const metadata = await mm.parseFile(filePath, { duration: false, skipCovers: true });
+                const metadata = await readMediaMetadata(filePath, { duration: false, skipCovers: true });
                 musicbrainzRecordingId = metadata.common.musicbrainz_recordingid || null;
                 musicbrainzTrackId = metadata.common.musicbrainz_trackid || null;
                 musicbrainzAlbumId = metadata.common.musicbrainz_albumid || null;
@@ -1288,8 +1288,7 @@ export class DiskScanService {
                             let isrc: string | string[] | null = null;
 
                             try {
-                                const mm = await import("music-metadata");
-                                const metadata = await mm.parseFile(resolved, { duration: true, skipCovers: true });
+                                const metadata = await readMediaMetadata(resolved, { duration: true, skipCovers: true });
                                 if (metadata.common.artist) detectedArtist = metadata.common.artist;
                                 if (metadata.common.album) detectedAlbum = metadata.common.album;
                                 if (metadata.common.title?.trim()) detectedTrack = metadata.common.title.trim();

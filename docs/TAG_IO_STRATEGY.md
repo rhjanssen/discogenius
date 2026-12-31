@@ -8,6 +8,12 @@ currently enabled only for `.m4a` and `.mp4`, and only for iTunes-style metadata
 layouts. Files containing the ISO `mdta` `keys` atom stay on the Mutagen
 compatibility path because `node-taglib-sharp` corrupts that layout.
 
+Ogg and Opus are written by Mutagen only. `node-taglib-sharp` leaves the page
+numbers after the tags as they were when the tags take more or fewer pages, and
+omits the end of tags whose length is a multiple of 255. Reading them goes
+through `readMediaMetadata`: `music-metadata` stops after twelve pages, within
+the cover, unless it has to know the length.
+
 Mediabunny is not a safe tag writer for Discogenius. It is a remuxer when used
 for this job, and its MP4 output changed Dolby Atmos container signaling and
 did not round-trip the MusicBrainz, ReplayGain, and Discogenius custom atoms.
