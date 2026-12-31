@@ -8,7 +8,6 @@ import {
   getAcquisitionProviderPriority,
   previewEditionPolicyHashes,
   replanMonitoredEditions,
-  type MonitoredEditionRef,
 } from "./acquisition-planning-service.js";
 import {
   AcquisitionPlanInUseError,
@@ -97,17 +96,6 @@ function acquisitionPlanIdsTouchedByRelease(releaseItemId: number): number[] {
     .map((row) => row.id);
 }
 
-function monitoredEditionsForReplay(releaseItemId: number): MonitoredEditionRef[] {
-  return db.prepare(`
-    SELECT DISTINCT library_edition.library_id AS libraryId,
-      library_edition.edition_id AS editionId
-    FROM LibraryEditions library_edition
-    JOIN ProviderEditionMatches edition_match
-      ON edition_match.edition_id = library_edition.edition_id
-    WHERE edition_match.provider_edition_item_id = ?
-  `).all(releaseItemId) as MonitoredEditionRef[];
-}
-
 function plansAcceptHash(libraryId: number, editionId: number, hashBefore: string): boolean {
   const summary = db.prepare(`
     SELECT
@@ -134,7 +122,7 @@ export function prepareReplay(releaseId: number) {
   if (!service.storedReplayAssignmentsUnchanged(plan)) return { plan, bumpedIds: [], previews: null };
   const bumpedIds = service.staleAutomaticMatchIds(plan);
   const providerPriority = getAcquisitionProviderPriority();
-  const previews = monitoredEditionsForReplay(releaseId).map((edition) => ({
+  const previews = service.monitoredEditionsForRelease(releaseId).map((edition) => ({
     edition,
     preview: previewEditionPolicyHashes(db, {
       libraryId: edition.libraryId,

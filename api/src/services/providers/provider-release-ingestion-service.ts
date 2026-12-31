@@ -1777,8 +1777,9 @@ export class ProviderReleaseIngestionService {
     return this.db.transaction(run)();
   }
 
-  private monitoredEditionsForRelease(providerEditionItemId: number): MonitoredEditionRef[] {
-    return this.db.prepare(`
+  /** Monitored editions whose choice of sources this release can change: linked to it, or with a plan that takes songs from it. */
+  monitoredEditionsForRelease(providerEditionItemId: number): MonitoredEditionRef[] {
+    const linked = this.db.prepare(`
       SELECT DISTINCT library_edition.library_id AS libraryId,
         library_edition.edition_id AS editionId
       FROM LibraryEditions library_edition
@@ -1786,6 +1787,13 @@ export class ProviderReleaseIngestionService {
         ON edition_match.edition_id = library_edition.edition_id
       WHERE edition_match.provider_edition_item_id = ?
     `).all(providerEditionItemId) as MonitoredEditionRef[];
+    const isMonitored = this.db.prepare("SELECT 1 FROM LibraryEditions WHERE library_id = ? AND edition_id = ?");
+    const editions = [
+      ...linked,
+      ...this.dependentPlans(providerEditionItemId).filter((plan) => isMonitored.get(plan.libraryId, plan.editionId)),
+    ];
+    return [...new Map(editions.map(({ libraryId, editionId }) =>
+      [`${libraryId}:${editionId}`, { libraryId, editionId }])).values()];
   }
 
   /**

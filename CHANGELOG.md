@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file.
   one place off. MusicBrainz has recording codes (ISRC) under the wrong song, and a code always won. It no longer does when
   the title and the length say otherwise, or when the album has a track with exactly that title. Links are checked again
   once in the background after the update, and files with another song are replaced.
+- When links to a service were checked again, the download plan of an album that takes songs from another album's source
+  stayed outdated until its artist was curated: about 1,000 of 23,851 plans of a large library. It is renewed right away.
 
 ## [2.72.3] - 2026-12-31
 
