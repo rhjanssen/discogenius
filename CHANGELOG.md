@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The totals of the library are counted less often when counting is slow. With the library open on a slow disk, a count of
+  half a minute or longer started again every five minutes.
+- The log says which animated album cover or NFO file could not be saved, and why.
+
 ## [2.74.3] - 2026-12-31
 
 ### Fixed
