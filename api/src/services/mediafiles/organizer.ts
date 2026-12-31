@@ -992,9 +992,6 @@ export class OrganizerService {
   public static async pruneDisabledMetadata(): Promise<void> {
     console.log("[Organizer] Pruning disabled metadata files...");
 
-    // TrackFiles is audio and video only (Lidarr invariant).
-    await withSqliteWriteGate(() => db.prepare("DELETE FROM TrackFiles WHERE file_type NOT IN ('track', 'video')").run(), "import:sidecar-facts");
-
     const artists = db.prepare(`
       SELECT artist_id AS id FROM MetadataFiles UNION SELECT artist_id FROM LyricFiles
     `).all() as Array<{ id: string }>;
