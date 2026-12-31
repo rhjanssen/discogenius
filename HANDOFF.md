@@ -48,8 +48,8 @@
 - Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
   even hold an HTML error page. The import did not notice until 2.72.1. Reading the last 128 kB of a FLAC finds suspects;
   playing each one fully proves it (2 of 51 suspects were fine). 181 proven files went to the recycle bin with
-  `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. Of the bad period parts 0 to 6
-  are done; part 7, the last, is being read.
+  `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. The whole bad period has been
+  read (8 parts), so this check is finished.
 - Every file against the length its service lists (207,450 files, on a copy of 31 December): 83 are shorter than both the
   service and MusicBrainz say. Seven were clips of 15 seconds from Apple Music (Bruckner's Seventh, Rush, Armin van Buuren) and
   went to the recycle bin. The other 76 are mostly short edits that YouTube Music delivered for a 12" version; they stay until
