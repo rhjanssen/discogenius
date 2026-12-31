@@ -16,7 +16,10 @@
 - 2.71.1: curating Waylon Jennings put the 17 albums back on TIDAL that 2.71.0 had moved to Deezer. The other
   58 of his 75 plans stayed as they were.
 - The disks are the limit: the processors wait for them about three quarters of the time, mostly
-  for small random reads of the database. A pool scrub runs until about 7 January.
+  for small random reads of the database. The pool scrub is PAUSED since 31 December 06:01, with Robert's approval, at 34.49%:
+  resume it with `sudo zpool scrub HDDs` when the library-wide curation is done. Pausing halved the megabytes read, but the disks
+  stayed 72-83% busy (about 120 random reads per second each) and pages were not clearly faster. An SSD for the app data, which
+  Robert plans, is what would help.
 
 - 2.71.2: 29 lossless files that a compressed download had replaced are back from the recycle bin. Put back beside the
   compressed file, that one deleted with `DELETE /api/v1/trackfile/:id`, then a scan of the artist links the original.
@@ -26,9 +29,9 @@
   album, by title and for Johnny Cash and Emil Gilels by hand. The rest are songs of others on a split album and edits.
 - Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
   even hold an HTML error page. The import did not notice until 2.72.1. Reading the last 128 kB of a FLAC finds suspects;
-  playing each one fully proves it (2 of 32 suspects were fine). 143 proven files went to the recycle bin with
+  playing each one fully proves it (2 of 51 suspects were fine). 162 proven files went to the recycle bin with
   `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. Of the bad period about
-  34,000 files are still being checked.
+  28,000 files are still to be checked (parts 3 to 7, stopped while the curation runs).
 - 2.72.0: while an artist page waited 21 s for the disk, `queue/status` and `stats` answered in 0.2-0.5 s.
 
 ## Not verified yet
@@ -46,7 +49,7 @@
 Order: refresh, curate, remove unmonitored and stray files, empty and refill the queue, rename,
 convert the remaining ALAC to FLAC, write tags, lyrics, artwork cache. Refresh and downloads are running.
 A curation of all 610 artists (command 62182) started again on 31 December at 00:09. It takes 1 to 3 minutes per artist
-while the server's own disk check runs (127 MB/s of reading, until about 7 January), and goes on where it was after a restart. Before
+and goes on where it was after a restart. Before
 2.72.2 the third restart stopped it for good (`POST /api/v1/queue/tasks/<id>/retry` goes on where it was). It does not fill the queue: afterwards run `POST /api/v1/queue/tasks/process-monitored`.
 Before 12 January: compare the recycle bin with the library and restore what no service offers any more.
 Afterwards: start the stopped server apps, turn the periodic Plex scan on, compare Plex and Jellyfin.
