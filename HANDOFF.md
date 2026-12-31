@@ -1,7 +1,7 @@
 # Handoff
 
 ## State (31 December 2026)
-- Not released yet: `readFoldersAhead` lists the folders of an artist before a rescan or `ConfigPrune` checks the files one by one.
+- 2.74.2: `readFoldersAhead` lists the folders of an artist before a rescan or `ConfigPrune` checks the files one by one.
   Measured read-only on the live pool with files that were not in the cache: 124 ms per file one by one (871 files),
   31 ms with 8 files at once, 47 ms after listing the folders, 19 ms after listing 8 folders at once (763 files).
 - 2.74.1 is live since 31 December 17:26. The new index took about a minute at the first start. In the first 30 minutes 39 albums were
