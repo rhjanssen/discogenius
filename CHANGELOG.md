@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
   hard disk that stopped every download, import and refresh for more than two minutes.
 - "Apply metadata settings" goes on after a restart instead of failing, and "Retag library" and "Rename library" no longer
   fail after five restarts.
+- Lyrics and ReplayGain for the whole library no longer wait until every FLAC is recompressed, which can take weeks. The
+  conversion makes way for them and then goes on where it was.
 
 ## [2.74.0] - 2026-12-31
 

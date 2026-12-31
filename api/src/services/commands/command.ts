@@ -215,8 +215,22 @@ export class CommandManager {
     static goesBefore(jobType: string): string | null {
         if ((DOWNLOAD_COMMAND_NAMES as readonly string[]).includes(jobType)) return null;
         const waiting = this.waitingToRunAlone();
-        if (!waiting || waiting.name === jobType) return null;
-        return waiting.exclusive || commandWritesLibraryFiles(this.getDefinition(jobType)) ? this.getDefinition(waiting.name).name : null;
+        if (waiting && waiting.name !== jobType && (waiting.exclusive || commandWritesLibraryFiles(this.getDefinition(jobType)))) {
+            return this.getDefinition(waiting.name).name;
+        }
+        return jobType === CommandNames.ConvertLossless ? this.waitingShorterFilePass() : null;
+    }
+
+    /** Recompressing every FLAC of a library takes weeks. The other passes over its files take hours, so they go first. */
+    private static waitingShorterFilePass(): string | null {
+        const shorter = [...HEAVY_LIBRARY_FILE_PASSES].filter((name) => name !== CommandNames.ConvertLossless);
+        const name = db.prepare(`
+            SELECT name FROM commands
+            WHERE status = 'queued' AND name IN ${SQL_JSON_LIST}
+              AND (retry_after IS NULL OR julianday(retry_after) <= julianday('now'))
+            LIMIT 1
+        `).pluck().get(jsonList(shorter)) as CommandName | undefined;
+        return name ? this.getDefinition(name).name : null;
     }
 
     /** Name of a running command that changes library files. */
