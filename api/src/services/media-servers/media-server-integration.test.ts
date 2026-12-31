@@ -485,6 +485,28 @@ test("each changed folder is scanned once, only in the Plex library that has it"
   assert.deepEqual(scannedByPlex(), [], "a folder is not scanned again without a new change");
 });
 
+test("a folder that Plex could not be told about is told again later", async (t) => {
+  const roots = await libraryRoots();
+  const later: Array<() => void> = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", ((fn: () => void, delay?: number) => {
+    if (delay === 10 * 60_000) later.push(fn);
+    return realSetTimeout(fn, delay);
+  }) as typeof setTimeout);
+  configModule.updateConfig("media_servers", { plex_url: "http://127.0.0.1:9" });
+  changes.libraryFoldersChanged(path.join(roots.music, "AFROJACK", "Album"));
+  try {
+    await changes.flushMediaServerNotifications();
+  } finally {
+    configModule.updateConfig("media_servers", { plex_url: plexUrl });
+  }
+  assert.deepEqual([scannedByPlex(), later.length], [[], 1]);
+
+  later[0]();
+  await changes.tellMediaServers();
+  assert.deepEqual(scannedByPlex(), [["1", "/music/AFROJACK/Album"]]);
+});
+
 test("stereo and spatial in one Plex library are both scanned there", async () => {
   const roots = await libraryRoots();
   configModule.updateConfig("media_servers", { plex_spatial_path: "/music/Atmos" });

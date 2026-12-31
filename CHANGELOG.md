@@ -30,6 +30,8 @@ All notable changes to this project are documented in this file.
 ### Fixed
 - A file that had to move to the edition you follow, but did not get there because the app stopped, was taken back to its old
   edition by the next scan. The move is finished now.
+- When Plex or Jellyfin did not answer in time, a new album stayed unknown there until its next full scan. Discogenius tells it
+  again ten minutes later.
 
 ## [2.73.0] - 2026-12-31
 

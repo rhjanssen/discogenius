@@ -9,6 +9,8 @@ import { extractMusicBrainzIdFromPlexGuids, PlexClient } from "./plex-client.js"
 
 /** An album is many file changes; the media servers hear of its folder once. */
 const COLLECT_MS = 30_000;
+/** A server that is off or busy hears later what it missed. */
+const RETRY_MS = 10 * 60_000;
 
 interface VideoArtistChange {
   name: string;
@@ -63,6 +65,13 @@ export function libraryVideoArtistChanged(artist: { name?: string | null; mbid?:
   const key = mbid ?? `name:${name.toLowerCase()}`;
   changedVideoArtists.set(key, { name, mbid });
   scheduleFlush();
+}
+
+function tellAgainLater(folders: string[], videoArtists: VideoArtistChange[] = []): void {
+  setTimeout(() => {
+    libraryFoldersChanged(...folders);
+    videoArtists.forEach(libraryVideoArtistChanged);
+  }, RETRY_MS).unref();
 }
 
 /** A removed folder is found by scanning the one it was in, up to the artist's folder. */
@@ -132,12 +141,18 @@ async function executeMediaServerFlush(): Promise<void> {
     const folders = collapseRedundantFolders(foldersByRoot);
     if (folders.length === 0 && (!plex || videoArtists.length === 0)) return;
     if (plex) {
-      await scanAndRefreshInPlex(new PlexClient(config.plex_url, config.plex_token), folders, videoArtists).catch(warn("Plex"));
+      await scanAndRefreshInPlex(new PlexClient(config.plex_url, config.plex_token), folders, videoArtists).catch((error) => {
+        warn("Plex")(error);
+        tellAgainLater(folders, videoArtists);
+      });
     }
     if (jellyfin && folders.length > 0) {
       const libraries = mediaServerFolders("jellyfin");
       await new JellyfinClient(config.jellyfin_url, config.jellyfin_api_key)
-        .notifyFoldersChanged(folders.map((folder) => toRemoteFolder(folder, libraries)!)).catch(warn("Jellyfin"));
+        .notifyFoldersChanged(folders.map((folder) => toRemoteFolder(folder, libraries)!)).catch((error) => {
+          warn("Jellyfin")(error);
+          tellAgainLater(folders);
+        });
     }
   } catch (error) {
     warn("Media servers")(error);
@@ -189,6 +204,7 @@ async function scanAndRefreshInPlex(
       if (!section.locations.some((location) => isInside(remote, location))) continue;
       await plex.scanFolder(section.key, remote).catch((error) => {
         console.warn(`[MediaServers] Plex could not scan ${remote}: ${error instanceof Error ? error.message : String(error)}`);
+        tellAgainLater([folder]);
       });
     }
   }
