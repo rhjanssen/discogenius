@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.72.1] - 2026-12-31
+
+### Fixed
+- A FLAC file that stops halfway was imported as if it were whole. The import plays every file to the end, but the
+  decoder reports no error when a file ends between two pieces. It now also compares the length with what the file says.
+- Adding lyrics and extras after an import failed for the whole batch when one of its files had already made way for a
+  better copy, and Activity then said that the album was not available on the service.
+
 ## [2.72.0] - 2026-12-31
 
 ### Added

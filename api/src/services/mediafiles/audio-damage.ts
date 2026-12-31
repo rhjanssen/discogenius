@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { resolveFfmpegBinary, resolveFfprobeBinary } from "./audioUtils.js";
+import { probeAudioStreamMetrics, resolveFfmpegBinary, resolveFfprobeBinary } from "./audioUtils.js";
 import { mediaRewritePath, TRANSCODE_TIMEOUT_MS } from "./media-file-rewrite.js";
 
 /** Shown in Unmapped. */
@@ -11,22 +11,33 @@ export const DAMAGED_FILE_REASON = "This file is damaged and cannot be played";
  * Why the audio cannot be played from start to end, or null. Duration and size
  * come from the header, so they look right for a file that was cut off; only
  * decoding it shows the damage. An MP3 player skips bytes that are not audio,
- * and older files often hold some, so in an MP3 those are not damage.
+ * and older files often hold some, so in an MP3 those are not damage; its
+ * listed duration is often an estimate.
  */
-export function findAudioDamage(filePath: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const stopAtFirstError = path.extname(filePath).toLowerCase() === ".mp3" ? [] : ["-xerror"];
+export async function findAudioDamage(filePath: string): Promise<string | null> {
+  const isMp3 = path.extname(filePath).toLowerCase() === ".mp3";
+  const decoded = await new Promise<{ damage: string | null; seconds?: number }>((resolve) => {
     execFile(
       resolveFfmpegBinary(),
-      ["-nostdin", "-hide_banner", "-v", "error", ...stopAtFirstError, "-i", filePath, "-map", "0:a:0", "-f", "null", "-"],
+      [
+        "-nostdin", "-hide_banner", "-v", "error", ...(isMp3 ? [] : ["-xerror"]),
+        "-i", filePath, "-map", "0:a:0", "-progress", "pipe:1", "-f", "null", "-",
+      ],
       { windowsHide: true, timeout: TRANSCODE_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 },
-      (error, _stdout, stderr) => {
+      (error, stdout, stderr) => {
+        if (!error) return resolve({ damage: null, seconds: Number(stdout.match(/^out_time_us=(\d+)/gmu)?.at(-1)?.split("=")[1]) / 1e6 });
         // No ffmpeg, a timeout or a file that is gone says nothing about damage.
-        if (typeof error?.code !== "number" || !fs.existsSync(filePath)) return resolve(null);
-        resolve(stderr.trim().split("\n")[0].replace(/^\[[^\]]*\]\s*/, "") || `decoder stopped with code ${error.code}`);
+        if (typeof error.code !== "number" || !fs.existsSync(filePath)) return resolve({ damage: null });
+        resolve({ damage: stderr.trim().split("\n")[0].replace(/^\[[^\]]*\]\s*/, "") || `decoder stopped with code ${error.code}` });
       },
     );
   });
+  if (decoded.damage || isMp3 || !decoded.seconds) return decoded.damage;
+  // A FLAC that was cut off between two frames decodes without an error.
+  const { duration } = await probeAudioStreamMetrics(filePath);
+  return duration && decoded.seconds < duration - 1
+    ? `stops after ${Math.round(decoded.seconds)} of ${Math.round(duration)} seconds`
+    : null;
 }
 
 /**

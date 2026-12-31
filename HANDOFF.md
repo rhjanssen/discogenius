@@ -1,7 +1,9 @@
 # Handoff
 
 ## State (31 December 2026)
-- 2.72.0 is the newest release: a start page for an empty library, and the reads of album, artist, song and video
+- 2.72.1 is the newest release: the import refuses a FLAC that was cut off between two frames, which decodes without
+  an error, and extras after an import skip files that left meanwhile.
+- 2.72.0: a start page for an empty library, and the reads of album, artist, song and video
   pages run on the read threads. GitHub now runs all 103 browser tests instead of a small set.
 
 ## Verified on the live server
@@ -20,8 +22,8 @@
 - Removals by curation and clean-up, 29 and 30 December: of 1,550 songs all but about 15 are still in the library on another
   album, by title and for Johnny Cash and Emil Gilels by hand. The rest are songs of others on a split album and edits.
 - Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
-  even hold an HTML error page. The header looks right, so nothing noticed. Today's import plays every file to the end
-  and refuses such a file. Reading the last 128 kB of each older FLAC finds them: 90 of the first 4,000 (under 500 kbps)
+  even hold an HTML error page. The header looks right, so nothing noticed. Until 2.72.1 the
+  import did not notice either. No false alarm in 105 recent files of all services. Reading the last 128 kB of each older FLAC finds them: 90 of the first 4,000 (under 500 kbps)
   and 23 of the next 11,000. They go to the recycle bin with `DELETE /api/v1/trackfile/:id` and are wanted again.
 
 ## Not verified yet
