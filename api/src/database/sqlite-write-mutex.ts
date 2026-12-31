@@ -612,6 +612,7 @@ function grantWrite(view: Int32Array, request: WriteRequest): boolean {
 }
 
 export const SLOW_SQLITE_WRITE_WAIT_MS = 5_000;
+const WAIT_POLL_MS = 100;
 
 function holderLabel(view: Int32Array): string {
   const slot = Atomics.load(view, HELD_SLOT_INDEX);
@@ -638,6 +639,8 @@ function oldestWaiterLabel(view: Int32Array, self: number): string | null {
 /**
  * Holders seen while one writer waited, so a slow wait names who blocked it.
  * Time with the mutex free but handed to an older waiter is `handoff:<label>`.
+ * A waiter looks every 100 ms; what is over between two looks, its own thread
+ * was doing something else and the holder is not to blame.
  */
 class WaitObserver {
   private readonly holders = new Map<string, number>();
@@ -648,7 +651,9 @@ class WaitObserver {
 
   observe(view: Int32Array): void {
     const now = Date.now();
-    if (this.lastLabel) this.holders.set(this.lastLabel, (this.holders.get(this.lastLabel) ?? 0) + now - this.lastAt);
+    const elapsed = now - this.lastAt;
+    if (elapsed > WAIT_POLL_MS * 5) this.add("own thread busy", elapsed);
+    else if (this.lastLabel) this.add(this.lastLabel, elapsed);
     if (Atomics.load(view, OWNER_INDEX) !== 0) {
       this.lastLabel = holderLabel(view);
     } else {
@@ -656,6 +661,10 @@ class WaitObserver {
       this.lastLabel = next ? `handoff:${statsLabel(next)}` : null;
     }
     this.lastAt = now;
+  }
+
+  private add(holder: string, ms: number): void {
+    this.holders.set(holder, (this.holders.get(holder) ?? 0) + ms);
   }
 
   report(label: string, waitingSince: number, outcome: "acquired" | "timed out"): void {
@@ -874,7 +883,7 @@ export function acquireSqliteWriteMutexSync(timeoutMs: number = 15_000, label = 
       throw busyError();
     }
     const waitMs = Number.isFinite(remaining) ? Math.min(remaining, 1_000_000) : undefined;
-    Atomics.wait(lock, OWNER_INDEX, observedOwner, Math.min(waitMs ?? 100, 100));
+    Atomics.wait(lock, OWNER_INDEX, observedOwner, Math.min(waitMs ?? WAIT_POLL_MS, WAIT_POLL_MS));
   }
 }
 
@@ -899,7 +908,7 @@ export async function acquireSqliteWriteMutexAsync(label = "asynchronous write",
       );
     }).waitAsync;
     if (typeof waitAsync === "function") {
-      const result = waitAsync(lock, OWNER_INDEX, observedOwner, 100);
+      const result = waitAsync(lock, OWNER_INDEX, observedOwner, WAIT_POLL_MS);
       if (result.async) {
         await result.value;
       }
