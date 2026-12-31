@@ -1,7 +1,9 @@
 # Handoff
 
 ## State (31 December 2026)
-- 2.72.0 is the newest release: a start page for an empty library, and the reads of album, artist, song and video
+- 2.72.1 is the newest release: the import refuses a FLAC that was cut off between two frames, which decodes without
+  an error, and extras after an import skip files that left meanwhile.
+- 2.72.0: a start page for an empty library, and the reads of album, artist, song and video
   pages run on the read threads. GitHub now runs all 103 browser tests instead of a small set.
 
 ## Verified on the live server
@@ -15,10 +17,14 @@
 
 - 2.71.2: 29 lossless files that a compressed download had replaced are back from the recycle bin. Put back beside the
   compressed file, that one deleted with `DELETE /api/v1/trackfile/:id`, then a scan of the artist links the original.
-  Limbo Party is done and right. The other eight artists wait for their scan (commands 62273-62280); 9 songs that came
+  Limbo Party is done and right. Four of the other eight artists are scanned (commands 62273-62280); 9 songs that came
   from an unmonitored album should move to the monitored one at the next curation.
 - Removals by curation and clean-up, 29 and 30 December: of 1,550 songs all but about 15 are still in the library on another
   album, by title and for Johnny Cash and Emil Gilels by hand. The rest are songs of others on a split album and edits.
+- Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
+  even hold an HTML error page. The header looks right, so nothing noticed. Until 2.72.1 the
+  import did not notice either. No false alarm in 105 recent files of all services. Reading the last 128 kB of each older FLAC finds them: 90 of the first 4,000 (under 500 kbps)
+  and 23 of the next 11,000. They go to the recycle bin with `DELETE /api/v1/trackfile/:id` and are wanted again.
 
 ## Not verified yet
 - 2.71.2: 26 albums of 30 December were checked file by file (421 songs): folders, numbers and lengths were right.

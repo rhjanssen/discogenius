@@ -400,6 +400,28 @@ test("missing ALAC end markers are repaired: every sample reaches the FLAC", has
   assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.startsWith(".")), []);
 });
 
+test("a FLAC that was cut off between two frames is damaged, whole files of any kind are not", async () => {
+  const folder = path.join(process.env.DOWNLOAD_PATH!, "cut-off");
+  const whole = path.join(folder, "whole.flac");
+  tone(whole, { frequency: 440, volume: 0.5, codec: ["-c:a", "flac"] });
+  const frames = execFileSync("ffprobe", ["-v", "error", "-show_entries", "packet=pos", "-of", "csv=p=0", whole]).toString().trim().split(/\s+/);
+  const half = path.join(folder, "half.flac");
+  fs.writeFileSync(half, fs.readFileSync(whole).subarray(0, Number.parseInt(frames[Math.floor(frames.length / 2)], 10)));
+  assert.match(String(await ensurePlayableAudio(half)), /^stops after [12] of 3 seconds$/);
+
+  assert.equal(await ensurePlayableAudio(whole), null);
+  for (const [name, codec] of [["whole.m4a", "aac"], ["whole.opus", "libopus"]]) {
+    ffmpeg(["-i", whole, "-c:a", codec, path.join(folder, name)]);
+    assert.equal(await ensurePlayableAudio(path.join(folder, name)), null, name);
+  }
+  // A raw AAC file lists no length: it is guessed from the size and the bitrate of the silent start.
+  const aac = path.join(folder, "estimated.aac");
+  ffmpeg(["-f", "lavfi", "-i", "anullsrc=d=3:r=44100:cl=mono", "-f", "lavfi", "-i", "anoisesrc=d=5:a=0.9:r=44100", "-filter_complex", "[0][1]concat=n=2:v=0:a=1", "-c:a", "aac", aac]);
+  const listed = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", aac]).toString());
+  assert.ok(listed > 11, `the listed length is an estimate: ${listed}`);
+  assert.equal(await ensurePlayableAudio(aac), null);
+});
+
 test("an MP3 with stray bytes plays, a text file does not", needsFlac, async () => {
   const mp3 = path.join(process.env.DOWNLOAD_PATH!, "old.mp3");
   ffmpeg(["-f", "lavfi", "-i", "sine=d=3", "-c:a", "libmp3lame", mp3]);

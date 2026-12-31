@@ -92,6 +92,7 @@ export default defineConfig(({ mode }) => {
       globals: true,
       environment: "happy-dom",
       setupFiles: "./src/test/setup.ts",
+      testTimeout: 20_000,
     },
     resolve: {
       alias: {

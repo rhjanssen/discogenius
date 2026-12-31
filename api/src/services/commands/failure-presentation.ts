@@ -90,6 +90,30 @@ const RULES: Rule[] = [
     hint: () => "The disk was probably busy. Retry later.",
   },
   {
+    test: /\bENOSPC\b|no space left/iu,
+    category: "storage",
+    summary: () => "The library disk is full",
+    hint: () => "Free up space, then retry.",
+  },
+  {
+    test: /\bEACCES\b|\bEPERM\b|permission denied|read-only file system/iu,
+    category: "storage",
+    summary: () => "Discogenius can't write to the library folder",
+    hint: () => "Check that the container user can write to the library folders, then retry.",
+  },
+  {
+    test: /audio tags were not applied[^]*?(\d+) file\(s\) missing/iu,
+    category: "import",
+    summary: ({ match }) => `Import incomplete: ${match[1]} file(s) went missing before tagging`,
+    hint: () => "Rescan this artist's folder, then retry.",
+  },
+  {
+    test: /audio tags were not applied/iu,
+    category: "import",
+    summary: () => "Couldn't write tags to the imported files",
+    hint: () => "Retry. If it fails again, share the details below.",
+  },
+  {
     test: /partially mutated library files/iu,
     category: "interrupted",
     summary: () => "Import was interrupted before it finished",
@@ -182,30 +206,6 @@ const RULES: Rule[] = [
     category: "rate-limit",
     summary: ({ label }) => `${label} is limiting requests`,
     hint: () => "Retry later.",
-  },
-  {
-    test: /\bENOSPC\b|no space left/iu,
-    category: "storage",
-    summary: () => "The library disk is full",
-    hint: () => "Free up space, then retry.",
-  },
-  {
-    test: /\bEACCES\b|\bEPERM\b|permission denied|read-only file system/iu,
-    category: "storage",
-    summary: () => "Discogenius can't write to the library folder",
-    hint: () => "Check that the container user can write to the library folders, then retry.",
-  },
-  {
-    test: /audio tags were not applied[^]*?(\d+) file\(s\) missing/iu,
-    category: "import",
-    summary: ({ match }) => `Import incomplete: ${match[1]} file(s) went missing before tagging`,
-    hint: () => "Rescan this artist's folder, then retry.",
-  },
-  {
-    test: /audio tags were not applied/iu,
-    category: "import",
-    summary: () => "Couldn't write tags to the imported files",
-    hint: () => "Retry. If it fails again, share the details below.",
   },
   {
     test: /without (?:exact )?(?:provider offer )?identity|no exact provider offers/iu,
