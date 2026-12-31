@@ -1570,6 +1570,8 @@ ${orderBy}
         blockedReason?: string | null;
         /** A long synchronous step cannot run the lease timer. A sub-phase tick renews it. */
         renewHeartbeat?: boolean;
+        /** The payload now holds finished work. Only restarts without any may stop a command for good. */
+        checkpoint?: boolean;
     }, currentOverride?: CommandModel | null): {
         id: number;
         workerId?: string;
@@ -1623,6 +1625,9 @@ ${orderBy}
         if (options.blockedReason !== undefined) {
             updates.push("blocked_reason = ?");
             params.push(options.blockedReason);
+        }
+        if (options.checkpoint) {
+            updates.push("attempt = 0");
         }
         if (options.renewHeartbeat) {
             updates.push("heartbeat_at = CURRENT_TIMESTAMP");
@@ -1695,6 +1700,8 @@ ${orderBy}
         blockedReason?: string | null;
         /** A long synchronous step cannot run the lease timer. A sub-phase tick renews it. */
         renewHeartbeat?: boolean;
+        /** The payload now holds finished work. Only restarts without any may stop a command for good. */
+        checkpoint?: boolean;
     }) {
         const current = this.get(id);
         if (!current) return null;
