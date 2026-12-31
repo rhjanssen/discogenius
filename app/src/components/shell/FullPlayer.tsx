@@ -89,7 +89,8 @@ const useStyles = makeStyles({
       rowGap: 0,
     },
     [sideBySideMedia]: {
-      maxWidth: "1400px",
+      // Two halves of the window, so the cover stands free in the middle of its own.
+      maxWidth: "1920px",
       gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
       // The empty rows keep the cover and its controls together in the middle.
       gridTemplateRows: `auto 1fr minmax(0, ${COVER_MAX}) auto 1fr`,
@@ -114,6 +115,9 @@ const useStyles = makeStyles({
     flexDirection: "column",
     alignItems: "center",
     rowGap: groupGap,
+    width: "100%",
+    maxWidth: COVER_MAX,
+    justifySelf: "center",
     [lowMedia]: { alignSelf: "center" },
   },
   row: { display: "flex", alignItems: "center", justifyContent: "center", width: "100%", columnGap: tokens.spacingHorizontalS },

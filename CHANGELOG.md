@@ -18,6 +18,8 @@ All notable changes to this project are documented in this file.
 ### Changed
 - Downloads are limited per streaming service and no longer in total as well, so a slow service never holds up another.
   `DISCOGENIUS_MAX_CONCURRENT_DOWNLOADS` no longer does anything.
+- The large player uses the whole window on a desktop. The cover and its controls stand in the middle of the left half, the
+  waveform is as wide as the cover, and the queue has the right half.
 
 ### Fixed
 - An artist you add after having looked at it earlier could stay without albums. The clean-up of unused data had removed
