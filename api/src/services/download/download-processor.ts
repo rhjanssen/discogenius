@@ -469,7 +469,6 @@ type ActiveDownload = {
 const MAX_RETRY_ATTEMPTS = readIntEnv('DISCOGENIUS_DOWNLOAD_MAX_RETRY_ATTEMPTS', 3, 1);
 const BUSY_LOG_THROTTLE_MS = readIntEnv('DISCOGENIUS_DOWNLOAD_BUSY_LOG_THROTTLE_MS', 30_000, 0);
 const MAX_CONCURRENT_IMPORTS = readIntEnv('DISCOGENIUS_MAX_CONCURRENT_IMPORTS', 2, 1);
-const MAX_CONCURRENT_DOWNLOADS = readIntEnv('DISCOGENIUS_MAX_CONCURRENT_DOWNLOADS', 3, 1);
 const FREE_SPACE_RECHECK_MS = 60_000;
 const MAX_PENDING_IMPORTS = readIntEnv('DISCOGENIUS_MAX_PENDING_IMPORTS', 12, 1);
 const DOWNLOAD_LEASE_MS = readIntEnv('DISCOGENIUS_DOWNLOAD_LEASE_MS', 90_000, 1_000);
@@ -781,10 +780,8 @@ export class DownloadProcessor {
     private queuePendingRestart: boolean | null = null;
 
     /**
-     * Active download slots keyed by command id. Up to MAX_CONCURRENT_DOWNLOADS
-     * run at once, but never two on the same provider — same-provider downloads
-     * stay serialized to avoid rate-limit / auth contention (e.g. a YouTube
-     * video can run alongside a TIDAL album, but two TIDAL albums do not).
+     * Active downloads keyed by command id. Each service has its own limit,
+     * so a slow one never holds up another; imports that pile up stop them all.
      */
     private activeDownloads = new Map<number, ActiveDownload>();
 
@@ -2153,7 +2150,7 @@ export class DownloadProcessor {
         this.spaceShortage = shortage;
         if (shortage || await this.stopAdmissionIfHalted()) return;
 
-        while (this.activeDownloads.size < MAX_CONCURRENT_DOWNLOADS) {
+        for (;;) {
             const fullProviders = new Set(providersNeedingReauth().map((provider) => provider.toLowerCase()));
             const running = new Map<string, number>();
             for (const entry of this.activeDownloads.values()) {
@@ -2377,7 +2374,7 @@ export class DownloadProcessor {
             timer: new PhaseTimer(),
         };
         this.activeDownloads.set(job.id, entry);
-        console.log(`[DOWNLOAD-PROCESSOR] Download slot ${this.activeDownloads.size}/${MAX_CONCURRENT_DOWNLOADS} for command #${job.id} (${entry.provider})`);
+        console.log(`[DOWNLOAD-PROCESSOR] Download ${this.activeDownloads.size} at once, for command #${job.id} (${entry.provider})`);
         const slotDelayMs = Date.now() - processingAt;
         if (slotDelayMs >= SLOW_SQLITE_WRITE_WAIT_MS) {
             console.warn(`[DOWNLOAD-PROCESSOR] Command #${job.id} reached its download slot ${slotDelayMs}ms after Processing Job; ${describeSqliteWriter()}`);

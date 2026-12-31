@@ -432,6 +432,34 @@ function loadArtistReleaseGroupDownloadStats(
     };
 }
 
+/** Songs you have of albums that are not monitored, such as those a playlist brought. */
+function addUnmonitoredAlbumFiles(
+    releaseGroupRows: Array<{ mbid: string; wanted?: number | boolean }>,
+    stats: Map<string, AlbumDownloadStats>,
+): void {
+    const rows = db.prepare(`
+      SELECT file.canonical_release_group_mbid AS mbid, edition.track_count AS total, COUNT(DISTINCT file.track_id) AS present
+      FROM json_each(?) target
+      CROSS JOIN TrackFiles file INDEXED BY idx_track_files_canonical_release_group
+        ON file.canonical_release_group_mbid = target.value
+      CROSS JOIN Libraries library ON library.id = file.library_id AND library.enabled = 1
+      CROSS JOIN AlbumEditions edition ON edition.id = file.album_edition_id
+      WHERE file.file_class = 'audio' AND file.missing_since IS NULL
+      GROUP BY file.canonical_release_group_mbid, file.album_edition_id
+      ORDER BY present
+    `).all(jsonList(releaseGroupRows.filter(({ wanted }) => !wanted).map(({ mbid }) => mbid))) as Array<{ mbid: string; total: number | null; present: number }>;
+    for (const { mbid, total, present } of rows) {
+        const totalTracks = Math.max(Number(total ?? 0), present);
+        stats.set(mbid, {
+            albumId: mbid,
+            totalTracks,
+            downloadedTracks: present,
+            downloadedPercent: Math.round((present / totalTracks) * 100),
+            isDownloaded: present === totalTracks,
+        });
+    }
+}
+
 const RELEASE_GROUP_BUCKETS = {
     ALBUM: "ARTIST_ALBUMS",
     EP: "ARTIST_EPS",
@@ -1212,6 +1240,7 @@ export class ArtistQueryService {
                 releaseGroups: new Map(),
                 artistAudio: { totalItems: 0, downloadedItems: 0 },
             };
+        if (includeReleaseGroups) addUnmonitoredAlbumFiles(musicBrainzReleaseGroups, releaseGroupDownloadStats);
         const artistDownloadStats = (() => {
             if (!includeStatistics) {
                 return { downloadedPercent: 0, isDownloaded: false };

@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **A followed playlist can bring the albums its tracks are on.** That is the step between only the tracks and everything
+  by their artists. The artists stay unmonitored, an album you removed stays away, and the single of a song brings the
+  studio album that it came on later. Following a playlist now asks right away what to download.
+
+### Changed
+- Downloads are limited per streaming service and no longer in total as well, so a slow service never holds up another.
+  `DISCOGENIUS_MAX_CONCURRENT_DOWNLOADS` no longer does anything.
+
 ## [2.72.6] - 2026-12-31
 
 ### Fixed

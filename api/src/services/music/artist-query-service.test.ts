@@ -932,6 +932,20 @@ test("getArtistPage eliminates redundant ArtistMetadata queries, duplicate album
   assert.equal(albumCard.track_file_count, 1);
   assert.equal(albumCard.downloaded, 50);
   assert.equal(albumCard.is_downloaded, false);
+
+  // A song a playlist brought: its album is not monitored, and still shows what you have of it.
+  db.exec(`
+    DELETE FROM LibraryAlbums;
+    UPDATE AlbumEditions SET track_count = 12;
+    UPDATE TrackFiles SET canonical_release_group_mbid = (SELECT mbid FROM Albums LIMIT 1) WHERE file_type = 'track';
+  `);
+  const unmonitored = (artistQueryModule.ArtistQueryService.getArtistPage(artistId) as any).rows
+    .flatMap((row: any) => row.modules || [])
+    .find((module: any) => module.title === "Albums")?.items?.[0];
+  assert.deepEqual(
+    [unmonitored.is_monitored, unmonitored.track_file_count, unmonitored.track_count, unmonitored.is_downloaded],
+    [false, 1, 12, false],
+  );
 });
 
 test("artist page does not fall back to provider metadata for canonical videos or top tracks", async () => {

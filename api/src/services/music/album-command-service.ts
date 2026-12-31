@@ -36,6 +36,7 @@ export class AlbumCommandService {
         releaseGroupMbid: string,
         monitored: boolean,
         scope: AlbumLibraryScope,
+        intake?: Parameters<typeof queueChosenAlbumIntake>[1],
     ): boolean {
         const releaseGroup = this.releaseGroupExists(releaseGroupMbid);
         if (!releaseGroup) {
@@ -54,7 +55,7 @@ export class AlbumCommandService {
             }
         })();
 
-        if (monitored) queueChosenAlbumIntake(releaseGroupMbid);
+        if (monitored) queueChosenAlbumIntake(releaseGroupMbid, intake);
 
         ArtistStatisticsService.refreshForReleaseGroupMbids([releaseGroupMbid]);
         emitLibraryUpdated({
@@ -125,9 +126,10 @@ export class AlbumCommandService {
         albumId: string,
         monitored: boolean,
         scope: AlbumLibraryScope,
+        intake?: Parameters<typeof queueChosenAlbumIntake>[1],
     ): Promise<{ success: boolean; albumId: string; monitored: boolean; message?: string; status?: number }> {
         if (monitored) await this.ensureListedAlbumInCatalog(albumId);
-        if (await withSqliteWriteGate(() => this.setReleaseGroupMonitored(albumId, monitored, scope), "route:v1:album")) {
+        if (await withSqliteWriteGate(() => this.setReleaseGroupMonitored(albumId, monitored, scope, intake), "route:v1:album")) {
             if (!monitored) await this.removeUnmonitoredAlbumFiles(albumId, scope);
             return { success: true, albumId, monitored };
         }

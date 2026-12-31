@@ -108,7 +108,7 @@ it("downloads a known track, and adds the artist of an unknown one", async () =>
   }));
 });
 
-it("follows a playlist and offers a refresh afterwards", async () => {
+it("asks what to download when you follow a playlist, and offers a refresh afterwards", async () => {
   const getPlaylist = vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
   const followPlaylist = vi.spyOn(api, "followPlaylist").mockImplementation(async () => {
     const followed = { ...mix, followed: true, syncedAt: "2026-12-24 08:00:00" };
@@ -117,8 +117,10 @@ it("follows a playlist and offers a refresh afterwards", async () => {
   });
   open(getPlaylistPath(mix));
   fireEvent.click(await screen.findByRole("button", { name: "Follow" }));
+  expect(followPlaylist).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: /Albums these tracks are on/ }));
   expect(await screen.findByRole("button", { name: "Refresh" })).toBeInTheDocument();
-  expect(followPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" }, undefined);
+  expect(followPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" }, "albums");
 });
 
 it("lets you choose what happens to new tracks of a followed playlist", async () => {
@@ -129,11 +131,11 @@ it("lets you choose what happens to new tracks of a followed playlist", async ()
     return { ...followed, downloadMode: "artists" };
   });
   open(getPlaylistPath(mix));
-  fireEvent.click(await screen.findByRole("button", { name: "Auto-download off" }));
-  expect(await screen.findByRole("menuitemradio", { name: "Do not download" })).toBeChecked();
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Also monitor artists you do not have" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Downloads: nothing" }));
+  expect(await screen.findByRole("menuitemradio", { name: /^Nothing/ })).toBeChecked();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Everything by these artists/ }));
   await waitFor(() => expect(followPlaylist).toHaveBeenCalledWith({ provider: "tidal", category: "mix", listId: "mix:a/b" }, "artists"));
-  expect(await screen.findByRole("button", { name: "Auto-download on" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Downloads: artists" })).toBeInTheDocument();
 });
 
 it("keeps artist and status on one compact metadata line for mobile rows", async () => {
@@ -191,7 +193,7 @@ it("falls back to the first track cover when fewer than four unique covers exist
   expect(document.querySelector("img[src='/media-cover/Albums/only/cover.jpg']")).not.toBeNull();
 });
 
-it("dispatches activity refresh and shows Fluent confirmation toasts on Follow and Refresh even when auto-download is off", async () => {
+it("dispatches activity refresh and shows Fluent confirmation toasts on Follow and Refresh even when nothing is downloaded", async () => {
   const followed = { ...mix, followed: true, downloadMode: "off" as const, syncedAt: "2026-12-24 08:00:00" };
   const getPlaylist = vi.spyOn(api, "getPlaylist").mockResolvedValue(mix);
   vi.spyOn(api, "followPlaylist").mockImplementation(async () => {
@@ -204,6 +206,7 @@ it("dispatches activity refresh and shows Fluent confirmation toasts on Follow a
   try {
     open(getPlaylistPath(mix));
     fireEvent.click(await screen.findByRole("button", { name: "Follow" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Nothing/ }));
     expect(await screen.findByText("Following My mix")).toBeInTheDocument();
     expect(onActivityRefresh).toHaveBeenCalledTimes(1);
 

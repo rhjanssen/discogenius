@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import {
   Button,
   Menu,
+  MenuGroup,
+  MenuGroupHeader,
   MenuItemRadio,
   MenuList,
   MenuPopover,
@@ -49,6 +51,13 @@ import { playlistQueue } from "@/utils/playlistQueue";
 import { providerArtworkThumbnailUrl } from "@/utils/providerArtworkThumbnail";
 
 const ArrowDownload24 = bundleIcon(ArrowDownload24Filled, ArrowDownload24Regular);
+
+const DOWNLOAD_MODES: ReadonlyArray<{ mode: PlaylistDownloadMode; short: string; label: string; explained: string }> = [
+  { mode: "off", short: "Nothing", label: "Nothing", explained: "Only keep the list up to date" },
+  { mode: "tracks", short: "Tracks", label: "Tracks on the playlist", explained: "Artists and albums stay unmonitored" },
+  { mode: "albums", short: "Albums", label: "Albums these tracks are on", explained: "Monitors each album, not the artist" },
+  { mode: "artists", short: "Artists", label: "Everything by these artists", explained: "Monitors each artist you do not have" },
+];
 
 const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: PlaylistTrackState; label: string }> = [
   { value: "downloaded", label: "In your library" },
@@ -125,21 +134,29 @@ export default function PlaylistPage() {
   }
   if (!playlist) return <PageLoading />;
 
-  const autoDownload = (
+  const downloads = (
     <Menu>
       <MenuTrigger disableButtonEnhancement>
-        <Button appearance="subtle" icon={<ArrowDownload24 />} disabledFocusable={follow.isPending} className={detailActionButtonClass}>
-          {playlist.downloadMode === "off" ? "Auto-download off" : "Auto-download on"}
+        <Button
+          appearance="subtle"
+          icon={playlist.followed ? <ArrowDownload24 /> : <Add24Regular />}
+          disabledFocusable={follow.isPending}
+          className={detailActionButtonClass}
+        >
+          {playlist.followed ? `Downloads: ${DOWNLOAD_MODES.find(({ mode }) => mode === playlist.downloadMode)?.short.toLowerCase()}` : "Follow"}
         </Button>
       </MenuTrigger>
       <MenuPopover>
         <MenuList
-          checkedValues={{ mode: [playlist.downloadMode] }}
+          checkedValues={{ mode: playlist.followed ? [playlist.downloadMode] : [] }}
           onCheckedValueChange={(_, { checkedItems }) => follow.mutate(checkedItems[0] as PlaylistDownloadMode)}
         >
-          <MenuItemRadio name="mode" value="off">Do not download</MenuItemRadio>
-          <MenuItemRadio name="mode" value="tracks">Download the tracks of this playlist</MenuItemRadio>
-          <MenuItemRadio name="mode" value="artists">Also monitor artists you do not have</MenuItemRadio>
+          <MenuGroup>
+            <MenuGroupHeader>What to download</MenuGroupHeader>
+            {DOWNLOAD_MODES.map(({ mode, label, explained }) => (
+              <MenuItemRadio key={mode} name="mode" value={mode} subText={explained}>{label}</MenuItemRadio>
+            ))}
+          </MenuGroup>
         </MenuList>
       </MenuPopover>
     </Menu>
@@ -179,13 +196,11 @@ export default function PlaylistPage() {
               primary: !playing,
               onClick: () => toggle((playing ?? queue[0]).id, queue),
             }] : []),
+            ...(playlist.provider === "discogenius" ? [] : [{ key: "downloads", label: playlist.followed ? "Downloads" : "Follow", control: downloads, onClick: () => follow.mutate(undefined) }]),
             ...(playlist.followed ? [
             { key: "refresh", label: follow.isPending ? "Refreshing" : "Refresh", icon: <ArrowSync24Regular />, disabled: follow.isPending, onClick: () => follow.mutate(undefined) },
-            ...(playlist.provider === "discogenius" ? [] : [
-              { key: "auto-download", label: "Auto-download", control: autoDownload, onClick: () => follow.mutate(playlist.downloadMode === "off" ? "tracks" : "off") },
-            ]),
             { key: "unfollow", label: "Unfollow", tooltip: "Keeps your music", icon: <Dismiss24Regular />, disabled: unfollow.isPending, onClick: () => setConfirmUnfollowOpen(true) },
-            ] : [
+            ] : playlist.provider !== "discogenius" ? [] : [
               { key: "follow", label: "Follow", icon: <Add24Regular />, disabled: follow.isPending, onClick: () => follow.mutate(undefined) },
             ]),
           ]}

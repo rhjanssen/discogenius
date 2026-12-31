@@ -18,6 +18,13 @@ Status: pending | in progress | decided | revisit
   "Charly (Trip Into Drum and Bass version)", "Bald Headed Woman (mono US mix)"): the upgrade check replaces such a file
   when a service has the right one.
 
+- pending: check the whole library once, after the first big download, because older versions linked files wrongly. Not a
+  function of the app: the daily replay of the matches and the upgrade check already replace a file whose source turns out to be
+  another song. What they cannot see is a file that is not what its source says. Measured on a copy of 31 December: of
+  207,514 files 41 have no source, 922 differ more than 5 s from the length their service gives, and 1,825 more than 10 s
+  from the catalogue; about 2,600 files together (1.2%). Only those need a fingerprint and an AcoustID lookup, slowly and
+  with a key of our own (the built-in one is Lidarr's). Fingerprinting everything would read some 2 TB from the disks.
+
 ## Manual validation (needs Robert)
 
 - **Spatial audio:** turn Spatial audio ON if Atmos chips are missing on albums with matched Atmos offers, then confirm TIDAL + Apple Atmos on Bastille.
@@ -40,6 +47,8 @@ Status: pending | in progress | decided | revisit
   one ends within hours; one from Firefox is not tied, how long it lasts is not measured. The TV login of
   ytmusicapi is broken since 2025; watch https://github.com/sigma67/ytmusicapi/pull/1039. It would cover search and
   playlists, not downloads: yt-dlp dropped OAuth.
+- pending: auto-download for the lists Discogenius makes itself (Discover weekly, Popular this week), as Aurral's flows do.
+  They have MusicBrainz ids, but no service whose track can be asked for.
 - pending: medley / multi-recording video UX (one video of several tracks).
 - pending: per-provider high-res artwork master (`getArtworkUrl({size: "max"})`).
 - pending: SoundCloud permalink / Auth / diagnostics polish. DRM decrypt stays rejected.

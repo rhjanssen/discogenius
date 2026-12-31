@@ -192,6 +192,9 @@ test('a provider runs as many downloads side by side as its downloader allows', 
         enqueue('twin', 3);
         await processor.processQueue();
         assert.deepEqual(started, ['solo', 'twin', 'twin']);
+        for (const service of ['third', 'fourth', 'fifth']) enqueue(service, 1);
+        await processor.processQueue();
+        assert.deepEqual(started.slice(3).sort(), ['fifth', 'fourth', 'third'], 'a busy service does not hold up another');
     } finally {
         processor.suspended = true;
         clearTimeout(processor.retryWakeTimer);
