@@ -320,7 +320,7 @@ export function curateArtistsUsingOffer(database: Database.Database, offer: Offe
   const trackMatches = entityType === "track"
     ? "JOIN ProviderTrackMatches match ON match.provider_track_item_id = item.id"
     : `JOIN ProviderEditionMembers member ON member.provider_edition_item_id = item.id
-       JOIN ProviderTrackMatches match ON match.provider_edition_member_id = member.id`;
+       JOIN ProviderTrackMatches match ON match.provider_track_item_id = member.member_item_id`;
   const artists = database.prepare(`
     SELECT DISTINCT artist.mbid, artist.name
     FROM ProviderItems item

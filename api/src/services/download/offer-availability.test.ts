@@ -367,9 +367,17 @@ test("a source that is gone gives a new choice to the artists who used it, not t
   await rejectDeliveredOffer(db, { provider: "apple-music", entityType: "track", providerId: "song-Bastille" }, "other music");
   assert.deepEqual(curated(), ["artist-Bastille"]);
 
+  // Another album with the same song: its plan takes the song from "album-Bakermat".
+  db.exec(`
+    INSERT INTO ProviderItems (provider, entity_type, provider_id, title, availability)
+    VALUES ('apple-music', 'release', 'hits-Bakermat', 'Hits', 'available');
+    INSERT INTO ProviderEditionMembers (provider_edition_item_id, member_item_id, position)
+    SELECT hits.id, song.id, 1 FROM ProviderItems hits, ProviderItems song
+    WHERE hits.provider_id = 'hits-Bakermat' AND song.provider_id = 'song-Bakermat';
+  `);
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await assessOfferDownloadFailure(db, {
-      provider: "apple-music", entityType: "album", providerId: "album-Bakermat", error: new Error("Failed to get album response."),
+      provider: "apple-music", entityType: "album", providerId: "hits-Bakermat", error: new Error("Failed to get album response."),
     });
   }
   assert.deepEqual(curated(), ["artist-Bastille", "artist-Bakermat"]);

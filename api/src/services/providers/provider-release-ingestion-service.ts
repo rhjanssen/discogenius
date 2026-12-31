@@ -16,6 +16,7 @@ import {
 import {
   assignRankedTrackMatches,
   describeTrackMatch,
+  hasOtherSongTitle,
   trackMatchMethodRank,
   TRACK_MATCH_THRESHOLD,
   type MatchProviderTrack,
@@ -31,6 +32,8 @@ import { providerTrackComparableTitle } from "../mediafiles/import-matching-util
 import { getProviderSessionCapabilities } from "../providers/provider-session-capabilities.js";
 
 const MIN_AMBIGUITY_MARGIN = 0.1;
+/** A title match with the length or the position to back it. */
+const NAMED_TRACK_SCORE = 0.9;
 
 /** Same digit-strip rules as provider-release-group-matcher (UPC identity). */
 function normalizeBarcodeDigits(value?: string | null): string {
@@ -1371,6 +1374,14 @@ export class ProviderReleaseIngestionService {
         (row) => row.method === "external_id" && row.score >= TRACK_MATCH_THRESHOLD,
       );
       if (!hasIdentity) continue;
+      const source = providerTrack(audioSources[sourceIndex].member, singleTitle);
+      if (targets.some(({ target }, index) => evidence[sourceIndex][index].method === "external_id" && hasOtherSongTitle(target, source))) {
+        const byTitle = targets.map(({ target }) => describeTrackMatch(target, { ...source, isrc: null }));
+        if (byTitle.some((row) => row.score >= NAMED_TRACK_SCORE)) {
+          evidence[sourceIndex] = byTitle;
+          continue;
+        }
+      }
       for (let targetIndex = 0; targetIndex < evidence[sourceIndex].length; targetIndex += 1) {
         if (evidence[sourceIndex][targetIndex].method !== "external_id") {
           evidence[sourceIndex][targetIndex] = { score: 0, method: "none" };

@@ -10,6 +10,10 @@ All notable changes to this project are documented in this file.
 - One song that a service no longer had made the next search for missing music curate every artist again: hours on a large
   library, and because downloads went on meanwhile, it never ended. Only the artists whose albums took that song or album
   from that service are curated now.
+- Some songs were linked to the song next to them: "Watch Her Ride" on Crown of Creation, all bonus tracks of Big Music
+  one place off. MusicBrainz has recording codes (ISRC) under the wrong song, and a code always won. It no longer does when
+  the title and the length say otherwise, or when the album has a track with exactly that title. Links are checked again
+  once in the background after the update, and files with another song are replaced.
 
 ## [2.72.3] - 2026-12-31
 

@@ -43,6 +43,14 @@ test("ISRC match wins outright", () => {
   assert.equal(scoreTrackMatch(target({ isrcs: new Set(["GBUM71405337"]) }), provider({ isrc: "GBUM71405337", title: "x" })), 1.0);
 });
 
+test("an ISRC does not turn another song of another length into this track", () => {
+  const isrcs = new Set(["USRC16900157"]);
+  const crown = target({ isrcs, title: "Crown of Creation", durationSec: 173 });
+  assert.ok(scoreTrackMatch(crown, provider({ isrc: "USRC16900157", title: "Watch Her Ride", durationSec: 197 })) < TRACK_MATCH_THRESHOLD);
+  assert.equal(scoreTrackMatch(crown, provider({ isrc: "USRC16900157", title: "La couronne", durationSec: 175 })), 1.0, "a translated title of the same length");
+  assert.equal(scoreTrackMatch(crown, provider({ isrc: "USRC16900157", title: "Crown of Creation (Extended)", durationSec: 260 })), 1.0, "the same song, longer");
+});
+
 test("provider 'VS.' / featuring decoration does not break a same-position match", () => {
   // The 0.72-string-cutoff bug: TIDAL adds '(Bastille Vs. ...)' to the title.
   const s = scoreTrackMatch(

@@ -255,6 +255,8 @@ const GROSS_DURATION_MISMATCH_SEC = 60;
 /** One recording, measured twice. Two performances of a song are rarely this close. */
 const SAME_RECORDING_SEC = 2;
 
+const OTHER_SONG_SIMILARITY = 0.6;
+
 /** Names of the ordinary song: which cut or mix it is, not another performance or remix. */
 const ORDINARY_CUT_WORDS = new Set([
     "album", "single", "radio", "original", "main", "standard", "full", "short", "long", "clean", "explicit",
@@ -299,8 +301,10 @@ export const TRACK_MATCH_THRESHOLD = 0.55;
  *    provider-release-ingestion-service.
  * 6: a single that is a remix, live or acoustic version, by its track or by its
  *    own title, is no longer the plain song. See MatchProviderTrack.singleTitle.
+ * 7: an ISRC that MusicBrainz lists under another song no longer decides. See
+ *    hasOtherSongTitle.
  */
-export const PROVIDER_TRACK_MATCHER_VERSION = 6;
+export const PROVIDER_TRACK_MATCHER_VERSION = 7;
 
 function normalizeIsrc(value: string | null | undefined): string {
     return String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -331,6 +335,37 @@ export function titleWithReleaseVersion(title: string, releaseTitle: string): st
         : title;
 }
 
+/**
+ * Whether the provider names another song than the track. MusicBrainz has ISRCs
+ * that were submitted one track off, so a code alone does not make "Watch Her
+ * Ride" the song "Crown of Creation". A translated title looks the same, so
+ * this needs a second fact: another length, or another track with that title.
+ */
+export function hasOtherSongTitle(target: MatchTargetTrack, pt: MatchProviderTrack): boolean {
+    const provided = baseComparableTitle(pt.title);
+    const providedWords = ` ${normalizeComparableText(pt.title)} `;
+    return provided !== "" && uniqueTargetTitles(target).every((title) => {
+        const listed = baseComparableTitle(title);
+        return listed !== "" && stringSimilarity(listed, provided) < OTHER_SONG_SIMILARITY
+            && !providedWords.includes(` ${listed} `)
+            && !` ${normalizeComparableText(title)} `.includes(` ${provided} `);
+    });
+}
+
+function sharesTitleWord(target: MatchTargetTrack, pt: MatchProviderTrack): boolean {
+    const provided = new Set(baseComparableTitle(pt.title).split(" "));
+    return uniqueTargetTitles(target).some((title) =>
+        baseComparableTitle(title).split(" ").some((word) => provided.has(word)));
+}
+
+/** The code belongs to another song: neither the title nor the length is this track's. */
+function isrcContradicted(target: MatchTargetTrack, pt: MatchProviderTrack): boolean {
+    const listed = Number(target.durationSec || 0);
+    const provided = Number(pt.durationSec || 0);
+    return listed > 0 && provided > 0 && Math.abs(listed - provided) > DURATION_GRACE_SEC
+        && hasOtherSongTitle(target, pt) && !sharesTitleWord(target, pt);
+}
+
 function betterTrackEvidence(candidate: TrackMatchEvidence, incumbent: TrackMatchEvidence): boolean {
     const candidateRank = trackMatchMethodRank(candidate.method);
     const incumbentRank = trackMatchMethodRank(incumbent.method);
@@ -356,7 +391,7 @@ export function describeTrackMatch(
         return { score: 1.0, method: "external_id" };
     }
     const providerIsrc = normalizeIsrc(pt.isrc);
-    if (providerIsrc && target.isrcs.has(providerIsrc)) {
+    if (providerIsrc && target.isrcs.has(providerIsrc) && !isrcContradicted(target, pt)) {
         return { score: 1.0, method: "external_id" };
     }
 
