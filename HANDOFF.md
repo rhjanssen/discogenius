@@ -3,6 +3,9 @@
 ## State (31 December 2026)
 - 2.72.4 is the newest release: a source that is gone queues a curation of the artists who used it (`curateArtistsUsingOffer`)
   and no longer marks every plan of the library as outdated. Only a change of services or their order still does that.
+  Matcher version 7: an ISRC that MusicBrainz lists under another song no longer decides. After the update every stored
+  link is decided again once (144,160 provider releases, about 20 minutes on a laptop, longer on hard disks); on a copy 97
+  releases changed, 144 songs moved to the track they are.
 - 2.72.3: SQLite gets fixed statistics for acquisition plans, so a curation no longer reads the plans
   of the whole library per artist (Elton John: 32,842 to 13,372 pages for choosing editions, the same choice for 13 artists),
   and two reads of the download queue use only an index.
@@ -43,8 +46,13 @@
 - Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
   even hold an HTML error page. The import did not notice until 2.72.1. Reading the last 128 kB of a FLAC finds suspects;
   playing each one fully proves it (2 of 51 suspects were fine). 162 proven files went to the recycle bin with
-  `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. Of the bad period about
-  28,000 files are still to be checked (parts 3 to 7, stopped while the curation runs).
+  `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. Of the bad period part 3 of 7
+  is done as well (6,000 files, 5 more proven and removed); parts 4 to 7 are being read.
+- Every file against the length its service lists (207,450 files, on a copy of 31 December): 83 are shorter than both the
+  service and MusicBrainz say. Seven were clips of 15 seconds from Apple Music (Bruckner's Seventh, Rush, Armin van Buuren) and
+  went to the recycle bin. The other 76 are mostly short edits that YouTube Music delivered for a 12" version; they stay until
+  the search for better versions replaces them. The import refuses such files since 30 December.
+- 103 files hold another song than their track. The wrong links behind them are repaired by matcher version 7.
 - 2.72.0: while an artist page waited 21 s for the disk, `queue/status` and `stats` answered in 0.2-0.5 s.
 
 ## Not verified yet

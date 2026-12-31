@@ -83,6 +83,8 @@ Status: pending | in progress | decided | revisit
   command completion and from folder naming.
 
 ## Managed-library cleanup
+- [ ] Files of artists who are not followed: 2,046 on 31 December, which the rule keeps. By the app's own rule for the same
+  music 507 of them are a second copy of a song on a monitored edition, and 742 could move to one. Decide whether they may.
 
 Evidence and boundaries: `MANAGED_LIBRARY_CLEANUP.md`.
 
