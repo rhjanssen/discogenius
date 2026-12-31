@@ -44,7 +44,7 @@ import { createCooperativeBatcher, yieldToEventLoop } from "../../utils/concurre
 import { isLyricSidecarExtension } from "../extras/lyrics/lyric-sidecar.js";
 import { shouldRematchUnmatchedFiles, type ScanFileFilter } from "./scan-file-filter.js";
 import { linkedLibraryPathExists } from "./linked-library-path.js";
-import { isCaseInsensitivePath, normalizeResolvedPath, parseProviderFilenameToken } from "./path-utils.js";
+import { isCaseInsensitivePath, normalizeResolvedPath, parseProviderFilenameToken, readFoldersAhead } from "./path-utils.js";
 import { resolveVideoLibraryIds, selectLibraryVideo } from "../music/library-video-monitoring.js";
 import { DAMAGED_FILE_REASON } from "./audio-damage.js";
 import { deriveQuality, parseAudioFile } from "./audioUtils.js";
@@ -927,6 +927,7 @@ export class DiskScanService {
             missing_since: string | null;
             missed_before: number | null;
         }>;
+        await readFoldersAhead(rows.map((row) => row.file_path));
 
         let removed = 0;
 

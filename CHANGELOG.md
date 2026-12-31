@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.74.2] - 2026-12-31
+
+### Fixed
+
+- Rescanning the library and "Apply metadata settings" check files on a hard disk about six times faster: they list the
+  folders of an artist first, a few at a time, instead of asking for every file on its own.
+
 ## [2.74.1] - 2026-12-31
 
 ### Fixed

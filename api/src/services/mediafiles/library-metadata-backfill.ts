@@ -14,6 +14,7 @@ import {
 import { saveArtistPictures } from "./artist-pictures.js";
 import { embedVideoThumbnail, hasEmbeddedVideoThumbnail, writeVideoTags } from "./audioUtils.js";
 import { resolveStoredLibraryPath } from "./library-paths.js";
+import { readFoldersAhead } from "./path-utils.js";
 import { LibraryFilesService, readLibraryFileStat } from "./library-files.js";
 import { AudioTagService } from "./audio-tag-service.js";
 import { TrackLyricsMaterializer } from "./track-lyrics-materializer.js";
@@ -220,6 +221,9 @@ class LibraryMetadataBackfillService {
         AND lf.album_edition_id IS NOT NULL
       GROUP BY lf.release_group_id, lf.library_id, lf.album_edition_id
     `).all(artistId) as any[];
+        await readFoldersAhead(db.prepare(
+            "SELECT file_path FROM TrackFiles WHERE artist_metadata_id = ? AND file_type = 'track'",
+        ).pluck().all(artistId) as string[]);
         const processedLibraryAlbums = new Set<string>();
 
         for (const [index, sourceAlbum] of albums.entries()) {
