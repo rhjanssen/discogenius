@@ -65,14 +65,11 @@ export interface MatchProviderTrack {
 
 export interface TrackMatchOptions {
     /**
-     * A provider album that is already strongly bound to this exact canonical
-     * release may expose a superset whose relevant edition starts at a later
-     * provider position. Some providers also flatten every remix/version title
-     * to the base title. Callers must only enable this for that verified
-     * same-release superset context; it is intentionally unsafe as a global
-     * fallback.
+     * The release has the barcode of this edition. Services leave "(extended
+     * version)" out of a title and may list the songs in another order; between
+     * two releases that are the same product the length then decides.
      */
-    allowSameReleaseSupersetPositionMismatch?: boolean;
+    sameProduct?: boolean;
 }
 
 export interface RankedTrackMatchEdge<TSource> {
@@ -301,8 +298,9 @@ export const TRACK_MATCH_THRESHOLD = 0.55;
  *    provider-release-ingestion-service.
  * 6: a single that is a remix, live or acoustic version, by its track or by its
  *    own title, is no longer the plain song. See MatchProviderTrack.singleTitle.
- * 7: an ISRC that MusicBrainz lists under another song no longer decides. See
- *    hasOtherSongTitle.
+ * 7: an ISRC that MusicBrainz lists under another song no longer decides, see
+ *    hasOtherSongTitle. Between releases with the same barcode a version that
+ *    only one side names is accepted at another position, see sameProduct.
  */
 export const PROVIDER_TRACK_MATCHER_VERSION = 7;
 
@@ -483,21 +481,17 @@ function describeTitleDurationMatch(
     if (versionsOk && baseMatch && durationClose) {
         return { score: 0.9, method: "title_duration" };
     }
-    // A small number of provider releases are supersets containing several
-    // editions back-to-back while flattening their displayed titles (for
-    // example all "Reality (... remix)" tracks become simply "Reality").
-    // Position cannot corroborate those tracks, but an exact/near-exact runtime
-    // can once the caller has independently established this is the same
-    // release. Preserve a duration gradient so the one-to-one assignment picks
-    // the exact later block instead of a merely close track from another block.
+    // Services flatten titles: all "Reality (... remix)" tracks become "Reality".
+    // On the same product the length tells them apart. A track that carries the
+    // title as it is goes first, by more than the ambiguity margin.
     if (
-        options.allowSameReleaseSupersetPositionMismatch
+        options.sameProduct
         && oneSidedVersion
         && baseMatch
         && durationClose
     ) {
         return {
-            score: Number((0.9 + (1 - (durationDiff / DURATION_GRACE_SEC)) * 0.04).toFixed(3)),
+            score: Number((0.79 - durationDiff * 0.015).toFixed(3)),
             method: "title_duration",
         };
     }

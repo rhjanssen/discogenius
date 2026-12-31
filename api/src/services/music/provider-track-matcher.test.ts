@@ -201,7 +201,7 @@ test("a one-sided variant at the SAME slot with close duration still matches (Ha
   assert.ok(s >= 0.9, `same-slot one-sided qualifier should match, got ${s}`);
 });
 
-test("same-release superset context permits a flattened version title at a shifted position", () => {
+test("the same product permits a flattened version title at a shifted position", () => {
   const canonical = target({
     title: "Reality (Dave Winnel remix)",
     trackNumber: 1,
@@ -216,9 +216,9 @@ test("same-release superset context permits a flattened version title at a shift
   assert.ok(scoreTrackMatch(canonical, flattened) < TRACK_MATCH_THRESHOLD);
   assert.equal(
     scoreTrackMatch(canonical, flattened, {
-      allowSameReleaseSupersetPositionMismatch: true,
+      sameProduct: true,
     }),
-    0.94,
+    0.79,
   );
 });
 

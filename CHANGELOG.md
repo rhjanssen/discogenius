@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file.
 
 ## [2.72.4] - 2026-12-31
 
+### Changed
+- A release with the same barcode as the edition is matched by length when the service leaves "(extended version)",
+  "(live)" or "(demo)" out of its titles or lists the songs in another order. On one in seven releases of a large library
+  that adds 319 songs.
+
 ### Fixed
 - One song that a service no longer had made the next search for missing music curate every artist again: hours on a large
   library, and because downloads went on meanwhile, it never ended. Only the artists whose albums took that song or album

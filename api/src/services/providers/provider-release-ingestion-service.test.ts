@@ -1583,6 +1583,42 @@ test("a code that belongs to the next track does not beat the track the provider
   });
 });
 
+test("the same barcode in another order: titles without their version are told apart by length", () => {
+  withDb((db) => {
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-k', 'Tiësto');
+      INSERT INTO Albums (id, mbid, artist_metadata_id, title, artist_mbid) VALUES (1, 'group-k', 1, 'Kaleidoscope', 'artist-k');
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, title, release_group_mbid, artist_mbid, barcode)
+      VALUES (1, 'release-k', 1, 'Kaleidoscope Extended Versions', 'group-k', 'artist-k', '0617465235054');
+      INSERT INTO Recordings (id, mbid, title, length_ms) VALUES
+        (1, 'rec-k1', 'LA Ride (extended version)', 364000), (2, 'rec-k2', 'Century (extended version)', 373000),
+        (3, 'rec-k3', 'Escape Me (extended version)', 420000), (4, 'rec-k4', 'Escape Me (dub)', 372000);
+      INSERT INTO Tracks (id, mbid, album_edition_id, recording_id, medium_position, position, title, length_ms, release_mbid, recording_mbid)
+      SELECT id, 'trk-k' || id, 1, id, 1, id, title, length_ms, 'release-k', mbid FROM Recordings;
+    `);
+    ensureEditionBarcodeIndex(db);
+    const ingest = (upc: string) => {
+      new ProviderReleaseIngestionService(db).ingest({
+        canonicalReleaseId: 1,
+        matcherVersion: PROVIDER_TRACK_MATCHER_VERSION,
+        release: { provider: "tidal", entityType: "release", providerId: `rel-${upc}`, title: "Kaleidoscope", upc, availability: "available" },
+        members: [["Century", 373], ["Escape Me", 372], ["LA Ride", 364], ["Escape Me", 420]].map(([title, seconds], index) =>
+          trackMember({ providerId: `${upc}-${index}`, title: String(title), durationMs: Number(seconds) * 1000, mediumPosition: 1, position: index + 1 })),
+      });
+      return db.prepare(`
+        SELECT track.title FROM ProviderTrackMatches match
+        JOIN ProviderItems item ON item.id = match.provider_track_item_id
+        JOIN Tracks track ON track.id = match.track_id
+        WHERE match.match_state = 'accepted' AND item.provider_id LIKE ? ORDER BY item.provider_id
+      `).pluck().all(`${upc}-%`);
+    };
+    assert.deepEqual(ingest("617465235054"), [
+      "Century (extended version)", "Escape Me (dub)", "LA Ride (extended version)", "Escape Me (extended version)",
+    ]);
+    assert.deepEqual(ingest("5099902765853"), [], "another product with these titles is the ordinary album");
+  });
+});
+
 test("prepareIngest is read-only and skips unchanged re-ingestion matches while commitIngestMatch matches ingest parity", () => {
   withDb((db) => {
     db.exec(`

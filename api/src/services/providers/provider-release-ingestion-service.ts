@@ -1325,10 +1325,17 @@ export class ProviderReleaseIngestionService {
 
   /** What a one-track release calls itself, unless its barcode already says that it is this edition. */
   private singleTitle(providerEditionItemId: number, editionId: number): string | null {
-    const release = this.db.prepare("SELECT title, version, upc FROM ProviderItems WHERE id = ?")
-      .get(providerEditionItemId) as { title: string | null; version: string | null; upc: string | null };
-    const barcode = normalizeBarcodeDigits(release.upc);
-    return barcode && this.findEditionIdsByBarcode(barcode).includes(editionId) ? null : providerTrackComparableTitle(release);
+    return this.isSameProduct(providerEditionItemId, editionId)
+      ? null
+      : providerTrackComparableTitle(this.db.prepare("SELECT title, version FROM ProviderItems WHERE id = ?")
+        .get(providerEditionItemId) as { title: string | null; version: string | null });
+  }
+
+  private isSameProduct(providerEditionItemId: number, editionId: number): boolean {
+    const barcode = normalizeBarcodeDigits(
+      this.db.prepare("SELECT upc FROM ProviderItems WHERE id = ?").pluck().get(providerEditionItemId) as string | null,
+    );
+    return barcode !== "" && this.findEditionIdsByBarcode(barcode).includes(editionId);
   }
 
   /**
@@ -1363,8 +1370,9 @@ export class ProviderReleaseIngestionService {
       ...source,
       sourceIndex,
     }));
+    const options = { sameProduct: this.isSameProduct(input.providerEditionItemId, input.editionId) };
     const evidence = audioSources.map(({ member }) =>
-      targets.map((target) => describeTrackMatch(target.target, providerTrack(member, singleTitle))));
+      targets.map((target) => describeTrackMatch(target.target, providerTrack(member, singleTitle), options)));
 
     // Identity exclusivity per provider track: if any target hits via ISRC/MBID
     // (external_id), drop soft edges for that source so Munkres cannot also
@@ -1376,7 +1384,7 @@ export class ProviderReleaseIngestionService {
       if (!hasIdentity) continue;
       const source = providerTrack(audioSources[sourceIndex].member, singleTitle);
       if (targets.some(({ target }, index) => evidence[sourceIndex][index].method === "external_id" && hasOtherSongTitle(target, source))) {
-        const byTitle = targets.map(({ target }) => describeTrackMatch(target, { ...source, isrc: null }));
+        const byTitle = targets.map(({ target }) => describeTrackMatch(target, { ...source, isrc: null }, options));
         if (byTitle.some((row) => row.score >= NAMED_TRACK_SCORE)) {
           evidence[sourceIndex] = byTitle;
           continue;
