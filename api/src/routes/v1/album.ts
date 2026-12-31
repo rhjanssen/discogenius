@@ -1,7 +1,6 @@
 import { Router } from "express";
 import { readInParts, runRead } from "../../services/database/read-workers.js";
 import { ensureAlbumInCatalog, fetchMissingAlbumReview } from "../../services/metadata/album-hydration.js";
-import { AlbumQueryService } from "../../services/music/album-query-service.js";
 import { AlbumCommandService } from "../../services/music/album-command-service.js";
 import {
   deletionScopeFromRequest,
@@ -9,7 +8,6 @@ import {
 } from "../../services/mediafiles/library-deletion-scope.js";
 import { deleteReleaseGroupLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
 import { LibraryReleaseSelectionService } from "../../services/music/library-release-selection-service.js";
-import { getAlbumAssociatedVideos } from "../../services/music/video-query-service.js";
 import { db, isSqliteBusyError, type SyncWriteWork, withSqliteWriteGate } from "../../database.js";
 import {
   getObjectBody,
@@ -133,7 +131,7 @@ router.get("/:albumId", async (req, res) => {
   try {
     const albumId = req.params.albumId;
     await ensureAlbumInCatalog(albumId);
-    const album = AlbumQueryService.getAlbum(albumId);
+    const album = await runRead("album", albumId);
 
     if (!album) {
       return res.status(404).json({ detail: "Album not found" });
@@ -166,7 +164,7 @@ router.get("/:albumId/tracks", async (req, res) => {
   try {
     const albumId = req.params.albumId;
     await ensureAlbumInCatalog(albumId);
-    res.json(AlbumQueryService.getAlbumTracks(albumId));
+    res.json(await runRead("albumTracks", albumId));
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -186,7 +184,7 @@ router.get("/:albumId/editions/:editionId/tracks", async (req, res) => {
     if (!Number.isInteger(editionId) || editionId <= 0) {
       return res.status(400).json({ detail: "editionId must be a positive integer" });
     }
-    res.json(AlbumQueryService.getEditionTracks(req.params.albumId, editionId));
+    res.json(await runRead("editionTracks", req.params.albumId, editionId));
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -200,13 +198,13 @@ router.get("/:albumId/editions/:editionId/tracks", async (req, res) => {
  * it is a video of. The response reports each video's single physical placement
  * alongside it; it never uses placement to decide what to show.
  */
-router.get("/:albumId/editions/:editionId/videos", (req, res) => {
+router.get("/:albumId/editions/:editionId/videos", async (req, res) => {
   try {
     const editionId = Number.parseInt(req.params.editionId, 10);
     if (!Number.isInteger(editionId) || editionId <= 0) {
       return res.status(400).json({ detail: "editionId must be a positive integer" });
     }
-    res.json(getAlbumAssociatedVideos(req.params.albumId, editionId));
+    res.json(await runRead("editionVideos", req.params.albumId, editionId));
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -236,7 +234,7 @@ router.post("/:albumId/monitor", async (req, res) => {
 router.get("/:albumId/versions", async (req, res) => {
   try {
     await ensureAlbumInCatalog(req.params.albumId);
-    res.json(AlbumQueryService.getAlbumVersions(req.params.albumId));
+    res.json(await runRead("albumVersions", req.params.albumId));
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
@@ -245,7 +243,7 @@ router.get("/:albumId/versions", async (req, res) => {
 router.get("/:albumId/library-availability", async (req, res) => {
   try {
     await ensureAlbumInCatalog(req.params.albumId);
-    res.json(new LibraryReleaseSelectionService(db).getAvailability(req.params.albumId));
+    res.json(await runRead("albumAvailability", req.params.albumId));
   } catch (error: any) {
     const status = String(error?.message || "").startsWith("Unknown release group") ? 404 : 500;
     res.status(status).json({ detail: error.message });

@@ -2,13 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [2.72.0] - 2026-12-31
 
 ### Added
 - An empty library shows what is worth checking first: the music folder, the streaming service, the quality and the releases to keep.
 
 ### Fixed
 - The texts about scanning said that tags are not changed. New albums that a scan recognises do get your folder names and tags.
+- On a busy hard disk, opening an album, an artist, a song or a video could make the whole app wait for seconds.
+  Those reads no longer hold up other pages, downloads and tasks.
 
 ## [2.71.2] - 2026-12-30
 

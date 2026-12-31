@@ -1,7 +1,8 @@
 # Handoff
 
 ## State (31 December 2026)
-- `main` and the live server are 2.71.2. `agent/next` has the start page for an empty library, not released yet.
+- 2.72.0 is the newest release: a start page for an empty library, and the reads of album, artist, song and video
+  pages run on the read threads. GitHub now runs all 103 browser tests instead of a small set.
 
 ## Verified on the live server
 - 2.67.0: list pages at a deep offset take 1-3 s instead of 5-10 s. The metadata part of an
@@ -43,5 +44,4 @@ Afterwards: start the stopped server apps, turn the periodic Plex scan on, compa
   8 albums: 5 minutes identity, volume and tags, 3 placing the files, 2 checking them. Storing one song reads
   76 blocks of the database, half of them to keep the indexes of `TrackFiles` up to date. All those indexes are
   used or serve a foreign key, except `idx_provider_items_isrc`, which was not checked further.
-- There is no guided first run (folders, service, quality, release types); see `docs/TASKS.md`.
 - Lookups by MBID where our integer id is known: see `docs/TASKS.md`.

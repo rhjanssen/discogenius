@@ -51,6 +51,12 @@ test("pages of an artist nobody follows are read without a write", async () => {
 
   assert.equal(page.artist.name, "John Cale");
   assert.equal(album?.album.title, "Paris 1919");
+  assert.equal((await runRead("artist", artistMbid))?.name, "John Cale");
+  assert.deepEqual((await runRead("artistAlbums", artistMbid)).map((item) => item.title), ["Paris 1919"]);
+  assert.equal((await runRead("album", albumMbid))?.title, "Paris 1919");
+  assert.deepEqual(await runRead("albumTracks", albumMbid), []);
+  assert.deepEqual((await runRead("albumAvailability", albumMbid)).releases, []);
+  await assert.rejects(runRead("albumAvailability", "no-such-album"), /^Error: Unknown release group/);
 });
 
 test("the status of the queue does not wait for pages", async () => {

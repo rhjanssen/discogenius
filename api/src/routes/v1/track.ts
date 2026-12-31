@@ -6,10 +6,6 @@ import {
 import { readInParts, runRead } from "../../services/database/read-workers.js";
 import { deleteTrackLibraryFiles } from "../../services/mediafiles/library-file-delete-service.js";
 import {
-  getTrackDetail,
-  getTrackFiles,
-} from "../../services/music/track-query-service.js";
-import {
   parseBoundedQueryInteger,
 } from "../../utils/request-validation.js";
 
@@ -75,9 +71,9 @@ router.get("/", async (req, res) => {
   }
 });
 
-router.get("/:trackId", (req, res) => {
+router.get("/:trackId", async (req, res) => {
   try {
-    const track = getTrackDetail(req.params.trackId);
+    const track = await runRead("track", req.params.trackId);
 
     if (!track) {
       return res.status(404).json({ detail: "Track not found" });
@@ -89,9 +85,9 @@ router.get("/:trackId", (req, res) => {
   }
 });
 
-router.get("/:trackId/files", (req, res) => {
+router.get("/:trackId/files", async (req, res) => {
   try {
-    res.json({ items: getTrackFiles(req.params.trackId) });
+    res.json({ items: await runRead("trackFiles", req.params.trackId) });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
   }
