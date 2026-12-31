@@ -9,6 +9,7 @@ import { distinctLibraryRoots, isReservedLibraryDirectory, libraryRootKeyForFile
 import { getConfigSection } from "../config/config.js";
 import { removeEmptyParents } from "../mediafiles/library-files.js";
 import { ABANDONED_AGE_MS, isMediaRewriteTemporaryName, removeAbandonedRewrite } from "../mediafiles/media-file-rewrite.js";
+import { readFoldersAhead } from "../mediafiles/path-utils.js";
 import { registerUnmappedMedia } from "../mediafiles/library-scan-root-review.js";
 import { reconcileInventorySidecar } from "../mediafiles/inventory-sidecars.js";
 import { recordCleanupCandidate } from "../mediafiles/library-cleanup-plan.js";
@@ -124,7 +125,7 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
     const reviewed = db.prepare("SELECT 1 FROM UnmappedFiles WHERE file_path = ?");
     const started = performance.now();
     let processed = 0;
-    while (processed < 100 && performance.now() - started < 15_000) {
+    while (processed < 500 && performance.now() - started < 15_000) {
         assertOwner();
         if (!state.current) {
             const next = state.pending.pop();
@@ -148,12 +149,16 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
             }
             assertDirectory(next.directory, root.path, identity, state.rootIdentities?.[next.root]);
             const files: string[] = [];
+            const subfolders: string[] = [];
             for (const entry of entries) {
                 if (entry.isDirectory() && !isReservedLibraryDirectory(entry.name)) {
                     const directory = path.join(next.directory, entry.name);
-                    if (!roots.some(other => other.path === directory)) state.pending.push({ root: next.root, directory });
+                    if (!roots.some(other => other.path === directory)) subfolders.push(directory);
                 } else if (entry.isFile() && !removeAbandonedRewrite(path.join(next.directory, entry.name))) files.push(entry.name);
             }
+            state.pending.push(...subfolders.map(directory => ({ root: next.root, directory })));
+            // The albums of one artist; all artists at once would be forgotten before their turn.
+            if (next.directory !== root.path) await readFoldersAhead(subfolders);
             state.current = { ...next, files, cursor: 0, identity };
             state.directories++;
             processed++;

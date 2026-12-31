@@ -4,9 +4,13 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.74.5] - 2026-12-31
+
 ### Fixed
 
-- The address of Plex, Jellyfin or a notification service also works without `http://` in front.
+- The address of Plex or Jellyfin also works without `http://` in front.
+- The last part of a library scan, which looks for files that Discogenius does not know, reads half as much from the database
+  and lists the albums of an artist together. On a hard disk with 215,000 files it took about five hours.
 
 ## [2.74.4] - 2026-12-31
 

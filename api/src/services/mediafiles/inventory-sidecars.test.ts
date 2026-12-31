@@ -272,6 +272,16 @@ test("existing incomplete sidecar ownership is repaired without replacing IDs or
         {id,track_file_id:null,canonical_release_mbid:"edition-1",type:"AlbumImage",provider:"tidal",expected_path:"future-cover.jpg",needs_rename:1});
     assert.equal(await reconcile(cover,[owner.path]),false);
 });
+test("a complete lyric or cover is left alone without a look at the catalogue",async()=>{
+    const owner=track(),lyric=file("01 Song.lrc"),cover=file("cover.jpg");
+    for (const target of [lyric,cover]) assert.equal(await reconcile(target,[owner.path]),true);
+    // The song itself can no longer be found in the catalogue this way.
+    database.db.prepare("UPDATE Tracks SET recording_id=2 WHERE id=1").run();
+    for (const target of [lyric,cover]) assert.equal(inspect(target,[owner.path]).status,"owned");
+    database.db.prepare("UPDATE LyricFiles SET track_file_id=NULL").run();
+    assert.equal(inspect(lyric,[owner.path]).status,"unresolved","an incomplete row is looked up");
+});
+
 test("existing conflicting canonical sidecar ownership requires review",async()=>{
     const owner=track(),cover=file("cover.jpg");
     database.db.prepare(`INSERT INTO MetadataFiles(artist_id,relative_path,file_path,library_root,extension,type,file_type,canonical_release_mbid)

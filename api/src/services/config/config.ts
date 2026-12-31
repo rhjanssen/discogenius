@@ -683,7 +683,7 @@ function normalizeNotificationsConfig(raw?: Partial<NotificationsConfig> | null)
   return {
     ...config,
     service: PUSH_SERVICES.includes(config.service) ? config.service : DEFAULT_CONFIG.notifications.service,
-    url: serverAddress(config.url),
+    url: config.url.trim().replace(/\/+$/, ""),
     token: config.token.trim(),
   };
 }
