@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.72.4] - 2026-12-31
+
+### Fixed
+- One song that a service no longer had made the next search for missing music curate every artist again: hours on a large
+  library, and because downloads went on meanwhile, it never ended. Only the artists whose albums took that song or album
+  from that service are curated now.
+
 ## [2.72.3] - 2026-12-31
 
 ### Fixed

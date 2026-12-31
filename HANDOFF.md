@@ -1,7 +1,9 @@
 # Handoff
 
 ## State (31 December 2026)
-- 2.72.3 is the newest release: SQLite gets fixed statistics for acquisition plans, so a curation no longer reads the plans
+- 2.72.4 is the newest release: a source that is gone queues a curation of the artists who used it (`curateArtistsUsingOffer`)
+  and no longer marks every plan of the library as outdated. Only a change of services or their order still does that.
+- 2.72.3: SQLite gets fixed statistics for acquisition plans, so a curation no longer reads the plans
   of the whole library per artist (Elton John: 32,842 to 13,372 pages for choosing editions, the same choice for 13 artists),
   and two reads of the download queue use only an index.
 - 2.72.2: steps that kept the one database writer busy while they read a slow disk (plans during a
@@ -31,8 +33,13 @@
   compressed file, that one deleted with `DELETE /api/v1/trackfile/:id`, then a scan of the artist links the original.
   All nine artists are scanned: 28 are linked, "Guitar Man" is unmapped because its sound is another recording. 9 songs that
   came from an unmonitored album should move to the monitored one at the next curation.
-- Removals by curation and clean-up, 29 and 30 December: of 1,550 songs all but about 15 are still in the library on another
-  album, by title and for Johnny Cash and Emil Gilels by hand. The rest are songs of others on a split album and edits.
+- Removals by curation and clean-up, 29 to 31 December, checked with the app's own rule for the same music: of 2,305 songs
+  1,756 still have a file of the same recording, 420 of the same music, 96 are wanted, and of the other 33 all but four
+  (three club mixes on a Boney M. album from YouTube, one intro of a David Guetta mix) are there in another mix or edition.
+- 3,017 files stand on 430 editions that are not monitored. 2,046 belong to artists who are not followed, whose files stay.
+  685 hold music that no monitored edition has, and stay. The other files of followed artists wait for a download to end.
+- 2.72.3: the curation of all 610 artists (command 62182) ended on 31 December at 07:59. On the busy server it did 28
+  artists in 8 minutes instead of 17 in 21, though artists differ in size.
 - Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
   even hold an HTML error page. The import did not notice until 2.72.1. Reading the last 128 kB of a FLAC finds suspects;
   playing each one fully proves it (2 of 51 suspects were fine). 162 proven files went to the recycle bin with
@@ -54,9 +61,9 @@
 ## Live library round
 Order: refresh, curate, remove unmonitored and stray files, empty and refill the queue, rename,
 convert the remaining ALAC to FLAC, write tags, lyrics, artwork cache. Refresh and downloads are running.
-A curation of all 610 artists (command 62182) started again on 31 December at 00:09. It takes 1 to 3 minutes per artist
-and goes on where it was after a restart. Before
-2.72.2 the third restart stopped it for good (`POST /api/v1/queue/tasks/<id>/retry` goes on where it was). It does not fill the queue: afterwards run `POST /api/v1/queue/tasks/process-monitored`.
+The curation of all 610 artists is done (31 December, 07:59). Filling the queue afterwards
+(`POST /api/v1/queue/tasks/process-monitored`) started it once more as command 62563, because lost sources had marked all plans
+as outdated: the fault that 2.72.4 repairs. It goes on after a restart and fills the queue at its end.
 Before 12 January: compare the recycle bin with the library and restore what no service offers any more.
 Afterwards: start the stopped server apps, turn the periodic Plex scan on, compare Plex and Jellyfin.
 
