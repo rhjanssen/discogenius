@@ -27,6 +27,11 @@
   pages run on the read threads. GitHub now runs all 103 browser tests instead of a small set.
 
 ## Verified on the live server
+- 31 December, 12:20: downloads use about half of the internet line (5.5 of 12.3 MB/s over a minute), 100 albums in 170 minutes.
+  5,614 of the 6,887 waiting albums come from TIDAL, which runs two albums side by side. In bursts it fills the line; between them
+  storing and importing wait for the disks, which also serve the curation, the matcher replay and the conversion to FLAC. Those
+  end: a curation without changes writes no row (4 artists on a copy, three rounds), and an import writes a file once. Measure
+  again when they are done, before allowing more downloads side by side.
 - 2.67.0: list pages at a deep offset take 1-3 s instead of 5-10 s. The metadata part of an
   artist refresh takes 1-5 minutes, the matching with the services 2-5 minutes.
 - 2.69.0: the metadata part of a refresh takes 1-4 seconds, a whole artist 17 seconds to 4.5 minutes.
