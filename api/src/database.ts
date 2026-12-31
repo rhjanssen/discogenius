@@ -551,6 +551,9 @@ export const UNREAD_INDEXES = [
   "idx_history_events_media", "idx_provider_items_upc", "idx_metadata_identity_status_status",
 ];
 
+/** Holds the columns that say which albums and folders an artist has files in, so no file row is read for that. */
+const TRACK_FILES_BY_ARTIST_INDEX = "CREATE INDEX idx_track_files_artist_metadata ON TrackFiles(artist_metadata_id, file_type, library_id, release_group_id, album_edition_id, library_root)";
+
 function ensureIndexDefinition(name: string, createSql: string): void {
   const normalize = (sql: string) => sql.replace(/\s+/g, " ").replace(/;$/, "").trim();
   const existing = db.prepare(
@@ -650,8 +653,6 @@ function ensureLibraryLookupIndexes(): void {
     CREATE INDEX IF NOT EXISTS idx_provider_items_checked_artists
       ON ProviderItems(title COLLATE NOCASE)
       WHERE entity_type = 'artist' AND (checked_at IS NOT NULL OR availability != 'unknown');
-    CREATE INDEX IF NOT EXISTS idx_track_files_artist_metadata
-      ON TrackFiles(artist_metadata_id);
     CREATE INDEX IF NOT EXISTS idx_track_files_artist_audio
       ON TrackFiles(artist_metadata_id)
       WHERE file_class = 'audio' OR file_type = 'track';
@@ -696,6 +697,7 @@ function ensureLibraryLookupIndexes(): void {
     CREATE INDEX IF NOT EXISTS idx_artwork_mutation_journal_recovery_error
       ON ArtworkMutationJournal(id) WHERE recovery_error IS NOT NULL;
   `);
+  ensureIndexDefinition("idx_track_files_artist_metadata", TRACK_FILES_BY_ARTIST_INDEX);
   // Partial-index predicates (`name`, `status`, `json_valid(payload)`) must also
   // appear in the index key so SQLite proves COVERING INDEX without SeekRowid
   // into multi-MB commands.payload overflow blobs.
@@ -1008,7 +1010,7 @@ function createBaselineSchemaV41Body(schemaDb: Database.Database): void {
   // Foreign key and lookup performance indexes
   schemaDb.exec("CREATE INDEX idx_mb_releases_artist_mbid ON AlbumEditions(artist_mbid)");
   schemaDb.exec("CREATE INDEX idx_mb_tracks_recording_mbid ON Tracks(recording_mbid)");
-  schemaDb.exec("CREATE INDEX idx_track_files_artist_metadata ON TrackFiles(artist_metadata_id)");
+  schemaDb.exec(TRACK_FILES_BY_ARTIST_INDEX);
   schemaDb.exec("CREATE INDEX idx_tracks_edition_recording ON Tracks(album_edition_id, recording_id)");
   schemaDb.exec("CREATE INDEX idx_tracks_title ON Tracks(title, mbid)");
   schemaDb.exec("CREATE INDEX idx_tracks_updated ON Tracks(updated_at, id)");

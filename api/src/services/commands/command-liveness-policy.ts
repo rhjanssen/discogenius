@@ -74,9 +74,9 @@ export function nextFileCheckpointResumeCount(
 }
 
 /**
- * Generic infrastructure retries. These commands either have no per-file
- * checkpoint, or (retag / rename) must not be replayed by this attempt budget.
- * Retag and rename resume through `fileWorkCheckpoint` on the command
+ * Generic infrastructure retries. These commands either have no checkpoint, or
+ * (retag / rename / metadata settings) must not be replayed by this attempt budget.
+ * Those resume through `fileWorkCheckpoint` on the command
  * definition: that path keeps settled rows and bounds a poison file. Calling
  * the generic retry here would either redo work blindly or poison-fail the
  * whole command after a few restarts, so they stay fail-closed on this path.

@@ -11,12 +11,15 @@ process.env.DISCOGENIUS_CONFIG_DIR = tempDir;
 process.env.DISCOGENIUS_DOWNLOAD_RECOVERY_RETRY_MS = '0';
 process.env.DISCOGENIUS_DOWNLOAD_NO_PROGRESS_MS = '60000';
 process.env.DISCOGENIUS_DOWNLOAD_LEASE_MS = '5000';
+process.env.DISCOGENIUS_SCHEDULER_THREAD_LIMIT = '1';
+process.env.DISCOGENIUS_MAX_CONCURRENT_IMPORTS = '1';
 
 const databaseModule = await import('../../database.js');
 databaseModule.initDatabase();
 const { db } = databaseModule;
 const { resetSqliteWriteGateContentionForTests } = await import('../../database/sqlite-write-mutex.js');
 const { DownloadProcessorWorkerProxy } = await import('./download-processor.js');
+const { CommandWorkerPool } = await import('../commands/worker/command-worker-pool.js');
 const { CommandNames, CommandQueueManager } = await import('../commands/command-queue-manager.js');
 const { appEvents, AppEvent } = await import('../commands/app-events.js');
 const { withAlbumFolder } = await import('../commands/disk-admission.js');
@@ -312,4 +315,73 @@ test('boot with leftover expired leases reaches clean command and import health 
 
 afterEach(() => {
     db.prepare('DELETE FROM commands').run();
+});
+
+type SettledImport = { kind: string; commandId: number; error?: { name: string; message: string } };
+
+/** A pool with one task worker, which a task holds, and what a download worker hears about its import. */
+async function withBusyTaskWorker(body: (context: {
+    harness: Harness;
+    askForImport: (behavior: string) => number;
+    settled: (id: number) => Promise<SettledImport>;
+}) => Promise<void>): Promise<void> {
+    const extension = import.meta.url.endsWith('.ts') ? '.ts' : '.js';
+    CommandWorkerPool.configureTestWorkerEntry(
+        new URL(`../commands/worker/command-worker-liveness.fixture${extension}`, import.meta.url).href);
+    CommandWorkerPool.start();
+    const task = CommandWorkerPool.run({ id: 900_000, name: 'RefreshArtist', payload: { testBehavior: 'hang' } } as never)
+        .catch(() => {});
+    const harness = await startProxy();
+    try {
+        await body({
+            harness,
+            askForImport: (testBehavior) => {
+                const id = pushTrack(`import-${testBehavior}`);
+                const owner = ownerFor(harness.proxy, id, 'import');
+                CommandQueueManager.claimForExecution(id, owner, 60_000);
+                harness.workers[0].emit('message', {
+                    kind: 'runImport',
+                    job: { id, name: CommandNames.ImportDownload, worker_id: owner, payload: { testBehavior } },
+                });
+                return id;
+            },
+            settled: async (id) => {
+                for (;;) {
+                    const message = (harness.workers[0].posted as unknown as SettledImport[])
+                        .find((entry) => entry.kind === 'importSettled' && entry.commandId === id);
+                    if (message) return message;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+            },
+        });
+    } finally {
+        harness.dispose();
+        await CommandWorkerPool.stop();
+        await task;
+        CommandWorkerPool.configureTestWorkerEntry(null);
+    }
+}
+
+test('an import runs while a task holds every task worker', { timeout: 60_000 }, async () => {
+    await withBusyTaskWorker(async ({ askForImport, settled }) => {
+        const id = askForImport('complete');
+        assert.deepEqual(await settled(id), { kind: 'importSettled', commandId: id });
+    });
+});
+
+test('an import whose worker dies is reported to the download worker as failed', { timeout: 60_000 }, async () => {
+    await withBusyTaskWorker(async ({ askForImport, settled }) => {
+        assert.match((await settled(askForImport('crash'))).error?.message ?? '', /exited with code 19/);
+    });
+});
+
+test('an import is stopped before the download of a dead download worker starts again', { timeout: 60_000 }, async () => {
+    await withBusyTaskWorker(async ({ harness, askForImport, settled }) => {
+        const id = askForImport('hang');
+        await harness.workers[0].terminate();
+        assert.match((await settled(id)).error?.message ?? '', /exited unexpectedly/);
+        await harness.settle();
+        assert.equal(harness.workers.length, 2, 'a new download worker started');
+        assert.equal(CommandQueueManager.get(id)?.status, 'queued');
+    });
 });

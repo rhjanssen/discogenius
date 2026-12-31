@@ -101,7 +101,7 @@ async function runJob(message: Extract<MainToWorkerMessage, { kind: "run" }>): P
         post({ kind: "done", commandId: job.id });
     } catch (error: any) {
         await stopHeartbeat();
-        post({ kind: "error", commandId: job.id, message: error?.message || "Unknown command worker error" });
+        post({ kind: "error", commandId: job.id, name: error?.name, message: error?.message || "Unknown command worker error" });
     }
 }
 

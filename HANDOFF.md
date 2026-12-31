@@ -1,6 +1,16 @@
 # Handoff
 
 ## State (31 December 2026)
+- 2.74.1: imports run on their own command workers. They ran on the thread of the download worker, together, although the
+  documents said otherwise, so one slow read of the database stopped both imports and every download. The task workers
+  no longer keep one free for them. Library-wide tasks survive a restart and the FLAC conversion makes way for lyrics and ReplayGain.
+- Measured on the live server on 31 December, 16:25-16:35, by sampling what each thread waits for: the task workers and the
+  download thread stood still for the disk 86-97% of the time and used 1-9% of a processor. 73% of that was single reads of the
+  database, most of all the indexes on MusicBrainz ids, at about 100 ms each; for the download thread a quarter was
+  syncing files. The ZFS read cache falls from about 10 to 2-5 GB in one go, some 40 times in 6 hours, while gigabytes of
+  memory are free: Linux reclaims, and ZFS gives up far more than asked. The app itself used at most 2 GB. Which program
+  sets it off is not known (OpenCloud is at 4.4 of its 4.7 GB). A cache of the app's own (`mmap_size`, at most 2 GB in this
+  SQLite) would have caught 34% of those reads; not done, an SSD solves all of it.
 - 2.74.0: settings apply to the existing library (`POST /retag/library`, `POST /mediaFile/rename/library`, one artist per
   turn), `ConfigPrune` and the scan with `addNewArtists` no longer run alone (one import of a box set of an hour held up
   every other task on the live server), artists sort by size, artwork cache clean-up is gone. Of 198,175 files on a copy of

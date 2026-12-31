@@ -162,3 +162,22 @@ test("only one heavy library file pass runs at a time without making it globally
     assert.equal(CommandManager.canStartCommand(queue.CommandNames.RefreshArtist, { artistId: "a1" } as never, "a1").canStart, true);
     assert.equal(CommandManager.canStartCommand(queue.CommandNames.ImportDownload).canStart, true);
 });
+
+test("the weeks-long FLAC conversion makes way for lyrics, then goes on", async () => {
+    const { CommandManager } = await import("./command.js");
+    const { ConvertLossless, ReconcileLyrics } = queue.CommandNames;
+    const convertId = queue.CommandQueueManager.push(ConvertLossless, {});
+    const running = queue.CommandQueueManager.claimForExecution(convertId, "convert-owner", 60_000)!;
+    assert.equal(queue.CommandQueueManager.stopRequested(convertId), false);
+
+    const lyricsId = queue.CommandQueueManager.push(ReconcileLyrics, {});
+    assert.equal(queue.CommandQueueManager.stopRequested(convertId), true);
+    assert.equal(await context.persistCommandOutcome(running, new Error("Lossless storage pass cancelled")), "requeued");
+
+    assert.equal(CommandManager.canStartCommand(ConvertLossless).canStart, false);
+    assert.equal(CommandManager.canStartCommand(ReconcileLyrics).canStart, true);
+    const lyrics = queue.CommandQueueManager.claimForExecution(lyricsId, "lyrics-owner", 60_000)!;
+    assert.equal(queue.CommandQueueManager.stopRequested(lyricsId), false, "the conversion waiting does not stop the lyrics");
+    assert.equal(await context.persistCommandOutcome(lyrics, null), "completed");
+    assert.equal(CommandManager.canStartCommand(ConvertLossless).canStart, true);
+});

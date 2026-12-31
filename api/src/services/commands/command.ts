@@ -17,7 +17,7 @@
 
 import { db } from '../../database.js';
 import { FileMutationJournal } from '../mediafiles/file-mutation-journal.js';
-import { hasAgedImportHandoff } from './import-admission.js';
+import { hasAgedImportHandoff, importExecutionIsActive } from './import-admission.js';
 import { isBackgroundWorkPaused } from './runtime-control.js';
 import { SQL_JSON_LIST, jsonList } from '../../utils/sql-id-list.js';
 import {CommandModel} from "./command-model.js";
@@ -65,7 +65,7 @@ export class CommandManager {
         const definition = this.getDefinition(jobType);
         const diskScope = commandDiskScope(definition);
         const goesFirst = this.goesBefore(jobType);
-        if (goesFirst) return { canStart: false, reason: `"${goesFirst}" has waited long and goes first` };
+        if (goesFirst) return { canStart: false, reason: `"${goesFirst}" goes first` };
         // A pending journal is a half-finished rename. Folder-scoped retag and
         // import skip live-owned intents (another folder-scoped writer in flight)
         // and wait only for abandoned/global recovery; global commands wait on all.
@@ -215,8 +215,26 @@ export class CommandManager {
     static goesBefore(jobType: string): string | null {
         if ((DOWNLOAD_COMMAND_NAMES as readonly string[]).includes(jobType)) return null;
         const waiting = this.waitingToRunAlone();
-        if (!waiting || waiting.name === jobType) return null;
-        return waiting.exclusive || commandWritesLibraryFiles(this.getDefinition(jobType)) ? this.getDefinition(waiting.name).name : null;
+        if (waiting && waiting.name !== jobType && (waiting.exclusive || commandWritesLibraryFiles(this.getDefinition(jobType)))) {
+            return this.getDefinition(waiting.name).name;
+        }
+        // A pass over the library would only wait for the import, and keep a worker from other tasks meanwhile.
+        if (HEAVY_LIBRARY_FILE_PASSES.has(jobType) && importExecutionIsActive({ liveLeaseOnly: true })) {
+            return this.getDefinition(CommandNames.ImportDownload).name;
+        }
+        return jobType === CommandNames.ConvertLossless ? this.waitingShorterFilePass() : null;
+    }
+
+    /** Recompressing every FLAC of a library takes weeks. The other passes over its files take hours, so they go first. */
+    private static waitingShorterFilePass(): string | null {
+        const shorter = [...HEAVY_LIBRARY_FILE_PASSES].filter((name) => name !== CommandNames.ConvertLossless);
+        const name = db.prepare(`
+            SELECT name FROM commands
+            WHERE status = 'queued' AND name IN ${SQL_JSON_LIST}
+              AND (retry_after IS NULL OR julianday(retry_after) <= julianday('now'))
+            LIMIT 1
+        `).pluck().get(jsonList(shorter)) as CommandName | undefined;
+        return name ? this.getDefinition(name).name : null;
     }
 
     /** Name of a running command that changes library files. */

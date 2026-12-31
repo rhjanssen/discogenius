@@ -452,6 +452,20 @@ test("the size of an artist on disk is added up without opening every file row",
   assert.match(explain(sizes[0]).join("\n"), /SEARCH TrackFiles USING COVERING INDEX/);
 });
 
+test("the albums and folders of an artist are read without opening every file row", async () => {
+  const { libraryMetadataBackfillService } = await import("../services/mediafiles/library-metadata-backfill.js");
+  const file = db.prepare(`
+    INSERT INTO TrackFiles (library_id, artist_metadata_id, file_path, relative_path, filename, library_root, file_type, library_slot, extension)
+    VALUES (?, ?, ?, 'folders.flac', 'folders.flac', 'music', 'track', 'stereo', 'flac')
+  `).run(libraryId, artistId, path.join(musicRoot, "folders.flac")).lastInsertRowid;
+  const statements = await captureStatements(() =>
+    libraryMetadataBackfillService.fillMissingMetadataFiles(artistId, { repairMissingOnly: true }));
+  db.prepare("DELETE FROM TrackFiles WHERE id = ?").run(file);
+  const reads = [...statements].filter((sql) => /DISTINCT library_root|GROUP BY lf\.release_group_id/.test(sql));
+  assert.equal(reads.length, 2);
+  for (const sql of reads) assert.match(explain(sql).join("\n"), /USING COVERING INDEX idx_track_files_artist_metadata/);
+});
+
 test("the album that is labelled next is read by its folder, not from the whole library", async () => {
   const insert = db.prepare(`
     INSERT INTO TrackFiles (library_id, artist_metadata_id, file_path, relative_path, filename, library_root, file_type, library_slot, extension)

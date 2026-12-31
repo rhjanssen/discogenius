@@ -1,8 +1,9 @@
+import { db } from "../../database.js";
 import type { CommandName } from "./command-names.js";
 import { getCommandDefinition } from "./command-registry.js";
 import { CommandFileWorkRepository } from "./command-file-work-repository.js";
 import { reclaimRenameCheckpoint } from "./rename-work.js";
-import type { FileWorkRestartResume } from "./command-bodies.js";
+import type { CommandBodyCommon, FileWorkRestartResume } from "./command-bodies.js";
 
 export interface FileCheckpointDisplay {
     progress: number;
@@ -22,8 +23,24 @@ export function fileCheckpointResumePrefix(payload: { restartResume?: FileWorkRe
  * Returns null for commands that are not file-checkpoint resumable. Runs
  * inside the caller's transaction so a failed requeue does not burn a claim. */
 export function prepareFileCheckpointResume(name: CommandName, commandId: number): FileCheckpointDisplay | null {
-    const kind = getCommandDefinition(name).fileWorkCheckpoint;
+    const definition = getCommandDefinition(name);
+    const kind = definition.fileWorkCheckpoint;
     if (!kind) return null;
+    const payload = db.prepare("SELECT payload FROM commands WHERE id = ?").pluck().get(commandId) as string | null;
+    const library = payload ? (JSON.parse(payload) as CommandBodyCommon).libraryMaintenance : undefined;
+    if (library || kind === "library") {
+        const settled = library?.cursor ?? 0;
+        const total = library?.artistIds.length ?? 0;
+        return {
+            progress: Math.max(1, Math.min(99, Math.round(settled / Math.max(total, 1) * 100))),
+            progressCurrent: settled,
+            progressTotal: Math.max(total, 1),
+            description: `${definition.name}: resumed after restart, ${settled} of ${total} artists done`,
+            settled,
+            total,
+            skippedFiles: 0,
+        };
+    }
     const checkpoint = kind === "rename"
         ? reclaimRenameCheckpoint(commandId)
         : CommandFileWorkRepository.reclaimInFlight(commandId);

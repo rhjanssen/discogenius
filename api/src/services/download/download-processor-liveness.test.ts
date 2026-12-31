@@ -1591,47 +1591,31 @@ test('dead import handoff leases do not block maintenance, and yieldToPendingImp
     assert.ok(elapsedMs < 500, `bounded yield took ${elapsedMs}ms`);
 });
 
-test('yieldToPendingImports keeps yielding while an import is actively heartbeating past maxWaitMs', async () => {
-    const active = seedImportHandoff('live-active-import', {
-        lease: 'live',
-        executionStartedAt: new Date().toISOString(),
-    });
-    db.prepare(`
-        UPDATE commands
-        SET progress_phase = 'importing',
-            payload = json_set(payload, '$.downloadState.state', 'importing')
-        WHERE id = ?
-    `).run(active.id);
-
+test('a pass over the library stops for a running import and gives its worker to other tasks', () => {
     const maintenanceId = CommandQueueManager.push(CommandNames.ConvertLossless, {});
-    const maintenanceJob = CommandQueueManager.get(maintenanceId)!;
-    let resolved = false;
-    const waitPromise = yieldToPendingImports(maintenanceJob, { pollMs: 10, maxWaitMs: 30 }).then((result) => {
-        resolved = true;
-        return result;
-    });
+    claim(maintenanceId, 'maintenance-owner');
+    assert.equal(CommandQueueManager.stopRequested(maintenanceId), false);
 
-    await new Promise((resolve) => setTimeout(resolve, 90));
-    assert.equal(resolved, false, 'must not wake mid-import after maxWaitMs while the import has a live lease');
+    const startImport = (suffix: string, lease: 'live' | 'dead') => {
+        const row = seedImportHandoff(suffix, { lease, executionStartedAt: new Date().toISOString() });
+        db.prepare(`
+            UPDATE commands
+            SET progress_phase = 'importing',
+                payload = json_set(payload, '$.downloadState.state', 'importing')
+            WHERE id = ?
+        `).run(row.id);
+        return row;
+    };
+    const active = startImport('live-active-import', 'live');
+    assert.equal(CommandQueueManager.stopRequested(maintenanceId), true);
+    assert.equal(CommandManager.canStartCommand(CommandNames.ReconcileLyrics).canStart, false);
+    assert.equal(CommandManager.canStartCommand(CommandNames.RenameFiles).canStart, true);
 
-    // Once the import finishes, maintenance resumes immediately.
     CommandQueueManager.complete(active.id, active.owner);
-    assert.equal(await waitPromise, true);
+    assert.equal(CommandQueueManager.stopRequested(maintenanceId), false);
 
-    // An actively-marked import with an expired lease must not trap maintenance.
-    const expired = seedImportHandoff('expired-active-import', {
-        lease: 'dead',
-        executionStartedAt: new Date().toISOString(),
-    });
-    db.prepare(`
-        UPDATE commands
-        SET progress_phase = 'importing',
-            payload = json_set(payload, '$.downloadState.state', 'importing')
-        WHERE id = ?
-    `).run(expired.id);
-    const expiredStarted = Date.now();
-    assert.equal(await yieldToPendingImports(maintenanceJob, { pollMs: 10, maxWaitMs: 30 }), true);
-    assert.ok(Date.now() - expiredStarted < 250);
+    const expired = startImport('expired-active-import', 'dead');
+    assert.equal(CommandQueueManager.stopRequested(maintenanceId), false, 'an import whose worker is gone stops nothing');
     CommandQueueManager.cancel(expired.id);
 });
 

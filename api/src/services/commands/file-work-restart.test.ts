@@ -119,7 +119,6 @@ test("checkpoint resume is a property of the command definition", () => {
     assert.equal(registry.getCommandDefinition(queue.CommandNames.MoveArtist).fileWorkCheckpoint, undefined);
     assert.equal(registry.getCommandDefinition(queue.CommandNames.ImportUnmappedFiles).fileWorkCheckpoint, undefined);
     assert.equal(registry.getCommandDefinition(queue.CommandNames.LibraryBulkAction).fileWorkCheckpoint, undefined);
-    assert.equal(registry.getCommandDefinition(queue.CommandNames.ConfigPrune).fileWorkCheckpoint, undefined);
     assert.equal(registry.commandResumesFromFileCheckpoint(queue.CommandNames.RetagArtist), true);
     assert.equal(registry.commandResumesFromFileCheckpoint(queue.CommandNames.MoveArtist), false);
     assert.equal(policy.isInfrastructureRetrySafe(queue.CommandNames.RetagArtist), false);
@@ -552,6 +551,33 @@ test("five resumes with no cursor progress fail the command", async (t) => {
     assert.equal(JSON.parse(failed.payload).restartResume.count, policy.FILE_CHECKPOINT_COMMAND_STALL_LIMIT);
     assert.equal(planned.mock.callCount(), 0);
     assert.equal(records.CommandFileWorkRepository.get(job.id), undefined);
+});
+
+for (const [name, body] of [
+    ["ConfigPrune", {}],
+    ["RenameFiles", { library: true }],
+    ["RetagFiles", { library: true }],
+] as const) {
+    test(`a library-wide ${name} goes on with the next artist after any number of restarts`, async (t) => {
+        const job = claim(name, body);
+        const artistIds = ["1", "2", "3", "4", "5", "6", "7", "8"];
+        for (let cursor = 0; cursor < artistIds.length; cursor += 1) {
+            database.db.prepare(`UPDATE commands SET status = 'started', worker_id = 'previous-process',
+                payload = json_set(payload, '$.libraryMaintenance', json(?)) WHERE id = ?`)
+                .run(JSON.stringify({ version: 1, artistIds, cursor, checked: 0, changed: 0 }), job.id);
+            await bootRecovery(t);
+            const row = commandRow(job.id);
+            assert.equal(row.status, "queued", row.error ?? "");
+            assert.deepEqual([row.progress_current, row.progress_total], [cursor, 8]);
+            assert.equal(JSON.parse(row.payload).libraryMaintenance.cursor, cursor);
+        }
+    });
+}
+
+test("the metadata settings are applied when a restart came before the first artist", async (t) => {
+    const job = claim(queue.CommandNames.ConfigPrune, {});
+    await bootRecovery(t);
+    assert.equal(commandRow(job.id).status, "queued");
 });
 
 test("cursor progress resets the restart stall count", async (t) => {

@@ -9,6 +9,7 @@ import { diskAdmissionWorkerData, DISK_ADMISSION_OWNER_KEY, releaseExitedDiskAdm
 import { providerRequestWorkerData } from "../../providers/provider-request-state.js";
 import {
     forceReleaseSqliteWriteMutexOwner,
+    isSqliteWriteMutexWaiter,
     SQLITE_WRITE_MUTEX_OWNER_WORKER_DATA_KEY,
     sqliteWriteMutexWorkerData,
 } from "../../../database/sqlite-write-mutex.js";
@@ -25,10 +26,11 @@ import {
 
 /**
  * Main-thread pool of command worker threads — the off-thread execution backend
- * for the `CommandExecutor` (default THREAD_LIMIT = 3). Each worker runs one
- * command handler at a time on its own OS thread + DB connection, so heavy
- * synchronous better-sqlite3 / CPU work never blocks the main thread's HTTP +
- * SSE loop.
+ * for the `CommandExecutor` and for the imports of the download worker. Each
+ * worker runs one command handler at a time on its own OS thread + DB
+ * connection, so heavy synchronous better-sqlite3 / CPU work never blocks the
+ * main thread's HTTP + SSE loop. There is a worker for every task and every
+ * import that may run at once, so neither waits for the other.
  *
  * Always on in the running app — the pool is started unconditionally at boot
  * with no single/multi toggle. Callers dispatch to the pool when it
@@ -36,6 +38,9 @@ import {
  * context where the pool isn't started is unit tests that exercise handler
  * logic directly. See `CommandExecutor`.
  */
+
+const MAX_CONCURRENT_TASKS = readIntEnv("DISCOGENIUS_SCHEDULER_THREAD_LIMIT", 3, 1);
+export const MAX_CONCURRENT_IMPORTS = readIntEnv("DISCOGENIUS_MAX_CONCURRENT_IMPORTS", 2, 1);
 
 /** Optional per-run hooks. `onProgress` receives ImportDownload progress states. */
 export interface JobRunOptions {
@@ -132,11 +137,10 @@ export class CommandWorkerPool {
         if (this.started || this.stopping) return;
         this.started = true;
 
-        const size = Math.max(1, readIntEnv("DISCOGENIUS_SCHEDULER_THREAD_LIMIT", 3, 1));
-        for (let i = 0; i < size; i++) {
+        for (let i = 0; i < MAX_CONCURRENT_TASKS; i++) {
             this.spawnWorker();
         }
-        console.log(`🧵 Command worker pool started (${size} thread${size === 1 ? "" : "s"})`);
+        console.log(`🧵 Command worker pool started (${MAX_CONCURRENT_TASKS} for tasks, up to ${MAX_CONCURRENT_IMPORTS} more for imports)`);
     }
 
     /**
@@ -201,9 +205,8 @@ export class CommandWorkerPool {
 
     /**
      * Run a command on a worker thread. Resolves when the handler completes,
-     * rejects if it throws or the worker dies. Queues if all workers are busy
-     * (the CommandExecutor already bounds concurrency to the pool size, so the
-     * queue is a safety valve rather than the normal path).
+     * rejects if it throws or the worker dies. The callers bound how many run at
+     * once, so the queue is a safety valve rather than the normal path.
      */
     static run(job: CommandModel, options: JobRunOptions = {}): Promise<void> {
         if (this.stopping) return Promise.reject(new Error(POOL_SHUTDOWN_MESSAGE));
@@ -221,7 +224,8 @@ export class CommandWorkerPool {
                 leaseMs: options.leaseMs,
                 heartbeatMs: options.heartbeatMs,
             };
-            const idle = this.workers.find((entry) => !entry.busy);
+            const idle = this.workers.find((entry) => !entry.busy)
+                ?? (this.workers.length < MAX_CONCURRENT_TASKS + MAX_CONCURRENT_IMPORTS ? this.spawnWorker() : undefined);
             if (idle) {
                 this.assign(idle, queued);
             } else {
@@ -318,8 +322,10 @@ export class CommandWorkerPool {
         return poolWorker;
     }
 
-    private static spawnWorker(): void {
-        this.workers.push(this.createWorker((error, entry) => this.handleWorkerExit(entry, error)));
+    private static spawnWorker(): PoolWorker {
+        const worker = this.createWorker((error, entry) => this.handleWorkerExit(entry, error));
+        this.workers.push(worker);
+        return worker;
     }
 
     private static handleMessage(entry: PoolWorker, message: WorkerToMainMessage): void {
@@ -365,7 +371,7 @@ export class CommandWorkerPool {
                 this.finishJob(entry, message.commandId, null);
                 break;
             case "error":
-                this.finishJob(entry, message.commandId, new Error(message.message));
+                this.finishJob(entry, message.commandId, Object.assign(new Error(message.message), message.name ? { name: message.name } : {}));
                 break;
         }
     }
@@ -411,10 +417,8 @@ export class CommandWorkerPool {
 
         if (this.started) {
             console.error("🧵 Command worker died, respawning:", error.message);
-            this.spawnWorker();
             // A freshly spawned worker is idle — pull any queued work onto it.
-            const replacement = this.workers[this.workers.length - 1];
-            if (replacement) this.drainQueue(replacement);
+            this.drainQueue(this.spawnWorker());
         }
     }
 
@@ -462,6 +466,11 @@ export class CommandWorkerPool {
         const exited = entry ? new Promise<void>(resolve => entry.worker.once('exit', () => resolve())) : Promise.resolve();
         this.abortCommand(commandId, executionToken, reason);
         await exited;
+    }
+
+    static isWaitingForWriter(commandId: number): boolean {
+        return this.workers.some((entry) => entry.settle?.commandId === commandId
+            && isSqliteWriteMutexWaiter(entry.sqliteWriteMutexOwnerToken));
     }
 
     static hasLiveWorkerHeartbeat(commandId: number, maxAgeMs = 60_000, now = Date.now()): boolean {
