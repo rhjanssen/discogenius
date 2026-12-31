@@ -7,13 +7,11 @@ Status: pending | in progress | decided | revisit
 
 ## Matching and catalogue
 
-- decide: a complete album in lossy quality goes before a lossless one that misses a song. In a copy of the live
-  library that decided 43 of 4,997 editions where another service had 75-99% lossless. A plan has one service, so the
-  alternative is a lossless album with a gap, or giving up that rule for the gaps. The same rule leaves Frank Sinatra's
-  The Golden Voice with 10 lossless songs and 13 in 128 kbps MP3, all from Deezer.
-- pending: YouTube Music marks some old albums as explicit (gospel of Johnny Cash). "Prefer explicit" then picks it
-  over a lossless copy: 8 of 4,997 editions.
-
+- decided (31 December): a complete album in lossy quality goes before a lossless one that misses a song (43 of 4,997
+  editions of the live library), and "prefer explicit" keeps deciding before quality (8 of 4,997). Both rules do what they
+  say, and an exception would cost more than it brings.
+- decided (31 December): an extra round that exchanges chosen editions for cheaper ones brought nothing over 95
+  artists (62,864 tracks without it, 62,876 with it). The choice of editions stays as it is.
 - pending: after the library-wide rename, compare the song of each file with the title in its name before the rename. On
   31 December 346 of 198,154 differed in version (live, mono, mix); mostly another spelling, a few dozen are swapped
   (Harvest Years by ELO and Captain Fantastic by Elton John: an alternate or Atmos mix sits on the ordinary song).
@@ -83,8 +81,7 @@ Status: pending | in progress | decided | revisit
   command completion and from folder naming.
 
 ## Managed-library cleanup
-- [ ] Files of artists who are not followed: 2,046 on 31 December, which the rule keeps. By the app's own rule for the same
-  music 507 of them are a second copy of a song on a monitored edition, and 742 could move to one. Decide whether they may.
+- decided (31 December): files of artists who are not followed stay, also when a monitored edition has the same music.
 
 Evidence and boundaries: `MANAGED_LIBRARY_CLEANUP.md`.
 

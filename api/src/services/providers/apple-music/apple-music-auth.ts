@@ -788,14 +788,20 @@ export function checkTcpPort(
     const finish = (open: boolean) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearInterval(timer);
       for (const socket of sockets) {
         socket.removeAllListeners();
         socket.destroy();
       }
       resolve(open);
     };
-    const timer = setTimeout(() => finish(false), timeoutMs);
+    // Counted in ticks: while this thread waits for the disk it cannot hear the
+    // answer either, and one long timer would then call the port closed.
+    let ticksLeft = Math.ceil(timeoutMs / 100);
+    const timer = setInterval(() => {
+      ticksLeft -= 1;
+      if (ticksLeft <= 0) finish(false);
+    }, 100);
 
     lookup(host, { all: true, verbatim: true }, (err, addresses) => {
       if (settled) return;
@@ -828,9 +834,7 @@ export function checkTcpPort(
           pending -= 1;
           if (pending === 0) finish(false);
         };
-        socket.setTimeout(timeoutMs);
         socket.once("connect", () => done(true));
-        socket.once("timeout", () => done(false));
         socket.once("error", () => done(false));
       }
     });
@@ -976,7 +980,6 @@ export const APPLE_WRAPPER_SESSION_FAILURE_PATTERN =
 export async function handleAppleDecryptFailure(
   errorDetail: string,
   options: {
-    checkPorts?: boolean;
     portsOpen?: boolean;
     now?: number;
     hasSessionError?: boolean;
@@ -994,21 +997,7 @@ export async function handleAppleDecryptFailure(
     return { held: true, reason: message, code: "session_expired" };
   }
 
-  const host = resolveAppleWrapperHost();
-  let portsOpen = options.portsOpen;
-  if (portsOpen === undefined && options.checkPorts !== false) {
-    try {
-      const [dOpen, mOpen] = await Promise.all([
-        checkWrapperPort(host, 10020, 1500),
-        checkWrapperPort(host, 20020, 1500),
-      ]);
-      portsOpen = dOpen && mOpen;
-    } catch {
-      portsOpen = false;
-    }
-  }
-
-  if (portsOpen === false) {
+  if (!(options.portsOpen ?? await wrapperPortsOpen())) {
     const message = `Apple Music decryption wrapper is not answering (ports 10020/20020 not answering); Apple downloads are held until it responds. [detail: ${errorDetail}]`;
     await recordProviderAuthFailure("apple-music", message);
     return { held: true, reason: message, code: "wrapper_unreachable" };

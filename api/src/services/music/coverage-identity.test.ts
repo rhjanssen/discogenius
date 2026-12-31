@@ -36,6 +36,37 @@ test("one Recording is one coverage unit by default", () => {
   assert.equal(new Set(unitByRecording.values()).size, 3);
 });
 
+test("one ISRC at one length is one track, whatever the title claims about its length", () => {
+  const same = merged([
+    rec(1, "Are You With Me (DJ Fresh remix)", 279000, { isrcs: ["NLF711504006"] }),
+    rec(2, "Are You With Me (DJ Fresh extended remix)", 279201, { isrcs: ["NLF711504006"] }),
+    rec(3, "Are You With Me (DJ Fresh radio edit)", 195000, { isrcs: ["NLF711504260"] }),
+    rec(4, "Touch Me", 549480, { isrcs: ["T1"] }),
+    rec(5, "Touch Me (extended mix)", 549600, { isrcs: ["T1"] }),
+    rec(6, "Closet", 123506, { isrcs: ["C1"] }),
+    rec(7, "Closet (closet mix)", 123737, { isrcs: ["C1"] }),
+    rec(8, "Longer", 200000, { isrcs: ["L1"] }),
+    rec(9, "Longer (extended version)", 203000, { isrcs: ["L1"] }),
+    rec(10, "Other code (radio edit)", 200000, { isrcs: ["O1"] }),
+    rec(11, "Other code (extended version)", 200000, { isrcs: ["O2"] }),
+  ]);
+  assert.equal(same(1, 2), true);
+  assert.equal(same(1, 3), false);
+  assert.equal(same(4, 5), true);
+  assert.equal(same(6, 7), false, "another mix is another track");
+  assert.equal(same(8, 9), false, "three seconds is a real extension");
+  assert.equal(same(10, 11), false, "without a shared ISRC the words count");
+});
+
+test("the album song keeps its shorter single version when a twin of it is called an edit too", () => {
+  const { unitByRecording } = resolveCoverageUnits([
+    rec(1, "Nightrider", 263000, { isrcs: ["ALBUM"], albumIds: [10] }),
+    rec(2, "Nightrider (single version)", 263200, { isrcs: ["ALBUM"] }),
+    rec(3, "Nightrider (7″ edit)", 222560, { isrcs: ["SINGLE"] }),
+  ], { singleVersionsAreDuplicates: true });
+  assert.equal(new Set(unitByRecording.values()).size, 1);
+});
+
 test("compatibility vetoes are title, version and duration", () => {
   const cases: Array<{
     name: string;

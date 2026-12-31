@@ -36,12 +36,13 @@ const OverflowMenuItem = ({ action }: { action: OverflowAction }) => {
   );
 };
 
-export const ActionOverflowMenu = ({ actions, className, iconOnly = false, alwaysVisible = false }: {
+export const ActionOverflowMenu = ({ actions, className, iconOnly = false, alwaysVisible = false, label = "More actions" }: {
   actions: OverflowAction[];
   className?: string;
   iconOnly?: boolean;
   /** Set when some of the actions exist only in this menu. */
   alwaysVisible?: boolean;
+  label?: string;
 }) => {
   const { ref, isOverflowing } = useOverflowMenu<HTMLButtonElement>();
   // Menu actions often open a dialog; closing it returns focus here.
@@ -54,7 +55,7 @@ export const ActionOverflowMenu = ({ actions, className, iconOnly = false, alway
           ref={ref}
           appearance="subtle"
           icon={<MoreHorizontal24 />}
-          aria-label="More actions"
+          aria-label={label}
           className={className}
           {...restoreFocusTarget}
         >

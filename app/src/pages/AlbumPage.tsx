@@ -17,6 +17,8 @@ import {
   Spinner,
   makeStyles,
   tokens,
+  Overflow,
+  OverflowItem,
   Tab,
   TabList,
   createFocusOutlineStyle,
@@ -49,6 +51,7 @@ import {
   acquisitionPlanDisplayQuality,
   formatAcquisitionPlanCoverageSummary,
 } from "@/utils/acquisitionPlanCoverage";
+import { ActionOverflowMenu } from "@/components/overflow/ActionOverflowMenu";
 import { ArtistPersona } from "@/components/ui/ArtistPersona";
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { PageLoading } from "@/components/loading/PageLoading";
@@ -251,9 +254,7 @@ const useStyles = makeStyles({
     marginBottom: tokens.spacingVerticalM,
   },
   trackListTabs: {
-    width: "max-content",
-    minWidth: "100%",
-    overflow: "visible",
+    minWidth: 0,
     "& [role='tab']": {
       flexShrink: 0,
       maxWidth: "min(260px, 72vw)",
@@ -266,13 +267,12 @@ const useStyles = makeStyles({
       whiteSpace: "nowrap",
     },
   },
-  trackListTabsScroller: {
-    width: "100%",
-    maxWidth: "100%",
-    overflowX: "auto",
-    overflowY: "hidden",
-    scrollbarWidth: "thin",
-    scrollBehavior: "smooth",
+  trackListTabsRow: {
+    display: "flex",
+    alignItems: "center",
+    minWidth: 0,
+    // Overflow measures against a clipped row; the padding keeps focus rings whole.
+    overflow: "hidden",
     padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalXS}`,
     margin: `-${tokens.spacingVerticalXS} -${tokens.spacingHorizontalXS}`,
   },
@@ -1293,25 +1293,37 @@ const AlbumPage = () => {
             cannot show them all. The strip reuses the Queue page's
             TabList so the two read as the same control. */}
         {trackListTabs.length > 1 ? (
-          <div className={styles.trackListTabsScroller}>
-            <TabList
-              className={styles.trackListTabs}
-              aria-label="Monitored album editions"
-              selectedValue={activeTabEditionId ?? undefined}
-              onTabSelect={(_, data) => setSelectedTabEditionId(Number(data.value))}
-            >
-              {trackListTabs.map((tab) => (
-                <Tab
-                  key={tab.editionId}
-                  value={tab.editionId}
-                  title={tab.label}
-                  aria-label={tab.label}
-                >
-                  {tab.compactLabel}
-                </Tab>
-              ))}
-            </TabList>
-          </div>
+          <Overflow minimumVisible={1}>
+            <div className={styles.trackListTabsRow}>
+              <TabList
+                className={styles.trackListTabs}
+                aria-label="Monitored album editions"
+                selectedValue={activeTabEditionId ?? undefined}
+                onTabSelect={(_, data) => setSelectedTabEditionId(Number(data.value))}
+              >
+                {trackListTabs.map((tab) => (
+                  <OverflowItem
+                    key={tab.editionId}
+                    id={String(tab.editionId)}
+                    priority={tab.editionId === activeTabEditionId ? 1 : 0}
+                  >
+                    <Tab value={tab.editionId} title={tab.label} aria-label={tab.label}>
+                      {tab.compactLabel}
+                    </Tab>
+                  </OverflowItem>
+                ))}
+              </TabList>
+              <ActionOverflowMenu
+                iconOnly
+                label="More editions"
+                actions={trackListTabs.map((tab) => ({
+                  key: String(tab.editionId),
+                  label: tab.label,
+                  onClick: () => setSelectedTabEditionId(tab.editionId),
+                }))}
+              />
+            </div>
+          </Overflow>
         ) : null}
         {isEditionTrackListLoading ? (
           <div className={styles.trackListLoading}>
