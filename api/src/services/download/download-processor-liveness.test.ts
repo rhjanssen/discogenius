@@ -1517,6 +1517,28 @@ test('a claimed import that fails to dispatch releases its reservation immediate
     assert.match(errors.join('\n'), /Failed to dispatch import/);
 });
 
+test('a failed import keeps the name of its download beside the error', async () => {
+    const row = seedImportHandoff('import-fails');
+    const { buildDescription } = await import('../commands/command-history.js');
+    const description = buildDescription(CommandQueueManager.get(row.id)!);
+    assert.match(description, /import-fails/);
+    const { DownloadedTracksImportService } = await import('../mediafiles/downloaded-tracks-import-service.js');
+    const originalProcess = DownloadedTracksImportService.process;
+    DownloadedTracksImportService.process = async () => { throw new Error('No song of this album could be imported'); };
+    const processor = new DownloadProcessor() as any;
+    try {
+        await processor.processQueue(true);
+        await processor.activeImports.get(row.id)?.promise;
+    } finally {
+        DownloadedTracksImportService.process = originalProcess;
+    }
+
+    const failed = CommandQueueManager.get(row.id)!;
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.error, 'No song of this album could be imported');
+    assert.equal(buildDescription(failed), description);
+});
+
 test('proxy cancelJob cancels a stranded import directly during recovery backoff and rejects while worker is terminating', async () => {
     const row = seedImportHandoff('offline-cancel', { lease: 'dead' });
     const wait = DownloadWaitQueue.enqueue({

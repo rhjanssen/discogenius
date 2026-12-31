@@ -1103,6 +1103,13 @@ test("unmonitored sibling job release remaps onto the unique monitored edition",
       library_id, edition_id, selection_mode, reason, curation_version
     ) VALUES (?, ?, 'auto', 'test', 1)
   `).run(library.id, siblingEdition.id);
+  seedAcceptedProviderTrackMatch(dbModule.db, {
+    provider: "deezer",
+    providerEditionId: "deezer-basket-album",
+    providerTrackId: "deezer-basket",
+    releaseMbid: "rel-basket-selected",
+    trackMbid: "t-basket-selected",
+  });
 
   const kept = identityModule.resolveLibraryFileIdentity({
     provider: "deezer",
