@@ -11,7 +11,7 @@
   Wanted 4.2-10.8 s (3.5-29). Refilling the queue was not needed. The song list by popularity still takes 10-14 s at a deep
   position: choosing the page reads 13 blocks, but its 50 songs come from 50 albums all over the disk (about 1,100 blocks).
   The app uses 1.8 GB with six page threads.
-- Unreleased on `agent/next`: the library totals rest ten times as long as a count takes (a count of 25-85 s started again every
+- 2.74.4: the library totals rest ten times as long as a count takes (a count of 25-85 s started again every
   five minutes while somebody had the library open), and failed animated covers and NFO files are logged with their cause.
   The watchdog stops only the import that hangs (`runWatchdogOnce`, `requeueInterruptedImport`); it used to restart every download,
   ten times in the week before 31 December. An import whose worker dies waits to be imported again, at most

@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.74.4] - 2026-12-31
+
 ### Fixed
 
 - The totals of the library are counted less often when counting is slow. With the library open on a slow disk, a count of
