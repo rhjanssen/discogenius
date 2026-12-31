@@ -22,9 +22,12 @@
 - Removals by curation and clean-up, 29 and 30 December: of 1,550 songs all but about 15 are still in the library on another
   album, by title and for Johnny Cash and Emil Gilels by hand. The rest are songs of others on a split album and edits.
 - Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
-  even hold an HTML error page. The header looks right, so nothing noticed. Until 2.72.1 the
-  import did not notice either. No false alarm in 105 recent files of all services. Reading the last 128 kB of each older FLAC finds them: 90 of the first 4,000 (under 500 kbps)
-  and 23 of the next 11,000. They go to the recycle bin with `DELETE /api/v1/trackfile/:id` and are wanted again.
+  even hold an HTML error page. The import did not notice until 2.72.1. Reading the last 128 kB of a FLAC finds suspects;
+  playing each one fully proves it (2 of 16 suspects were fine). 127 proven files went to the recycle bin with
+  `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. Of the bad period about
+  40,000 files are still being checked.
+- 2.72.0: while an artist page waited 21 s for the disk, `queue/status` and `stats` answered in 0.2-0.5 s.
+- The 29 restored lossless files are all still there after the scans.
 
 ## Not verified yet
 - 2.71.2: 26 albums of 30 December were checked file by file (421 songs): folders, numbers and lengths were right.
@@ -41,7 +44,8 @@
 Order: refresh, curate, remove unmonitored and stray files, empty and refill the queue, rename,
 convert the remaining ALAC to FLAC, write tags, lyrics, artwork cache. Refresh and downloads are running.
 A curation of all 610 artists (command 62182) started again on 31 December at 00:09. It takes 1 to 3 minutes per artist
-while the server's own disk check runs (127 MB/s of reading, until about 7 January), and goes on where it was after a restart. It does not fill the queue: afterwards run `POST /api/v1/queue/tasks/process-monitored`.
+while the server's own disk check runs (127 MB/s of reading, until about 7 January), and goes on where it was after a restart. Before the unreleased fix the third restart stopped it for good
+(`POST /api/v1/queue/tasks/<id>/retry` goes on where it was), so do not roll out more than twice before it is done. It does not fill the queue: afterwards run `POST /api/v1/queue/tasks/process-monitored`.
 Before 12 January: compare the recycle bin with the library and restore what no service offers any more.
 Afterwards: start the stopped server apps, turn the periodic Plex scan on, compare Plex and Jellyfin.
 
