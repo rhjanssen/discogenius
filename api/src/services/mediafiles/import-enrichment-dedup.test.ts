@@ -188,6 +188,29 @@ test("enrichImportedFiles calls AudioTagService.apply when supplements changed D
   }
 });
 
+test("a file that left the library before its extras were added is no failure", async () => {
+  const originalRefresh = supplementsModule.ProviderTrackTagSupplementService.refresh;
+  const originalApply = audioTagModule.AudioTagService.apply;
+  supplementsModule.ProviderTrackTagSupplementService.refresh = async () => 1;
+  writeConfig({ writeAudioTagsPolicy: "all_files", embedReplaygain: true, saveLyrics: false, embedLyrics: false });
+  try {
+    await importModule.enrichImportedFiles(baseEnrichPayload([990_001]));
+
+    const artistId = Number(dbModule.db.prepare("INSERT INTO ArtistMetadata (mbid, name) VALUES ('artist-extras', 'Artist')").run().lastInsertRowid);
+    const fileId = Number(dbModule.db.prepare(`
+      INSERT INTO TrackFiles (artist_metadata_id, file_type, library_slot, library_root, file_path, relative_path, filename, extension)
+      VALUES (?, 'track', 'stereo', 'music', '/music/extras.flac', 'extras.flac', 'extras.flac', 'flac')
+    `).run(artistId).lastInsertRowid);
+    audioTagModule.AudioTagService.apply = async () => (
+      { retagged: 0, skipped: 0, missing: 0, errors: [{ id: fileId, error: "Metadata write failed" }] }
+    );
+    await assert.rejects(importModule.enrichImportedFiles(baseEnrichPayload([fileId])), /Metadata write failed/);
+  } finally {
+    supplementsModule.ProviderTrackTagSupplementService.refresh = originalRefresh;
+    audioTagModule.AudioTagService.apply = originalApply;
+  }
+});
+
 test("shouldQueueImportEnrichment skips queueing when no supplements, lyrics, or animated cover are enabled", () => {
   assert.equal(
     importModule.shouldQueueImportEnrichment({

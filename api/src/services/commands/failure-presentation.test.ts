@@ -39,6 +39,7 @@ test("live failures read as a cause and a next step, and keep the original text"
     [LIVE.ytRemoved, "youtube-music", "unavailable", "Not available on YouTube Music"],
     [LIVE.tidalSession, "tidal", "account", "TIDAL was refreshing its sign-in"],
     [LIVE.importMissing, "apple-music", "import", "Import incomplete: 1 file(s) went missing before tagging"],
+    ["[ImportDownload] Canonical audio tags were not applied for 245 imported file(s): 4 write or verification error(s), first error: TrackFiles row not found", "tidal", "import", "Couldn't write tags to the imported files"],
     [LIVE.importIdentity, "apple-music", "import", "Couldn't match the downloaded files to the album's tracks"],
     [LIVE.restartImport, "tidal", "interrupted", "Import was interrupted before it finished"],
     [LIVE.curationRestart, null, "interrupted", "Interrupted by an app restart"],

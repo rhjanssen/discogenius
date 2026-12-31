@@ -1957,7 +1957,13 @@ export async function enrichImportedFiles(payload: EnrichImportedFilesCommand): 
         const retagResult = await AudioTagService.apply(retagFileIds, {
             lyricsByFileId: lyricResult?.lyricsByFileId,
         });
-        assertImportedAudioTagsApplied(retagResult, `${retagFileIds.length} imported file(s)`);
+        // This waits in the queue: a better copy or a clean-up may have taken a file since.
+        const present = new Set(db.prepare(`SELECT id FROM TrackFiles WHERE id IN ${SQL_JSON_LIST}`).pluck()
+            .all(jsonList(retagResult.errors.map((error) => error.id))) as number[]);
+        assertImportedAudioTagsApplied(
+            { ...retagResult, errors: retagResult.errors.filter((error) => present.has(error.id)) },
+            `${retagFileIds.length} imported file(s)`,
+        );
     }
 }
 
