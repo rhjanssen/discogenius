@@ -43,6 +43,25 @@ test("a run passes only when every file finishes without a failure", async () =>
   }
 });
 
+test("temporary files of a test are gone when its file is done, also after a crash", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-tests-"));
+  const log = path.join(dir, "log");
+  const file = (name, end) => {
+    const target = path.join(dir, name);
+    fs.writeFileSync(target, `import test from "node:test"; import fs from "node:fs"; import os from "node:os"; import path from "node:path";
+      test("t", () => { fs.appendFileSync(${JSON.stringify(log)}, fs.mkdtempSync(path.join(os.tmpdir(), "left-behind-")) + "\\n"); ${end} });`);
+    return target;
+  };
+  try {
+    await runTests(apiRoot, [file("ends.test.mjs", ""), file("stops.test.mjs", `process.kill(process.pid, "SIGKILL");`)], [], { write: () => {} });
+    const folders = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(folders.length, 2);
+    assert.deepEqual(folders.filter((folder) => fs.existsSync(folder)), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a file that measures time has the machine to itself", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-tests-"));
   const log = path.join(dir, "log");

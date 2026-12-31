@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,6 +28,9 @@ export function collectTests(dir, root, { liveOnly = false } = {}) {
   return files;
 }
 
+/** Not in the environment of the process itself: tsx keeps its compiled files in the shared folder. */
+const USE_TEST_FOLDER = "data:text/javascript,process.env.TMPDIR=process.env.TEMP=process.env.TMP=process.env.DISCOGENIUS_TEST_FOLDER";
+
 /**
  * Each file runs in a Node process of its own, that runs its tests without
  * another child. Between a runner and its child, Node sends results as cloned
@@ -35,10 +38,12 @@ export function collectTests(dir, root, { liveOnly = false } = {}) {
  * failed at random with "Unable to deserialize cloned data".
  */
 function runFile(root, file, runnerArgs, env) {
+  const folder = mkdtempSync(join(tmpdir(), "discogenius-test-"));
+  mkdirSync(join(folder, "config"));
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      ["--import", "tsx", "--test", "--experimental-test-isolation=none", ...runnerArgs, file],
+      ["--import", "tsx", "--import", USE_TEST_FOLDER, "--test", "--experimental-test-isolation=none", ...runnerArgs, file],
       {
         cwd: root,
         stdio: ["ignore", "pipe", "pipe"],
@@ -47,7 +52,8 @@ function runFile(root, file, runnerArgs, env) {
           ...process.env,
           DISCOGENIUS_LRCLIB_URL: "",
           ...env,
-          DISCOGENIUS_CONFIG_DIR: process.env.DISCOGENIUS_CONFIG_DIR?.trim() || mkdtempSync(join(tmpdir(), "discogenius-test-config-")),
+          DISCOGENIUS_TEST_FOLDER: folder,
+          DISCOGENIUS_CONFIG_DIR: process.env.DISCOGENIUS_CONFIG_DIR?.trim() || join(folder, "config"),
         },
       },
     );
@@ -55,7 +61,10 @@ function runFile(root, file, runnerArgs, env) {
     child.stdout.on("data", (chunk) => output.push(chunk));
     child.stderr.on("data", (chunk) => output.push(chunk));
     child.once("error", reject);
-    child.once("close", (status, signal) => resolve({ status, signal, output: Buffer.concat(output).toString("utf8") }));
+    child.once("close", (status, signal) => {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+      resolve({ status, signal, output: Buffer.concat(output).toString("utf8") });
+    });
   });
 }
 
