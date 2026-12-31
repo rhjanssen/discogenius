@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.72.2] - 2026-12-31
+
 ### Fixed
 - A curation of the whole library stopped for good at the third restart of the app, also when it was getting on well.
   Only restarts without any finished artists count now.

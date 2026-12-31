@@ -1,7 +1,10 @@
 # Handoff
 
 ## State (31 December 2026)
-- 2.72.1 is the newest release: the import refuses a FLAC that was cut off between two frames, which decodes without
+- 2.72.2 is the newest release: steps that kept the one database writer busy while they read a slow disk (plans during a
+  curation, up to 35 s; deleting from a page; the rebind after a scan) read first or make room, and a curation that gets
+  on is not stopped by restarts.
+- 2.72.1: the import refuses a FLAC that was cut off between two frames, which decodes without
   an error, and extras after an import skip files that left meanwhile.
 - 2.72.0: a start page for an empty library, and the reads of album, artist, song and video
   pages run on the read threads. GitHub now runs all 103 browser tests instead of a small set.
@@ -17,17 +20,16 @@
 
 - 2.71.2: 29 lossless files that a compressed download had replaced are back from the recycle bin. Put back beside the
   compressed file, that one deleted with `DELETE /api/v1/trackfile/:id`, then a scan of the artist links the original.
-  Limbo Party is done and right. Four of the other eight artists are scanned (commands 62273-62280); 9 songs that came
-  from an unmonitored album should move to the monitored one at the next curation.
+  All nine artists are scanned: 28 are linked, "Guitar Man" is unmapped because its sound is another recording. 9 songs that
+  came from an unmonitored album should move to the monitored one at the next curation.
 - Removals by curation and clean-up, 29 and 30 December: of 1,550 songs all but about 15 are still in the library on another
   album, by title and for Johnny Cash and Emil Gilels by hand. The rest are songs of others on a split album and edits.
 - Cut-off files: the TIDAL downloader of about 20 October to 11 November stored FLAC files that stop halfway, a few
   even hold an HTML error page. The import did not notice until 2.72.1. Reading the last 128 kB of a FLAC finds suspects;
-  playing each one fully proves it (2 of 16 suspects were fine). 127 proven files went to the recycle bin with
+  playing each one fully proves it (2 of 32 suspects were fine). 143 proven files went to the recycle bin with
   `DELETE /api/v1/trackfile/:id` and are wanted again. None of 3,678 newer files is cut off. Of the bad period about
-  40,000 files are still being checked.
+  34,000 files are still being checked.
 - 2.72.0: while an artist page waited 21 s for the disk, `queue/status` and `stats` answered in 0.2-0.5 s.
-- The 29 restored lossless files are all still there after the scans.
 
 ## Not verified yet
 - 2.71.2: 26 albums of 30 December were checked file by file (421 songs): folders, numbers and lengths were right.
@@ -44,8 +46,8 @@
 Order: refresh, curate, remove unmonitored and stray files, empty and refill the queue, rename,
 convert the remaining ALAC to FLAC, write tags, lyrics, artwork cache. Refresh and downloads are running.
 A curation of all 610 artists (command 62182) started again on 31 December at 00:09. It takes 1 to 3 minutes per artist
-while the server's own disk check runs (127 MB/s of reading, until about 7 January), and goes on where it was after a restart. Before the unreleased fix the third restart stopped it for good
-(`POST /api/v1/queue/tasks/<id>/retry` goes on where it was), so do not roll out more than twice before it is done. It does not fill the queue: afterwards run `POST /api/v1/queue/tasks/process-monitored`.
+while the server's own disk check runs (127 MB/s of reading, until about 7 January), and goes on where it was after a restart. Before
+2.72.2 the third restart stopped it for good (`POST /api/v1/queue/tasks/<id>/retry` goes on where it was). It does not fill the queue: afterwards run `POST /api/v1/queue/tasks/process-monitored`.
 Before 12 January: compare the recycle bin with the library and restore what no service offers any more.
 Afterwards: start the stopped server apps, turn the periodic Plex scan on, compare Plex and Jellyfin.
 
