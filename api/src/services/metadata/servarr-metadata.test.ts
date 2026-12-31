@@ -749,6 +749,24 @@ test("syncArtist skips rewriting an unchanged artist (diff-reconcile)", async ()
   assert.equal(artist.name, "SENTINEL", "unchanged artist should be skipped, not rewritten");
 });
 
+test("an unchanged artist whose albums were cleaned up gets them back", async () => {
+  const { db } = dbModule;
+  resetCatalog();
+  fetchReturning({
+    id: "artist-mbid",
+    artistname: "Evanescence",
+    sortname: "Evanescence",
+    images: [] as unknown[],
+    Albums: [{ Id: "rg-a", Title: "Fallen", Type: "Album" }, { Id: "rg-b", Title: "Synthesis", Type: "Album" }],
+  });
+  await servarrMetadataModule.servarrMetadata.syncArtist("artist-mbid");
+  db.prepare("DELETE FROM Albums WHERE mbid = 'rg-a'").run();
+
+  await servarrMetadataModule.servarrMetadata.syncArtist("artist-mbid");
+
+  assert.deepEqual(db.prepare("SELECT title FROM Albums ORDER BY title").pluck().all(), ["Fallen", "Synthesis"]);
+});
+
 test("refresh with ASIN removed clears it, and a payload that omits ASIN keeps it", async () => {
   const { db } = dbModule;
   resetCatalog();

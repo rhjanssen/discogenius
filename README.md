@@ -25,7 +25,7 @@ streaming services you have an account with, instead of from Usenet or torrents.
   whether you also want live albums, remixes, compilations or music videos.
 - **Keeps every song once.** A single goes when its album is there, and a greatest hits album is
   only kept for songs you have nowhere else.
-- **Follows playlists**, and brings in only the songs that are on them.
+- **Follows playlists**, and brings in the songs that are on them, their whole albums, or everything by their artists.
 - **Helps you find music**, with playlists made from what you play and what other people listen to.
 - **Looks after your files.** It names, tags and sorts them, adds covers, lyrics and ReplayGain,
   and replaces them when a better version turns up. It can take over a library you already have.

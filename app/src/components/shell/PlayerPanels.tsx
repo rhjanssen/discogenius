@@ -28,7 +28,7 @@ const useStyles = makeStyles({
     transitionDuration: tokens.durationNormal,
   },
   waiting: { opacity: 0.5, ":hover": { opacity: 1 }, ":focus-visible": { opacity: 1 } },
-  list: { display: "flex", flexDirection: "column", listStyleType: "none", margin: "0 auto", padding: 0, maxWidth: "720px" },
+  list: { display: "flex", flexDirection: "column", listStyleType: "none", margin: 0, padding: 0 },
   next: { width: "100%", justifyContent: "flex-start", columnGap: tokens.spacingHorizontalM, paddingLeft: tokens.spacingHorizontalS, paddingRight: tokens.spacingHorizontalS },
   cover: { width: "40px", height: "40px", flexShrink: 0, borderRadius: tokens.borderRadiusMedium, objectFit: "cover" },
   coverFallback: { display: "flex", alignItems: "center", justifyContent: "center", color: tokens.colorNeutralForeground3 },

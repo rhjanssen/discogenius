@@ -12,9 +12,18 @@ Status: pending | in progress | decided | revisit
   say, and an exception would cost more than it brings.
 - decided (31 December): an extra round that exchanges chosen editions for cheaper ones brought nothing over 95
   artists (62,864 tracks without it, 62,876 with it). The choice of editions stays as it is.
-- pending: after the library-wide rename, compare the song of each file with the title in its name before the rename. On
-  31 December 346 of 198,154 differed in version (live, mono, mix); mostly another spelling, a few dozen are swapped
-  (Harvest Years by ELO and Captain Fantastic by Elton John: an alternate or Atmos mix sits on the ordinary song).
+- decided (31 December): names that mention another version (live, mono, mix) than the song they are linked to need no tool.
+  Of 207,492 files 224 differ, nearly all in spelling; in 22 the edition has both versions, and 19 of those have exactly the
+  length of the song they are linked to, so only the old name was wrong. Three hold another song ("King Creole (alternate)",
+  "Charly (Trip Into Drum and Bass version)", "Bald Headed Woman (mono US mix)"): the upgrade check replaces such a file
+  when a service has the right one.
+
+- pending: check the whole library once, after the first big download, because older versions linked files wrongly. Not a
+  function of the app: the daily replay of the matches and the upgrade check already replace a file whose source turns out to be
+  another song. What they cannot see is a file that is not what its source says. Measured on a copy of 31 December: of
+  207,514 files 41 have no source, 922 differ more than 5 s from the length their service gives, and 1,825 more than 10 s
+  from the catalogue; about 2,600 files together (1.2%). Only those need a fingerprint and an AcoustID lookup, slowly and
+  with a key of our own (the built-in one is Lidarr's). Fingerprinting everything would read some 2 TB from the disks.
 
 ## Manual validation (needs Robert)
 

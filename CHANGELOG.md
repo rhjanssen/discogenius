@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.73.0] - 2026-12-31
+
+### Added
+- **A followed playlist can bring the albums its tracks are on.** That is the step between only the tracks and everything
+  by their artists. The artists stay unmonitored, an album you removed stays away, and the single of a song brings the
+  studio album that it came on later. Following a playlist now asks right away what to download.
+- The lists Discogenius makes itself, such as Discover weekly, can download too. A song of an artist you do not have is
+  first searched for at your streaming services.
+- An album on an artist page and in the library shows how many of its songs you have, also when it is not monitored. Until
+  now you could not see on which album the songs of a playlist had landed.
+
+### Changed
+- Downloads are limited per streaming service and no longer in total as well, so a slow service never holds up another.
+  `DISCOGENIUS_MAX_CONCURRENT_DOWNLOADS` no longer does anything.
+- The large player uses the whole window on a desktop. The cover and its controls stand in the middle of the left half, the
+  waveform is as wide as the cover, and the queue has the right half.
+
+### Fixed
+- An artist you add after having looked at it earlier could stay without albums. The clean-up of unused data had removed
+  them, and the app did not ask for them again because the artist itself had not changed.
+
 ## [2.72.6] - 2026-12-31
 
 ### Fixed

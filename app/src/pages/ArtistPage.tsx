@@ -61,7 +61,7 @@ import { readArtistViewMode, writeArtistViewMode, type ArtistViewMode } from "@/
 import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { PageLoading } from "@/components/loading/PageLoading";
 import { CompletionProgressPill } from "@/components/ui/CompletionProgressPill";
-import { artistCompletion } from "@/utils/artistDisplay";
+import { albumCompletion, artistCompletion } from "@/utils/artistDisplay";
 import { TrackInfoDialog } from "@/components/ui/TrackInfoDialog";
 import TrackList from "@/components/TrackList";
 import { CardCarousel, CardGrid } from "@/components/cards/CardCollection";
@@ -726,6 +726,7 @@ const ArtistPage = () => {
         subtitle={subtitle}
         explicit={item.explicit}
         qualities={albumQualities(item)}
+        completion={albumCompletion(item)}
         monitored={isAlbumMonitored}
         monitoringLocked={isLocked}
         onMonitorToggle={(e) => toggleAlbumMonitored(e, providerId, !isAlbumMonitored)}

@@ -262,7 +262,10 @@ export function queueArtistMonitoringIntake(options: {
  * curation keeps to the chosen albums. A followed artist is up to date already:
  * curation picks the edition and queues what is missing.
  */
-export function queueChosenAlbumIntake(releaseGroupMbid: string): void {
+export function queueChosenAlbumIntake(
+    releaseGroupMbid: string,
+    { priority, trigger }: { priority: CommandPriority; trigger: CommandTrigger } = { priority: CommandPriority.Interactive, trigger: CommandTrigger.Manual },
+): void {
     const artist = db.prepare(`
         SELECT artist.mbid, artist.name, MAX(library_artist.policy = 'none') AS unfollowed
         FROM Albums album
@@ -276,8 +279,8 @@ export function queueChosenAlbumIntake(releaseGroupMbid: string): void {
         queueArtistMonitoringIntake({
             artistId: artist.mbid,
             artistName: artist.name,
-            priority: CommandPriority.Interactive,
-            trigger: CommandTrigger.Manual,
+            priority,
+            trigger,
         });
         return;
     }
@@ -285,8 +288,8 @@ export function queueChosenAlbumIntake(releaseGroupMbid: string): void {
         CommandNames.CurateArtist,
         buildCurateArtistCommand({ artistId: artist.mbid, artistName: artist.name, workflow: "monitoring-intake" }),
         artist.mbid,
-        CommandPriority.Interactive,
-        CommandTrigger.Manual,
+        priority,
+        trigger,
     );
 }
 

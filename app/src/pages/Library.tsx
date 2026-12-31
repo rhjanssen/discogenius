@@ -31,7 +31,7 @@ import { EmptyState, ErrorState } from "@/components/ui/ContentState";
 import { QualityBadge } from "@/components/ui/QualityBadge";
 import { ProviderQualityRow } from "@/components/ui/ProviderQualityPill";
 import { albumQualities } from "@/utils/albumSelectedQualityOffers";
-import { artistCompletion } from "@/utils/artistDisplay";
+import { albumCompletion, artistCompletion } from "@/utils/artistDisplay";
 import { NotScannedBadge } from "@/components/ui/StatusBadges";
 import { useGridStyles } from "@/components/cards/cardStyles";
 import { MediaCard } from "@/components/cards/MediaCard";
@@ -917,6 +917,7 @@ const Library = ({ tab: selectedTab }: { tab: LibraryTabKey }) => {
         subtitle={subtitle}
         explicit={album.explicit}
         qualities={albumQualities(album)}
+        completion={albumCompletion(album)}
         monitored={album.is_monitored}
         monitoringLocked={isLocked}
         onMonitorToggle={(e) => handleToggleAlbumMonitored(e, album)}

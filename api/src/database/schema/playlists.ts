@@ -18,7 +18,7 @@ export function createPlaylistSchema(db: Database.Database): void {
       file_path TEXT,
       synced_at DATETIME,
       sync_error TEXT,
-      download_mode TEXT NOT NULL DEFAULT 'off' CHECK(download_mode IN ('off', 'tracks', 'artists')),
+      download_mode TEXT NOT NULL DEFAULT 'off' CHECK(download_mode IN ('off', 'tracks', 'albums', 'artists')),
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(provider, category, list_id)
     );
@@ -43,7 +43,19 @@ export function createPlaylistSchema(db: Database.Database): void {
     const known = db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
     if (!known) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   };
-  addColumn("Playlists", "download_mode", "TEXT NOT NULL DEFAULT 'off' CHECK(download_mode IN ('off', 'tracks', 'artists'))");
+  const playlists = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'Playlists'").pluck().get() as string;
+  if (!playlists.includes("'albums'")) {
+    // SQLite cannot change a CHECK, only leave its column behind.
+    db.transaction(() => {
+      addColumn("Playlists", "download_mode", "TEXT NOT NULL DEFAULT 'off'");
+      db.exec(`
+        ALTER TABLE Playlists RENAME COLUMN download_mode TO previous_download_mode;
+        ALTER TABLE Playlists ADD COLUMN download_mode TEXT NOT NULL DEFAULT 'off' CHECK(download_mode IN ('off', 'tracks', 'albums', 'artists'));
+        UPDATE Playlists SET download_mode = previous_download_mode;
+        ALTER TABLE Playlists DROP COLUMN previous_download_mode;
+      `);
+    })();
+  }
   addColumn("PlaylistTracks", "requested", "TEXT CHECK(requested IN ('track', 'artist'))");
   addColumn("PlaylistTracks", "cover", "TEXT");
 }

@@ -1,11 +1,16 @@
 # Handoff
 
 ## State (31 December 2026)
-- 2.72.6 is the newest release: an import files a song under the edition its download names, also when the service's track
+- 2.73.0 is the newest release. A followed playlist downloads nothing, its tracks, the albums they are on, or everything by
+  the artists; the lists Discogenius makes itself can too (their unknown songs go through `FindTrack`). Download limits are per
+  service only. Album cards count the songs you have of an album that is not monitored.
+- From here on: fewer and larger releases, and the design as a whole instead of small repairs (Robert, 31 December). His list
+  for after the big download, and for 3.0, is in `docs/TASKS.md`.
+- 2.72.6 is live since 31 December 12:46: an import files a song under the edition its download names, also when the service's track
   belongs to another followed edition of that album. On a copy of 31 December 229 followed editions with 2,787 missing songs
   share a source with a sibling, so could be hit. Curation credits a source that is far from the wanted length with the
   recording it really is: for 95 artists 13 editions and 337 tracks less.
-- 2.72.5 is live since 31 December 11:51: recordings with one ISRC and one length are the same song when only "extended", "edit" or
+- 2.72.5: recordings with one ISRC and one length are the same song when only "extended", "edit" or
   "single version" differs. For 95 artists of the live library that is 15 editions and 191 tracks less. Editions that do not
   fit on the album page go into a menu. The check of the Apple Music wrapper no longer fails because the app waited for the disk.
 - 2.72.4: a source that is gone queues a curation of the artists who used it (`curateArtistsUsingOffer`)
@@ -27,14 +32,23 @@
   pages run on the read threads. GitHub now runs all 103 browser tests instead of a small set.
 
 ## Verified on the live server
+- 31 December, 13:20: the second library-wide curation (command 62563) is done for all 610 artists. 22,963 albums and 324,651 songs
+  are wanted; 13,142 albums and 206,869 songs are there. The search for what is missing fills the queue after it.
+- New releases come in by themselves: of the 60 monitored releases of followed artists since 25 November, 58 had files on the
+  morning of 31 December.
+- 31 December, 12:20: downloads use about half of the internet line (5.5 of 12.3 MB/s over a minute), 100 albums in 170 minutes.
+  5,614 of the 6,887 waiting albums come from TIDAL, which runs two albums side by side. In bursts it fills the line; between them
+  storing and importing wait for the disks, which also serve the curation, the matcher replay and the conversion to FLAC. Those
+  end: a curation without changes writes no row (4 artists on a copy, three rounds), and an import writes a file once. Measure
+  again when they are done, before allowing more downloads side by side.
 - 2.67.0: list pages at a deep offset take 1-3 s instead of 5-10 s. The metadata part of an
   artist refresh takes 1-5 minutes, the matching with the services 2-5 minutes.
 - 2.69.0: the metadata part of a refresh takes 1-4 seconds, a whole artist 17 seconds to 4.5 minutes.
 - 2.71.1: curating Waylon Jennings put the 17 albums back on TIDAL that 2.71.0 had moved to Deezer. The other
   58 of his 75 plans stayed as they were.
 - The disks are the limit: the processors wait for them about three quarters of the time, mostly
-  for small random reads of the database. The pool scrub is PAUSED since 31 December 06:01, with Robert's approval, at 34.49%:
-  resume it with `sudo zpool scrub HDDs` when the library-wide curation is done. Pausing halved the megabytes read, but the disks
+  for small random reads of the database. The pool scrub was paused on 31 December from 06:01 to 13:21, with
+  Robert's approval, and runs again (34.49%, about a week to go). Pausing halved the megabytes read, but the disks
   stayed 72-83% busy (about 120 random reads per second each) and pages were not clearly faster. An SSD for the app data, which
   Robert plans, is what would help.
 - 2.72.2: with the scrub paused the app read 3.6 MB/s from the disks instead of 53 (one sample of 45 s each) and the disks were
@@ -71,9 +85,10 @@
   is stored without waste. 6,803 albums were queued on 31 December, about 3.4 TB, with 7.8 TB free: at least four days.
 
 ## Not verified yet
+- 2.73.0: the playlist levels ran with a real Deezer list and with Popular this week on a copy, up to the queue; the live library
+  follows no playlist yet, so no download came from one.
 - 2.72.4: that the re-check of all links has finished on the server, and that the search for better versions then replaces the
   103 files with another song and the 76 short ones. It runs only when no missing download waits.
-- After command 62563: resume the pool scrub.
 - 2.71.2: 26 albums of 30 December were checked file by file (421 songs): folders, numbers and lengths were right.
   Of three, older files carried another cover, and hybrid albums had labels of the donor album. Both are repaired
   by the library retag, which opens every file once because the stored stamps are of the old form.

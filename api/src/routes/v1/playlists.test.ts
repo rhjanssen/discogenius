@@ -11,6 +11,7 @@ import { seedAcceptedProviderTrackMatch, seedCanonicalAlbum } from "../../test-s
 const { tempDir } = prepareActiveSchemaEnv("playlists");
 const { db, dbModule } = await openActiveSchemaDb();
 const { default: playlistsRouter } = await import("./playlists.js");
+const { AlbumCommandService } = await import("../../services/music/album-command-service.js");
 const { syncFollowedPlaylists } = await import("../../services/music/playlist-service.js");
 const { streamingProviderManager } = await import("../../services/providers/index.js");
 
@@ -358,8 +359,30 @@ test("a playlist downloads its own tracks of artists you do not have, and nothin
   await syncFollowedPlaylists();
   assert.deepEqual(catalogue.fetched, [], "a track the artist does not have is looked up once");
 
+  // Now the albums: what a click on the album itself does, for each album once.
+  const monitored = () => db.prepare(`
+    SELECT DISTINCT album.title FROM LibraryAlbums chosen JOIN Albums album ON album.id = chosen.release_group_id ORDER BY album.title
+  `).pluck().all();
+  const policies = () => db.prepare(`
+    SELECT DISTINCT member.policy FROM LibraryArtists member JOIN ArtistMetadata artist ON artist.id = member.artist_metadata_id WHERE artist.mbid = ?
+  `).pluck().all(artist);
+  db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
+  await ask(MIX, "PUT", { downloadMode: "albums" });
+  await requestNewMusic(playlist);
+  assert.deepEqual(monitored(), ["First Album"], "the track came on its own before; now its album is wanted");
+  assert.deepEqual(policies(), ["none"], "the rest of the artist is not");
+  assert.equal(db.prepare("SELECT COUNT(*) FROM DownloadQueue").pluck().get(), 0, "the album brings the track");
+  await AlbumCommandService.setAlbumMonitored(album, false, { kind: "all-audio-libraries" });
+  await syncFollowedPlaylists();
+  assert.deepEqual(monitored(), [], "an album you removed stays away");
+  await ask(MIX, "PUT", { downloadMode: "off" });
+  await ask(MIX, "PUT", { downloadMode: "albums" });
+  await requestNewMusic(playlist);
+  assert.deepEqual(monitored(), [], "also when you choose albums again");
+  await ask(MIX, "PUT", { downloadMode: "tracks" });
+
   // As an import leaves it: in the library for the one track, not followed.
-  db.prepare(`INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, library_origin)
+  db.prepare(`INSERT OR IGNORE INTO LibraryArtists (library_id, artist_metadata_id, policy, library_origin)
     SELECT library.id, artist.id, 'none', 'album' FROM Libraries library, ArtistMetadata artist WHERE library.name = 'Stereo' AND artist.mbid = ?`).run(artist);
   await ask(MIX, "PUT", { downloadMode: "artists" });
   await requestNewMusic(playlist);
@@ -370,6 +393,116 @@ test("a playlist downloads its own tracks of artists you do not have, and nothin
   db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
   tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];
   await ask(MIX, "PUT", { downloadMode: "off" });
+});
+
+test("the single of a song brings the album it is on, and a compilation of all sorts of artists only the song", async () => {
+  const { requestNewMusic } = await import("../../services/music/playlist-service.js");
+  const artist = "aaaaaaaa-0000-4000-8000-000000000002";
+  const [single, album] = ["bbbbbbbb-0000-4000-8000-000000000003", "bbbbbbbb-0000-4000-8000-000000000004"];
+  const laterSingle = "bbbbbbbb-0000-4000-8000-000000000007";
+  const songs = { "Hit": "dddddddd-0000-4000-8000-000000000009", "Second hit": "dddddddd-0000-4000-8000-000000000008" };
+  const detail = (id: string, title: string, type: string, released: string, names: Array<keyof typeof songs>) => ({
+    id, title, artistid: artist, artists: catalogue.artists, type, secondarytypes: [], releasedate: released, images: [],
+    Releases: [{
+      Id: id.replace(/^b{8}/, "eeeeeeee"), Title: title, Status: "Official", Country: ["NL"], ReleaseDate: released, TrackCount: names.length,
+      Media: [{ Position: 1, Format: "Digital", Name: "" }],
+      Tracks: names.map((name, index) => ({
+        Id: id.replace(/^b{8}-0000/, `cccccccc-000${index}`), RecordingId: songs[name], ArtistId: artist, TrackName: name,
+        TrackNumber: String(index + 1), TrackPosition: index + 1, MediumNumber: 1, DurationMs: 300_000,
+      })),
+    }],
+  });
+  const group = (id: string, title: string, type: string, released: string) =>
+    ({ Id: id, Title: title, Type: type, SecondaryTypes: [], ReleaseStatuses: ["Official"], ReleaseDate: released });
+  catalogue.artists = [{
+    id: artist, artistname: "Hitmaker", sortname: "Hitmaker", type: "Group", images: [], links: [], artistaliases: [],
+    Albums: [group(single, "Hit", "Single", "2021-01-01"), group(album, "The Album", "Album", "2021-06-01"), group(laterSingle, "Second hit", "Single", "2021-09-01")],
+  }];
+  catalogue.albums[single] = detail(single, "Hit", "Single", "2021-01-01", ["Hit"]);
+  catalogue.albums[laterSingle] = detail(laterSingle, "Second hit", "Single", "2021-09-01", ["Second hit"]);
+  catalogue.albums[album] = detail(album, "The Album", "Album", "2021-06-01", ["Hit", "Second hit"]);
+  seedCanonicalAlbum(db, {
+    artistMbid: "89ad4ac3-39f7-470e-963a-56509c546377", artistName: "Various Artists",
+    releaseGroupMbid: "bbbbbbbb-0000-4000-8000-000000000005", releaseMbid: "eeeeeeee-0000-4000-8000-000000000005", title: "Now 100",
+    tracks: [{ trackMbid: "cccccccc-0000-4000-8000-000000000005", recordingMbid: "dddddddd-0000-4000-8000-000000000005", title: "One of many", position: 1 }],
+  });
+  db.exec("UPDATE Recordings SET length_ms = 300000 WHERE title = 'One of many'; DELETE FROM commands; DELETE FROM DownloadQueue");
+  seedAcceptedProviderTrackMatch(db, {
+    provider: "test-service", providerEditionId: "now", providerTrackId: "p-One of many",
+    releaseMbid: "eeeeeeee-0000-4000-8000-000000000005", trackMbid: "cccccccc-0000-4000-8000-000000000005",
+  });
+  const ofSingle = (title: string) => listed(title, "Hitmaker", { album: { providerId: `s-${title}`, title, artist: { providerId: "", name: "Hitmaker" } } });
+  tracks = () => [
+    ofSingle("Second hit"),
+    ofSingle("Hit"),
+    listed("One of many", "Somebody"),
+  ];
+  await ask(MIX, "PUT", { downloadMode: "albums" });
+  await requestNewMusic(db.prepare("SELECT id FROM Playlists WHERE list_id = 'mix:1'").pluck().get() as number);
+  assert.deepEqual(
+    db.prepare("SELECT DISTINCT album.title FROM LibraryAlbums chosen JOIN Albums album ON album.id = chosen.release_group_id").pluck().all(),
+    ["The Album"],
+  );
+  assert.deepEqual(db.prepare("SELECT provider_id FROM DownloadQueue").pluck().all(), ["p-One of many"]);
+
+  db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
+  tracks = () => [listed("Expresso Love", "Dire Straits"), listed("Skateaway", "Dire Straits")];
+  await ask(MIX, "PUT", { downloadMode: "off" });
+});
+
+test("a list Discogenius makes itself downloads too, after a search at the services", async () => {
+  const { requestNewMusic } = await import("../../services/music/playlist-service.js");
+  const POPULAR = "discogenius/mix/popular-this-week";
+  const [artist, album, track] = [mbid(0), "bbbbbbbb-0000-4000-8000-000000000006", "cccccccc-0000-4000-8000-000000000006"];
+  catalogue.artists = [{
+    id: artist, artistname: "BTS", sortname: "BTS", type: "Group", images: [], links: [], artistaliases: [],
+    Albums: [{ Id: album, Title: "Album", Type: "Album", SecondaryTypes: [], ReleaseStatuses: ["Official"], ReleaseDate: "2026-01-01" }],
+  }];
+  catalogue.albums[album] = {
+    id: album, title: "Album", artistid: artist, artists: catalogue.artists, type: "Album", secondarytypes: [], releasedate: "2026-01-01", images: [],
+    Releases: [{
+      Id: "eeeeeeee-0000-4000-8000-000000000006", Title: "Album", Status: "Official", Country: ["NL"], ReleaseDate: "2026-01-01", TrackCount: 1,
+      Media: [{ Position: 1, Format: "Digital", Name: "" }],
+      Tracks: [{ Id: track, RecordingId: mbid(2), ArtistId: artist, TrackName: "SWIM", TrackNumber: "1", TrackPosition: 1, MediumNumber: 1, DurationMs: 200_000 }],
+    }],
+  };
+  updateConfig("metadata", { enable_discovery: true });
+  db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
+  const choose = async (downloadMode: string) => {
+    assert.equal((await ask(POPULAR, "PUT", { downloadMode })).status, 200);
+    await requestNewMusic(db.prepare("SELECT id FROM Playlists WHERE list_id = 'popular-this-week'").pluck().get() as number);
+  };
+  const policies = () => db.prepare(`
+    SELECT DISTINCT member.policy FROM LibraryArtists member JOIN ArtistMetadata artist ON artist.id = member.artist_metadata_id WHERE artist.mbid = ?
+  `).pluck().all(artist);
+
+  await choose("tracks");
+  const searched = (db.prepare("SELECT payload FROM commands WHERE name = 'FindTrack'").pluck().all() as string[]).map((payload) => JSON.parse(payload));
+  assert.deepEqual(searched.map(({ canonicalTrackMbid, download }) => [canonicalTrackMbid, download.title]), [[track, "SWIM"]]);
+  assert.deepEqual(policies(), []);
+  db.exec("UPDATE commands SET status = 'failed'");
+  await choose("tracks");
+  assert.equal(db.prepare("SELECT COUNT(*) FROM commands WHERE name = 'FindTrack' AND status = 'queued'").pluck().get(), 1, "searched again after a failure");
+  await choose("albums");
+  assert.deepEqual(policies(), ["none"]);
+  const artistsWithout = async (name: string) => {
+    db.exec(`CREATE TEMP TRIGGER refuse BEFORE INSERT ON LibraryArtists
+      WHEN NEW.artist_metadata_id = (SELECT id FROM ArtistMetadata WHERE name = '${name}') BEGIN SELECT RAISE(ABORT, 'no'); END`);
+    await choose("artists");
+    db.exec("DROP TRIGGER refuse");
+  };
+  const requested = (title: string) => db.prepare("SELECT requested FROM PlaylistTracks WHERE title = ?").pluck().all(title);
+  await artistsWithout("Dire Straits");
+  assert.deepEqual(policies(), ["all"], "also when another artist of the list fails");
+  assert.deepEqual(requested("A new song"), [null], "that one is asked for again");
+  await ask(POPULAR, "DELETE");
+  db.exec("DELETE FROM LibraryArtists; DELETE FROM LibraryAlbums");
+  await artistsWithout("BTS");
+  assert.deepEqual(requested("SWIM"), [null], "also when the song itself could be downloaded");
+
+  await ask(POPULAR, "DELETE");
+  updateConfig("metadata", { enable_discovery: false });
+  db.exec("DELETE FROM commands; DELETE FROM DownloadQueue");
 });
 
 test("a followed track's album that curation monitors is wanted", async () => {

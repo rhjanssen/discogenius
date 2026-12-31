@@ -3,8 +3,8 @@ import { expectArray, expectBoolean, expectNullableString, expectNumber, expectO
 export const PLAYLIST_CATEGORIES = ["playlist", "mix", "favorite-tracks"] as const;
 export type PlaylistCategory = typeof PLAYLIST_CATEGORIES[number];
 
-/** What happens to music that is new on a followed playlist: nothing, the track is downloaded, or its artist is followed too. */
-export const PLAYLIST_DOWNLOAD_MODES = ["off", "tracks", "artists"] as const;
+/** What a followed playlist brings in: nothing, its tracks, the albums they are on, or everything of their artists. */
+export const PLAYLIST_DOWNLOAD_MODES = ["off", "tracks", "albums", "artists"] as const;
 export type PlaylistDownloadMode = typeof PLAYLIST_DOWNLOAD_MODES[number];
 
 /** `available`: in the catalogue, not wanted. `unknown`: not in the catalogue. */

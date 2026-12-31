@@ -641,11 +641,17 @@ export class ServarrMetadataService {
     // the artist row and every release-group row it owns are already current —
     // skip the whole write (artist + N album upserts) instead of rewriting rows
     // to identical values. This is the throughput fix for re-refreshes: an
-    // unchanged artist costs one hash + one indexed read, not hundreds of upserts.
+    // unchanged artist costs one hash + two indexed reads, not hundreds of upserts.
+    // Housekeeping removes the albums of an artist nobody follows and keeps the
+    // artist, so the albums must still be there.
     const contentHash = computeContentHash(artist);
     const existing = db.prepare("SELECT name, content_hash FROM ArtistMetadata WHERE mbid = ?")
       .get(artist.id) as { name: string; content_hash: string | null } | undefined;
-    if (existing?.content_hash === contentHash) {
+    const albumIds = [...new Set((artist.Albums ?? []).map(({ Id }) => Id).filter(Boolean))];
+    if (
+      existing?.content_hash === contentHash
+      && db.prepare(`SELECT COUNT(*) FROM Albums WHERE mbid IN ${SQL_JSON_LIST}`).pluck().get(jsonList(albumIds)) === albumIds.length
+    ) {
       return artist;
     }
 
