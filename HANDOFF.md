@@ -1,6 +1,12 @@
 # Handoff
 
 ## State (31 December 2026)
+- Not released yet: `readFoldersAhead` lists the folders of an artist before a rescan or `ConfigPrune` checks the files one by one.
+  Measured read-only on the live pool with files that were not in the cache: 124 ms per file one by one (871 files),
+  31 ms with 8 files at once, 47 ms after listing the folders, 19 ms after listing 8 folders at once (763 files).
+- 2.74.1 is live since 31 December 17:26. The new index took about a minute at the first start. In the first 30 minutes 39 albums were
+  imported in 37 s in the middle (83 s before) and nearly all without waiting for a turn (5 to 7 minutes before). The number of albums per
+  hour rose only by about a fifth: the disks are the limit now, 62-75% busy with everything at once.
 - 2.74.1: imports run on their own command workers. They ran on the thread of the download worker, together, although the
   documents said otherwise, so one slow read of the database stopped both imports and every download. The task workers
   no longer keep one free for them. Library-wide tasks survive a restart and the FLAC conversion makes way for lyrics and ReplayGain.

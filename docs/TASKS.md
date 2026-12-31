@@ -57,6 +57,9 @@ Status: pending | in progress | decided | revisit
 
 ## Performance and metadata refresh
 
+- pending: the watchdog of the download worker restarts all downloads for one import that hangs. Imports have their own
+  workers since 2.74.1, so it can stop only that one (`CommandWorkerPool.abortCommandAndWait`). It happened ten times in the week
+  before 31 December and not since 2.73.0.
 - pending: measure broad one/two-character search and cold track-list filters separately from selective album searches.
 - pending: profile cold statistics reads and video-update transactions during concurrent catalogue refresh after the
   Wave 2–4 read-worker and query fixes land on Primula.
