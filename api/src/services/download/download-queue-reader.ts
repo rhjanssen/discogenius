@@ -51,8 +51,12 @@ export interface WaitQueueJoinedRow {
   command_updated_at: string | null;
 }
 
-export interface QueuePageRawResult {
-  rows: WaitQueueJoinedRow[];
+/** Where a row stands in the queue; `claimed` when a command already carries it. */
+type QueueEntry = QueueCursor & { claimed: boolean };
+
+/** Which rows are on a page. `readQueueRows` has their details. */
+export interface QueuePageSelection {
+  ids: number[];
   total: number;
   limit: number;
   offset: number;
@@ -81,15 +85,13 @@ export function decodeQueueCursor(raw?: string | null): QueueCursor | null {
   }
 }
 
-/** The plan is the one a waiting download will use when it starts: curation may have
- * replaced the plan it was queued with. */
 export const WAIT_QUEUE_LIST_SQL = `
   SELECT
     dq.id,
     dq.ref_key,
     dq.media_kind,
     dq.command_name,
-    COALESCE(selected.id, dq.plan_id) AS plan_id,
+    dq.plan_id,
     dq.edition_id,
     edition.title AS edition_title,
     edition.disambiguation AS edition_disambiguation,
@@ -116,14 +118,6 @@ export const WAIT_QUEUE_LIST_SQL = `
   FROM DownloadQueue dq
   LEFT JOIN commands c ON c.id = dq.command_id
   LEFT JOIN AlbumEditions edition ON edition.id = dq.edition_id
-  LEFT JOIN LibraryEditions selected_edition
-    ON selected_edition.library_id = dq.library_id
-   AND selected_edition.edition_id = dq.edition_id
-  LEFT JOIN AcquisitionPlans selected
-    ON selected.library_id = selected_edition.library_id
-   AND selected.edition_id = selected_edition.edition_id
-   AND selected.plan_key = selected_edition.preferred_plan_key
-   AND selected.provider = dq.provider
 `;
 
 function normalizeStatusFilter(status?: string): "all" | "queued" | "started" | "empty" {
@@ -157,6 +151,17 @@ function buildFilterClauses(params: QueuePageQuery): { sql: string; bindParams: 
   };
 }
 
+/** The details of the rows on a page, in the order asked. */
+export function readQueueRows(database: Database.Database, ids: number[]): WaitQueueJoinedRow[] {
+  const byId = new Map((database.prepare(`
+    ${WAIT_QUEUE_LIST_SQL}
+    WHERE dq.id IN (SELECT value FROM json_each(?))
+  `).all(JSON.stringify(ids)) as WaitQueueJoinedRow[]).map((row) => [Number(row.id), row]));
+  const rows = ids.map((id) => byId.get(id)).filter((row): row is WaitQueueJoinedRow => row != null);
+  attachStartedCommandPayloads(database, rows);
+  return rows;
+}
+
 export function attachStartedCommandPayloads(database: Database.Database, rows: WaitQueueJoinedRow[]): void {
   const commandIds = [...new Set(
     rows
@@ -178,12 +183,10 @@ export function attachStartedCommandPayloads(database: Database.Database, rows: 
 
 function computePendingPositions(
   database: Database.Database,
-  rows: WaitQueueJoinedRow[],
+  entries: QueueEntry[],
   hasFilter: boolean,
 ): Array<[number, number]> {
-  const pendingUnclaimed = rows.filter(
-    (row) => row.command_status !== "started" && row.command_id == null,
-  );
+  const pendingUnclaimed = entries.filter((entry) => !entry.claimed);
   if (pendingUnclaimed.length === 0) {
     return [];
   }
@@ -198,14 +201,14 @@ function computePendingPositions(
       FROM DownloadQueue ahead
       WHERE ahead.command_id IS NULL
         AND (ahead.queue_order, ahead.id) <= (?, ?)
-    `).get(first.queue_order, first.id) as { pos?: number } | undefined;
+    `).get(first.o, first.i) as { pos?: number } | undefined;
     const basePos = Number(anchor?.pos || 1);
-    return pendingUnclaimed.map((row, index) => [Number(row.id), basePos + index]);
+    return pendingUnclaimed.map((entry, index) => [entry.i, basePos + index]);
   }
 
   // Filtered pages are typically small; bound per-row lookups.
   const targetRows = pendingUnclaimed.slice(0, 25);
-  const ids = targetRows.map((r) => Number(r.id));
+  const ids = targetRows.map((entry) => entry.i);
   const idPlaceholders = ids.map(() => "?").join(",");
   const posRows = database.prepare(`
     SELECT
@@ -223,14 +226,14 @@ function computePendingPositions(
   return posRows.map((row) => [Number(row.id), Number(row.queuePosition)]);
 }
 
-export function readQueuePage(database: Database.Database, params: QueuePageQuery): QueuePageRawResult {
+export function selectQueuePage(database: Database.Database, params: QueuePageQuery): QueuePageSelection {
   const limit = Math.max(1, Math.min(1000, Math.floor(Number(params.limit) || 100)));
   const offset = Math.max(0, Math.floor(Number(params.offset) || 0));
   const statusFilter = normalizeStatusFilter(params.status);
 
   if (statusFilter === "empty") {
     return {
-      rows: [],
+      ids: [],
       total: 0,
       limit,
       offset,
@@ -275,7 +278,7 @@ export function readQueuePage(database: Database.Database, params: QueuePageQuer
   }
   const total = runningCount + pendingCount;
 
-  const selectedIds: number[] = [];
+  const selected: QueueEntry[] = [];
 
   // 1. Running rows (status = 'started')
   if (statusFilter !== "queued" && runningCount > 0 && (!cursor || cursor.s === 0)) {
@@ -283,7 +286,7 @@ export function readQueuePage(database: Database.Database, params: QueuePageQuer
       ? "AND (dq.queue_order, dq.id) > (@cursorOrder, @cursorId)"
       : "";
     const runningRows = database.prepare(`
-      SELECT dq.id
+      SELECT dq.id, dq.queue_order
       FROM commands c
       JOIN DownloadQueue dq ON dq.command_id = c.id
       WHERE c.status = 'started'${filter.sql} ${runningKeyset}
@@ -293,14 +296,14 @@ export function readQueuePage(database: Database.Database, params: QueuePageQuer
       ...filter.bindParams,
       fetchLimit,
       ...(cursor ? { cursorOrder: cursor.o, cursorId: cursor.i } : { offset }),
-    }) as Array<{ id: number }>;
+    }) as Array<{ id: number; queue_order: number }>;
     for (const row of runningRows) {
-      selectedIds.push(Number(row.id));
+      selected.push({ s: 0, o: row.queue_order, i: row.id, claimed: true });
     }
   }
 
   // 2. Pending rows (unclaimed DownloadQueue rows + rare queued command rows)
-  const remaining = fetchLimit - selectedIds.length;
+  const remaining = fetchLimit - selected.length;
   if (remaining > 0 && statusFilter !== "started" && pendingCount > 0) {
     const pendingKeyset = cursor && cursor.s === 1
       ? "AND (dq.queue_order, dq.id) > (@cursorOrder, @cursorId)"
@@ -311,7 +314,7 @@ export function readQueuePage(database: Database.Database, params: QueuePageQuer
       // Common path: all pending items are unclaimed rows in DownloadQueue,
       // served directly from idx_download_queue_unclaimed_order.
       const pendingRows = database.prepare(`
-        SELECT dq.id
+        SELECT dq.id, dq.queue_order
         FROM DownloadQueue dq
         WHERE dq.command_id IS NULL${filter.sql} ${pendingKeyset}
         ORDER BY dq.queue_order ASC, dq.id ASC
@@ -320,9 +323,9 @@ export function readQueuePage(database: Database.Database, params: QueuePageQuer
         ...filter.bindParams,
         remaining,
         ...(cursor ? { cursorOrder: cursor.o, cursorId: cursor.i } : { pendingOffset }),
-      }) as Array<{ id: number }>;
+      }) as Array<{ id: number; queue_order: number }>;
       for (const row of pendingRows) {
-        selectedIds.push(Number(row.id));
+        selected.push({ s: 1, o: row.queue_order, i: row.id, claimed: false });
       }
     } else {
       const branchLimit = pendingOffset + remaining;
@@ -350,51 +353,28 @@ export function readQueuePage(database: Database.Database, params: QueuePageQuer
         ...(cursor && cursor.s === 1 ? { cursorOrder: cursor.o, cursorId: cursor.i } : {}),
       }) as Array<{ id: number; queue_order: number }>;
 
-      const merged = [...unclaimedRows, ...queuedRows].sort(
-        (a, b) => (a.queue_order - b.queue_order) || (a.id - b.id),
-      );
+      const merged = [
+        ...unclaimedRows.map((row) => ({ ...row, claimed: false })),
+        ...queuedRows.map((row) => ({ ...row, claimed: true })),
+      ].sort((a, b) => (a.queue_order - b.queue_order) || (a.id - b.id));
       for (const row of merged.slice(pendingOffset, pendingOffset + remaining)) {
-        selectedIds.push(Number(row.id));
+        selected.push({ s: 1, o: row.queue_order, i: row.id, claimed: row.claimed });
       }
     }
   }
 
-  let rows: WaitQueueJoinedRow[] = [];
-  if (selectedIds.length > 0) {
-    const idPlaceholders = selectedIds.map(() => "?").join(",");
-    const fetched = database.prepare(`
-      ${WAIT_QUEUE_LIST_SQL}
-      WHERE dq.id IN (${idPlaceholders})
-    `).all(...selectedIds) as WaitQueueJoinedRow[];
-    const byId = new Map(fetched.map((row) => [Number(row.id), row]));
-    rows = selectedIds
-      .map((id) => byId.get(id))
-      .filter((row): row is WaitQueueJoinedRow => row != null);
-  }
-
-  const hasMore = rows.length > limit;
-  const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  attachStartedCommandPayloads(database, pageRows);
-
-  const lastRow = pageRows[pageRows.length - 1];
-  const nextCursor = hasMore && lastRow
-    ? encodeQueueCursor({
-      s: lastRow.command_status === "started" ? 0 : 1,
-      o: Number(lastRow.queue_order),
-      i: Number(lastRow.id),
-    })
-    : null;
-
-  const queuePositionEntries = computePendingPositions(database, pageRows, filter.hasFilter);
+  const hasMore = selected.length > limit;
+  const page = selected.slice(0, limit);
+  const last = page.at(-1);
 
   return {
-    rows: pageRows,
+    ids: page.map((entry) => entry.i),
     total,
     limit,
     offset,
     hasMore,
-    nextCursor,
-    queuePositionEntries,
+    nextCursor: hasMore && last ? encodeQueueCursor({ s: last.s, o: last.o, i: last.i }) : null,
+    queuePositionEntries: computePendingPositions(database, page, filter.hasFilter),
   };
 }
 

@@ -14,6 +14,7 @@ import {
 import { evaluateWaitingAcquisitionPlan } from "./waiting-acquisition-plan.js";
 import type { AnyCommandBody } from "../commands/command-model.js";
 import { providerNeedsReauth } from "../providers/provider-auth-state.js";
+import { bestOfferedQuality } from "../providers/provider-offer-ranking.js";
 import { parseJsonObject } from "../../utils/json.js";
 
 export type DownloadWaitMediaKind = "album" | "track" | "video";
@@ -233,6 +234,17 @@ export function assertStereoWantNotFilledBySpatialOffer(input: DownloadWaitEnque
       if (isSpatialQualityOrOffer(offer?.quality) || isSpatialAudioVariant(offer?.providerAudioVariantId)) fail();
     }
   }
+}
+
+/**
+ * A row with a plan keeps the request, not its answer: the claim reads the
+ * tracks from the plan of that moment. Stored here, the tracks of 7,000 waiting
+ * albums took 84 MB, and every page of the queue read them along.
+ */
+function withoutPlannedTracks(input: DownloadWaitEnqueueInput): DownloadWaitEnqueueInput {
+  if (input.planId == null || !input.payload) return input;
+  const { trackOffers: _trackOffers, downloadState: _downloadState, ...payload } = input.payload;
+  return { ...input, payload, quality: input.quality ?? bestOfferedQuality(input.payload) };
 }
 
 export type ObsoleteAcquisitionWaitReason = "edition_unmonitored" | "offer_superseded";
@@ -457,13 +469,14 @@ export class DownloadWaitQueue {
     return Number(result.changes ?? 0);
   }
 
-  static enqueue(input: DownloadWaitEnqueueInput): DownloadWaitEnqueueResult {
-    const refKey = String(input.refKey || "").trim();
+  static enqueue(request: DownloadWaitEnqueueInput): DownloadWaitEnqueueResult {
+    const refKey = String(request.refKey || "").trim();
     if (!refKey) {
       throw new Error("Download wait queue requires a refKey.");
     }
 
-    assertStereoWantNotFilledBySpatialOffer(input);
+    assertStereoWantNotFilledBySpatialOffer(request);
+    const input = withoutPlannedTracks(request);
 
     const existing = this.findExistingTypedJob(input, refKey)
       ?? this.findExistingVideoJob(input)

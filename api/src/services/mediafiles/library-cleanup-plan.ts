@@ -48,6 +48,12 @@ export async function recordCleanupCandidate(inventoryId:number,file:string,root
     },"scan:cleanup-candidate");
 }
 
+/** The last completed scan that listed what a cleanup may remove. */
+export function latestCleanupInventory(): number | null {
+    return db.prepare(`SELECT id FROM commands WHERE name='RescanFolders' AND status='completed' AND json_valid(payload)
+        AND json_extract(payload,'$.rootInventory.cleanupPlanVersion')=1 ORDER BY id DESC LIMIT 1`).pluck().get() as number | undefined ?? null;
+}
+
 export function previewLibraryCleanup(inventoryId:number,options:{limit?:number;afterPath?:string}={}) {
     const limit=options.limit ?? 50,afterPath=options.afterPath ?? "";
     if (!Number.isSafeInteger(inventoryId) || inventoryId<1 || !Number.isSafeInteger(limit) || limit<1 || limit>100

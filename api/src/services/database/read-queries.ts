@@ -1,7 +1,7 @@
 import { creditedAlbums } from "../music/credited-scope.js";
 import { listLibraryMixes, readLibraryMix } from "../music/library-mixes.js";
 import { LibraryReleaseSelectionService } from "../music/library-release-selection-service.js";
-import { listMissingEditions } from "../music/missing-editions-service.js";
+import { readMissingEditions, selectMissingEditions } from "../music/missing-editions-service.js";
 import { readLibraryStats } from "../music/library-stats-reader.js";
 import { AlbumQueryService } from "../music/album-query-service.js";
 import { ArtistQueryService } from "../music/artist-query-service.js";
@@ -10,6 +10,8 @@ import { getTrackDetail, getTrackFiles, readTracks, selectTrackPage } from "../m
 import { getAlbumAssociatedVideos, getVideoDetail, getVideoFiles, listVideos } from "../music/video-query-service.js";
 import { resolveRemoteSearchLocalStatus, runLocalSearch } from "../music/search-query-service.js";
 import { DownloadQueueQueryService } from "../download/download-queue-query-service.js";
+import { latestCleanupInventory } from "../mediafiles/library-cleanup-plan.js";
+import { selectQueuePage, type QueuePageQuery } from "../download/download-queue-reader.js";
 import { getActivityPage, getActivitySummary, getCommandHistory, mapJob } from "../commands/command-history.js";
 import { CommandManager } from "../commands/command.js";
 import { CommandQueueManager, type CommandName } from "../commands/command-queue-manager.js";
@@ -30,7 +32,8 @@ import { db } from "../../database.js";
  */
 export const READ_QUERIES = {
   libraryStats: () => readLibraryStats(db),
-  missingEditions: listMissingEditions,
+  selectMissingEditions,
+  readMissingEditions,
   artists: ArtistQueryService.listArtists.bind(ArtistQueryService),
   artist: ArtistQueryService.getArtistById.bind(ArtistQueryService),
   artistAlbums: ArtistQueryService.getArtistAlbums.bind(ArtistQueryService),
@@ -54,7 +57,9 @@ export const READ_QUERIES = {
   videoFiles: getVideoFiles,
   localSearch: runLocalSearch,
   remoteSearchLocalStatus: resolveRemoteSearchLocalStatus,
-  queuePage: DownloadQueueQueryService.getQueue.bind(DownloadQueueQueryService),
+  latestCleanupInventory,
+  selectQueuePage: (params: QueuePageQuery) => selectQueuePage(db, params),
+  readQueueItems: DownloadQueueQueryService.readQueueItems.bind(DownloadQueueQueryService),
   queueHistory: DownloadQueueQueryService.getQueueHistory.bind(DownloadQueueQueryService),
   queueCounts: DownloadQueueQueryService.getQueueCounts.bind(DownloadQueueQueryService),
   activeProgress: DownloadQueueQueryService.getActiveProgress.bind(DownloadQueueQueryService),

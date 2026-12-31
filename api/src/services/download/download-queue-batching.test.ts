@@ -102,11 +102,6 @@ before(() => {
 
       const provRelease = insertProviderItem.get("tidal", "release", `pr-${i}`, `Provider Album ${i}`, `cov-${i}`, null) as { id: number };
       const edMatch = insertEditionMatch.get(provRelease.id, edition.id) as { id: number };
-      const stalePlan = db.prepare(`
-        INSERT INTO AcquisitionPlans (library_id, edition_id, provider, composition, download_mode, state, plan_key, coverage, target_track_count, planner_version, policy_hash, computed_at)
-        VALUES (?, ?, 'tidal', 'single_source', 'album', 'stale', ?, 2, 2, 1, 'h', CURRENT_TIMESTAMP)
-        RETURNING id
-      `).get(stereoLibraryId, edition.id, `stale-${i}`) as { id: number };
       const selectedPlan = seedSelectedAcquisitionPlan(db, {
         libraryEditionId: libEdition.id,
         provider: "tidal",
@@ -140,12 +135,12 @@ before(() => {
 
       const mode = i % 3;
       if (mode === 0) {
-        // Missing title, artist, cover, quality -> exercises canonical + provider batch + selected plan join.
+        // Missing title, artist, cover, quality -> exercises canonical + provider batch + plan quality.
         insertQueue.run(
           `album:${rgMbid}:stereo`,
           "album",
           "DownloadAlbum",
-          stalePlan.id,
+          selectedPlan.id,
           stereoLibraryId,
           edition.id,
           "tidal",
@@ -165,7 +160,7 @@ before(() => {
           `album:${rgMbid}:stereo:q`,
           "album",
           "DownloadAlbum",
-          stalePlan.id,
+          selectedPlan.id,
           stereoLibraryId,
           edition.id,
           "tidal",
@@ -213,7 +208,7 @@ before(() => {
   })();
 });
 
-test("WAIT_QUEUE_LIST_SQL joins SelectedAcquisitionPlans instead of running a correlated subquery", () => {
+test("WAIT_QUEUE_LIST_SQL runs no correlated subquery", () => {
   const plan = db.prepare(`EXPLAIN QUERY PLAN ${WAIT_QUEUE_LIST_SQL} WHERE dq.id IN (1, 2, 3)`).all() as Array<{ detail: string }>;
   const text = plan.map((row) => row.detail).join("\n");
   assert.doesNotMatch(text, /CORRELATED SCALAR SUBQUERY/i);
@@ -236,18 +231,14 @@ test("queue page executes a constant number of SQL queries for 10 vs 100 items a
     `Expected constant SQL query count for 10 vs 100 queue items, got ${page10.count} vs ${page100.count}`,
   );
 
-  // Mode 0: stale queued plan upgraded to selected plan, canonical title/artist & HI_RES_LOSSLESS headline resolved.
+  // Mode 0: canonical title/artist & HI_RES_LOSSLESS headline resolved.
   const albumRow0 = page100.result.items[0];
   assert.equal(albumRow0.title, "Batch Album 0");
   assert.equal(albumRow0.artist, "Batch Artist");
   assert.equal(albumRow0.quality, "HI_RES_LOSSLESS");
   assert.match(String(albumRow0.cover), /^\/media-cover\/Albums\/rg-batch-0\/cover\.jpg/);
-  const selectedPlanId0 = (db.prepare(
-    "SELECT id FROM AcquisitionPlans WHERE plan_key = 'selected-0'",
-  ).get() as { id: number }).id;
-  assert.equal(albumRow0.plan_id, selectedPlanId0);
 
-  // Mode 1: missing payload quality resolved from the selected plan headline.
+  // Mode 1: missing quality resolved from the plan headline.
   const albumRow1 = page100.result.items[1];
   assert.equal(albumRow1.quality, "HI_RES_LOSSLESS");
 

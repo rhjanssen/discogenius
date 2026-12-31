@@ -1,6 +1,6 @@
 import { leftJoinSelectedPlanSql } from "./selected-plan-sql.js";
 import { db, withSqliteWriteGate } from "../../database.js";
-import type { MissingEditionContract, MissingEditionsResponseContract, MissingReason } from "../../contracts/wanted.js";
+import type { MissingEditionContract, MissingReason } from "../../contracts/wanted.js";
 import { jsonList } from "../../utils/sql-id-list.js";
 import { CommandNames } from "../commands/command-names.js";
 import { albumCoverLocalUrl, imageContainerFromImagesColumn } from "../metadata/media-cover-service.js";
@@ -188,8 +188,11 @@ function toContract(row: MissingRow, error: string | null): MissingEditionContra
  * An edition is checked when the walk reaches it and the walk stops at a full
  * page, so the first page does not depend on the size of the library. A page
  * can hold fewer items than asked for, or none, while there are more.
+ * `readMissingEditions` has their details.
  */
-export function listMissingEditions(options: { limit: number; offset: number; includeQueued?: boolean }): MissingEditionsResponseContract {
+export function selectMissingEditions(options: { limit: number; offset: number; includeQueued?: boolean }): {
+  ids: number[]; hasMore: boolean; nextOffset: number;
+} {
   const editions = db.prepare(`
     SELECT monitored.id, ${options.includeQueued === false ? "NOT EXISTS (SELECT 1 FROM DownloadQueue waiting WHERE waiting.library_id = monitored.library_id AND waiting.edition_id = monitored.edition_id) AND" : ""}
       EXISTS (SELECT 1 ${EDITION_TRACKS} AND ${HAS_NO_FILE}) AS missing
@@ -214,19 +217,19 @@ export function listMissingEditions(options: { limit: number; offset: number; in
     position += 1;
     if (missing) found.push(id);
   }
-  const rows = loadMissingRows(found);
+  return { ids: found, hasMore, nextOffset: position };
+}
+
+export function readMissingEditions(ids: number[]): MissingEditionContract[] {
+  const rows = loadMissingRows(ids);
   const planIds = rows
     .filter((row): row is MissingRow & { plan_id: number } => row.queue_id == null && row.plan_id != null)
     .map((row) => row.plan_id);
   const lastErrors = loadLastDownloadErrors(planIds);
-  return {
-    items: rows.map((row) => toContract(
-      row,
-      row.queue_id == null && row.plan_id != null ? (lastErrors.get(row.plan_id) ?? null) : null,
-    )),
-    hasMore,
-    nextOffset: position,
-  };
+  return rows.map((row) => toContract(
+    row,
+    row.queue_id == null && row.plan_id != null ? (lastErrors.get(row.plan_id) ?? null) : null,
+  ));
 }
 
 /** Queues the download of one monitored edition in its own library. What is monitored stays as it is. */

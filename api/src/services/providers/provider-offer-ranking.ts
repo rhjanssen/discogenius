@@ -155,3 +155,15 @@ export function compareSpatialOffersByQualityThenProvider(
   const rightId = String(right.providerId ?? right.provider_id ?? "");
   return leftId.localeCompare(rightId);
 }
+
+/** The best quality among the tracks a download asks for. Its plan can be gone by the time it is history. */
+export function bestOfferedQuality(payload: Record<string, unknown> | undefined): string | null {
+  const provider = typeof payload?.provider === "string" ? payload.provider : null;
+  const offers = Array.isArray(payload?.trackOffers) ? payload.trackOffers as Array<{ quality?: unknown }> : [];
+  return offers
+    .map((offer) => typeof offer?.quality === "string" ? offer.quality.trim() : "")
+    .filter(Boolean)
+    .reduce<string | null>((best, quality) => (
+      best && providerAudioQualityRank(provider, best) >= providerAudioQualityRank(provider, quality) ? best : quality
+    ), null);
+}

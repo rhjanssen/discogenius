@@ -5,7 +5,7 @@ import fs from "fs";
 import path from "path";
 import { pipeline } from "stream";
 import { promisify } from "util";
-import { db, withSqliteWriteGate } from "../database.js";
+import { withSqliteWriteGate } from "../database.js";
 import { findLibraryFileById, findTextLibraryFileByPath } from "../services/mediafiles/library-files-query-service.js";
 import { resolveStoredLibraryPath } from "../services/mediafiles/library-paths.js";
 import {CommandNames} from "../services/commands/command-names.js";
@@ -40,21 +40,10 @@ function parseFileTypes(value: unknown): string[] | undefined {
   return undefined;
 }
 
-router.get("/cleanup/latest", (_req, res) => {
+router.get("/cleanup/latest", async (_req, res) => {
   try {
-    const rows = db.prepare(`
-      SELECT id, payload FROM commands
-      WHERE name = 'RescanFolders' AND status = 'completed'
-      ORDER BY id DESC
-      LIMIT 30
-    `).all() as Array<{ id: number; payload: string }>;
-    for (const row of rows) {
-      let body: { rootInventory?: { cleanupPlanVersion?: number } } = {};
-      try { body = JSON.parse(row.payload) as typeof body; } catch { continue; }
-      if (body.rootInventory?.cleanupPlanVersion === 1) {
-        return res.json({ inventoryCommandId: row.id });
-      }
-    }
+    const inventoryCommandId = await runRead("latestCleanupInventory");
+    if (inventoryCommandId) return res.json({ inventoryCommandId });
     res.status(404).json({ detail: "No completed library scan with a cleanup inventory. Run Scan Library Files first." });
   } catch (error: any) {
     res.status(500).json({ detail: error.message });
