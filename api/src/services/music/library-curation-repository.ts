@@ -535,6 +535,23 @@ export class LibraryCurationRepository {
         }
       }
 
+      // The main edition left, and another artist or the user still has one of the same album.
+      if (deselectedRowIds.length > 0) {
+        this.db.prepare(`
+          UPDATE LibraryEditions
+          SET representative = 1, updated_at = CURRENT_TIMESTAMP
+          WHERE id IN (
+            SELECT MIN(remaining.id)
+            FROM LibraryEditions remaining
+            JOIN AlbumEditions edition ON edition.id = remaining.edition_id
+            WHERE remaining.library_id = ?
+              AND edition.release_group_id IN ${SQL_JSON_LIST}
+            GROUP BY edition.release_group_id
+            HAVING MAX(remaining.representative) = 0
+          )
+        `).run(input.libraryId, affectedGroupsJson);
+      }
+
       if (scopesToInsert.length > 0) {
         const insertScope = this.db.prepare(`
           INSERT OR IGNORE INTO LibraryEditionScopes (

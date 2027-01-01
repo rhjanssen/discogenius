@@ -145,60 +145,57 @@ test("automatic curation unmonitors a file-owning edition the selection did not 
   }
 });
 
-test("automatic curation releases a file-owning edition the selection did not keep", async () => {
-  const folder = mkdtempSync(path.join(tmpdir(), "discogenius-library-curation-owned-"));
+test("an album keeps a main edition when the artist who brought it goes and another artist stays", async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), "discogenius-library-curation-heir-"));
   const db = new Database(path.join(folder, "test.db"));
   try {
     db.pragma("foreign_keys = ON");
     await createActiveSchema(db);
     const repository = new LibraryCurationRepository(db);
-    const libraries = repository.bootstrapDefaultLibraries({
+    const { stereoId: libraryId } = repository.bootstrapDefaultLibraries({
       stereoRoot: "/library/stereo-music",
       spatialRoot: "/library/spatial-music",
       videoRoot: "/library/music-videos",
     });
-    db.prepare("INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-a', 'Artist A')").run();
-    db.prepare("INSERT INTO Albums (id, mbid, artist_mbid, artist_metadata_id, title) VALUES (1, 'group-a', 'artist-a', 1, 'Group A')").run();
-    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (1, 'release-owned', 1, 'group-a', 'artist-a', 'Owned')").run();
-    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (2, 'release-next', 1, 'group-a', 'artist-a', 'Next')").run();
-    db.prepare("INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES (3, 'release-empty', 1, 'group-a', 'artist-a', 'Empty')").run();
-    const libraryArtistId = followArtist(db, libraries.stereoId);
-    const pass = (
-      selected: number[],
-      representative: number,
-    ) => repository.replaceAutomaticCuration({
-      libraryId: libraries.stereoId,
-      result: {
-        representativeEditionIdByReleaseGroup: new Map([[1, representative]]),
-        supplementalEditionIds: selected.filter((id) => id !== representative),
-        selectedEditionIds: selected,
-        selectedReleaseGroupIds: [1],
-        attainableUnitIds: new Set(),
-        decisions: [],
-      },
-      releaseGroupIdByReleaseId: new Map(selected.map((id) => [id, 1])),
-      scopes: selected.map((editionId) => ({ editionId, libraryArtistId, scopeType: "primary" as const })),
-      curationVersion: 1,
-    });
+    db.exec(`
+      INSERT INTO ArtistMetadata (id, mbid, name) VALUES (1, 'artist-a', 'Artist A'), (2, 'artist-b', 'Artist B');
+      INSERT INTO Albums (id, mbid, artist_mbid, artist_metadata_id, title) VALUES (1, 'group-a', 'artist-a', 1, 'Duets');
+      INSERT INTO AlbumEditions (id, mbid, release_group_id, release_group_mbid, artist_mbid, title) VALUES
+        (1, 'release-1', 1, 'group-a', 'artist-a', 'Duets'),
+        (2, 'release-2', 1, 'group-a', 'artist-a', 'Duets, extra songs');
+    `);
+    const follow = db.prepare(`
+      INSERT INTO LibraryArtists (library_id, artist_metadata_id, policy, credited_scope)
+      VALUES (?, ?, 'all', 'release_and_track_credit') RETURNING id
+    `).pluck();
+    const artistA = follow.get(libraryId, 1) as number;
+    const artistB = follow.get(libraryId, 2) as number;
+    const pass = (libraryArtistId: number, selected: number[], representative: number | null) =>
+      repository.replaceAutomaticCuration({
+        libraryId,
+        result: {
+          representativeEditionIdByReleaseGroup: new Map(representative ? [[1, representative]] : []),
+          supplementalEditionIds: selected.filter((id) => id !== representative),
+          selectedEditionIds: selected,
+          selectedReleaseGroupIds: selected.length ? [1] : [],
+          attainableUnitIds: new Set(),
+          decisions: [],
+        },
+        releaseGroupIdByReleaseId: new Map(selected.map((id) => [id, 1])),
+        scopes: selected.map((editionId) => ({ editionId, libraryArtistId, scopeType: "primary" as const })),
+        curationVersion: 1,
+        scopedLibraryArtistIds: [libraryArtistId],
+      });
+    const editions = () => db.prepare(
+      "SELECT edition_id, representative FROM LibraryEditions WHERE library_id = ? ORDER BY edition_id",
+    ).all(libraryId);
 
-    pass([1, 3], 1);
-    db.prepare("INSERT INTO Recordings (id, mbid, title) VALUES (1, 'rec-1', 'Song')").run();
-    db.prepare(`
-      INSERT INTO TrackFiles (
-        library_id, library_root, artist_metadata_id, album_edition_id, recording_id,
-        file_path, relative_path, filename, extension, file_type
-      ) VALUES (?, 'stereo', 1, 1, 1, '/library/owned.flac', 'owned.flac', 'owned.flac', 'flac', 'track')
-    `).run(libraries.stereoId);
-    pass([2], 2);
+    pass(artistB, [2], 2);
+    pass(artistA, [1], 1);
+    assert.deepEqual(editions(), [{ edition_id: 1, representative: 1 }, { edition_id: 2, representative: 0 }]);
 
-    assert.deepEqual(db.prepare(`
-      SELECT edition_id, representative
-      FROM LibraryEditions
-      WHERE library_id = ?
-      ORDER BY edition_id
-    `).all(libraries.stereoId), [
-      { edition_id: 2, representative: 1 },
-    ]);
+    pass(artistA, [], null);
+    assert.deepEqual(editions(), [{ edition_id: 2, representative: 1 }]);
   } finally {
     db.close();
     rmSync(folder, { recursive: true, force: true });
