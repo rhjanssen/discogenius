@@ -1,7 +1,7 @@
 import path from "node:path";
 import fs from "node:fs";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
+import { MEDIA_FILE_EXTENSIONS, SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
 import { inspectInventorySidecar } from "./inventory-sidecars.js";
 import { linkedLibraryPathExists } from "./linked-library-path.js";
@@ -14,7 +14,9 @@ export type CleanupCandidate = {file_path:string;root_path:string;source_identit
 /** Playlists of the user, and the ones Discogenius writes, belong to no album. */
 const PLAYLIST_EXTENSIONS = new Set([".m3u", ".m3u8", ".pls", ".wpl", ".zpl", ".xspf"]);
 function protectedPath(file:string): boolean {
-    return PLAYLIST_EXTENSIONS.has(path.extname(file).toLowerCase()) || linkedLibraryPathExists(file) || Boolean(db.prepare(
+    const extension = path.extname(file).toLowerCase();
+    if (MEDIA_FILE_EXTENSIONS.has(extension) && !SUPPORTED_IMPORT_EXTENSIONS.has(extension)) return true;
+    return PLAYLIST_EXTENSIONS.has(extension) || linkedLibraryPathExists(file) || Boolean(db.prepare(
         "SELECT 1 FROM UnmappedFiles WHERE file_path IN (SELECT value FROM json_each(?)) LIMIT 1",
     ).get(JSON.stringify(unicodeSpellings(file))));
 }

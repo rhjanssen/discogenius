@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ByteVector,
+  FileAccessMode,
   File as TagLibFile,
   Id3v2FrameClassType,
   Id3v2FrameIdentifiers,
@@ -351,6 +352,30 @@ function withTagLibFile<T>(
   }
 }
 
+/** An empty padding block right after STREAMINFO, which always comes first and has a fixed size. */
+function addFlacPadding(filePath: string): void {
+  withTagLibFile(filePath, (file) => {
+    file.mode = FileAccessMode.Write;
+    file.insert(ByteVector.fromByteArray(new Uint8Array([1, 0, 0, 4, 0, 0, 0, 0])), file.find(ByteVector.fromString("fLaC", StringType.Latin1)) + 42, 0);
+  });
+}
+
+function changeWithTagLib(filePath: string, change: (file: TagLibFile) => void): void {
+  const write = () => withTagLibFile(filePath, (file) => {
+    change(file);
+    file.save();
+  });
+  try {
+    write();
+  } catch (error) {
+    // The library fills the space that shorter FLAC tags leave with padding, and a padding block
+    // takes four bytes at least. One to three spare bytes make it fail before it writes anything.
+    if (extensionOf(filePath) !== ".flac" || !/^Argument out of range size /u.test(errorText(error))) throw error;
+    addFlacPadding(filePath);
+    write();
+  }
+}
+
 function userTextFrames(tag: Id3v2Tag): Id3v2UserTextInformationFrame[] {
   return tag.getFramesByClassType<Id3v2UserTextInformationFrame>(
     Id3v2FrameClassType.UserTextInformationFrame,
@@ -619,7 +644,7 @@ function writeTagLibValues(
   removeKeys: string[],
 ): void {
   const extension = extensionOf(filePath);
-  withTagLibFile(filePath, (file) => {
+  changeWithTagLib(filePath, (file) => {
     // TagLib creates default tags in memory. Do not introduce an ID3v1 tag
     // that was absent on disk, or scrub verification sees a new legacy tag.
     if (removeKeys.includes("ID3v1") || !(file.tagTypesOnDisk & TagTypes.Id3v1)) file.removeTags(TagTypes.Id3v1);
@@ -650,7 +675,6 @@ function writeTagLibValues(
         if (value) setMp4Value(tag, key, value);
       }
     }
-    file.save();
   });
 }
 
@@ -893,12 +917,11 @@ function verifyCoverBytes(file: TagLibFile, expected: Buffer): void {
 }
 
 function writeCoverWithTagLib(filePath: string, coverPath: string): void {
-  withTagLibFile(filePath, (file) => {
+  changeWithTagLib(filePath, (file) => {
     const picture = Picture.fromPath(coverPath);
     picture.type = PictureType.FrontCover;
     picture.description = "Cover (front)";
     file.tag.pictures = [picture];
-    file.save();
   });
 }
 
@@ -1412,7 +1435,7 @@ export async function clearMediaTagsWithTagLib(
 }
 
 function clearTagsOn(filePath: string): void {
-  withTagLibFile(filePath, (file) => {
+  changeWithTagLib(filePath, (file) => {
     const pictures = file.tag.pictures.map((picture) => {
       const copy = Picture.fromFullData(
         picture.data,
@@ -1425,7 +1448,6 @@ function clearTagsOn(filePath: string): void {
     });
     file.tag.clear();
     file.tag.pictures = pictures;
-    file.save();
   });
 }
 
@@ -1658,13 +1680,12 @@ export async function carryMediaTags(sourcePath: string, flacPath: string): Prom
     : await readPicturesWithMusicMetadata(sourcePath);
   if (fields.size === 0 && pictures.length === 0) return;
   await rewriteMediaCopy(flacPath, async (workingPath) => {
-    withTagLibFile(workingPath, (file) => {
+    changeWithTagLib(workingPath, (file) => {
       const tag = file.getTag(TagTypes.Xiph, true) as XiphComment;
       for (const [field, values] of fields) tag.setFieldAsStrings(field, ...values);
       // FlacFile stores pictures as METADATA_BLOCK_PICTURE blocks, not Xiph comments.
       file.tag.pictures = pictures.map((picture) =>
         Picture.fromFullData(ByteVector.fromByteArray(picture.data), picture.type, picture.mimeType, picture.description));
-      file.save();
     });
     return true;
   });

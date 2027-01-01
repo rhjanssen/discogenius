@@ -7,6 +7,7 @@ import {
   type MediaCoverEntity,
   type PreloadedMediaCoverSidecarLinks,
 } from "../metadata/media-cover-service.js";
+import { MEDIA_FILE_EXTENSIONS } from "./import-discovery.js";
 import { classifyUnmonitoredFiles } from "./unmonitored-file-policy.js";
 import crypto from "crypto";
 import fs from "fs";
@@ -4162,11 +4163,6 @@ export class LibraryFilesService {
     return { deleted, missing, errors };
   }
 
-  private static readonly LEFTOVER_MEDIA_EXTENSIONS = new Set([
-    ".flac", ".alac", ".wav", ".aiff", ".mp3", ".m4a", ".aac", ".ogg", ".opus",
-    ".wma", ".ape", ".mp2", ".mp4", ".m4v", ".mkv", ".mov", ".webm",
-  ]);
-
   private static directoryHasMonitoredAudio(directory: string): boolean {
     const caseInsensitive = process.platform === "win32" || isCaseInsensitivePath(directory);
     const normalizedDir = normalizeComparablePath(directory, caseInsensitive);
@@ -4306,7 +4302,7 @@ export class LibraryFilesService {
   }
 
   private static isMediaFile(name: string): boolean {
-    return this.LEFTOVER_MEDIA_EXTENSIONS.has(path.extname(name).toLowerCase());
+    return MEDIA_FILE_EXTENSIONS.has(path.extname(name).toLowerCase());
   }
 
   /** Album folders with a registered cover or lyrics, and no music or video any more. */

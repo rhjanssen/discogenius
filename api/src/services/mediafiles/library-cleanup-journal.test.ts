@@ -218,6 +218,14 @@ test("cleanup never offers a playlist file for removal",async()=>{
     await recordCleanupCandidate(inventoryId,playlist,root,[playlist],()=>{});
     assert.equal(database.db.prepare("SELECT COUNT(*) FROM LibraryCleanupCandidates WHERE file_path=?").pluck().get(playlist),0);
 });
+test("cleanup keeps music that cannot be imported, also when an earlier scan listed it",async()=>{
+    const {previewLibraryCleanup}=await import("./library-cleanup-plan.js");
+    const song=path.join(root,"Rip.wv");fs.renameSync(file,song);
+    database.db.prepare("UPDATE LibraryCleanupCandidates SET file_path=?,reason='unowned' WHERE file_path=?").run(song,file);
+    assert.equal(previewLibraryCleanup(inventoryId).entries[0].eligible,false);
+    await assert.rejects(journal.prepare({inventoryCommandId:inventoryId,filePath:song,rootPath:root}),/Applicable media/);
+    assert.equal(fs.existsSync(song),true);
+});
 test("cleanup preview is bounded by a stable path cursor and cascades with inventory history",async()=>{
     const {recordCleanupCandidate,previewLibraryCleanup}=await import("./library-cleanup-plan.js");
     const extra=path.join(root,"another.json");fs.writeFileSync(extra,"extra");

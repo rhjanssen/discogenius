@@ -594,6 +594,35 @@ test("TagLib rewrites FLAC/MP3 tags in place when padding fits and keeps audio i
   }
 });
 
+test("FLAC tags are saved for every number of spare bytes they leave", { skip: !hasFfmpeg }, async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-taglib-spare-"));
+  try {
+    const tagged = path.join(tempDir, "tagged.flac");
+    generateAudio(tagged, ["-c:a", "flac"]);
+    const beforeHash = decodedAudioHash(tagged);
+    assert.equal((await writeMediaTagsWithTagLib(tagged, { title: "T" })).success, true);
+    const header = fs.readFileSync(tagged);
+    let padding = 0;
+    for (let at = 4, last = false; !last; at += 4 + header.readUIntBE(at + 1, 3)) {
+      last = header[at] >= 0x80;
+      if ((header[at] & 0x7f) === 1) padding = 4 + header.readUIntBE(at + 1, 3);
+    }
+    assert.ok(padding > 10);
+    for (let extra = padding - 6; extra <= padding + 2; extra++) {
+      const filePath = path.join(tempDir, `${extra}.flac`);
+      fs.copyFileSync(tagged, filePath);
+      const title = "T".repeat(1 + extra);
+      const result = await writeMediaTagsWithTagLib(filePath, { title });
+      assert.equal(result.success, true, `${extra}: ${result.error}`);
+      const file = TagLibFile.createFromPath(filePath, undefined, ReadStyle.None);
+      try { assert.equal(file.tag.title, title); } finally { file.dispose(); }
+      assert.equal(decodedAudioHash(filePath), beforeHash, `${extra}: audio changed`);
+    }
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("a killed in-place MP4 tail write restores the original file on startup", { skip: !hasFfmpeg }, async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "discogenius-mp4-tail-crash-"));
   const filePath = path.join(tempDir, "mdat-first.m4a");

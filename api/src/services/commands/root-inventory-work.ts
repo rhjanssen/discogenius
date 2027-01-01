@@ -7,7 +7,7 @@ import { db, withSqliteWriteGate } from "../../database.js";
 import { SUPPORTED_IMPORT_EXTENSIONS } from "../mediafiles/import-discovery.js";
 import { distinctLibraryRoots, isReservedLibraryDirectory, libraryRootKeyForFile } from "../mediafiles/library-paths.js";
 import { getConfigSection } from "../config/config.js";
-import { removeEmptyParents } from "../mediafiles/library-files.js";
+import { LibraryFilesService, removeEmptyParents } from "../mediafiles/library-files.js";
 import { ABANDONED_AGE_MS, isMediaRewriteTemporaryName, removeAbandonedRewrite } from "../mediafiles/media-file-rewrite.js";
 import { readFoldersAhead } from "../mediafiles/path-utils.js";
 import { registerUnmappedMedia } from "../mediafiles/library-scan-root-review.js";
@@ -123,6 +123,8 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
         UNION ALL SELECT 1 FROM LyricFiles WHERE file_path = ?
         UNION ALL SELECT 1 FROM ExtraFiles WHERE file_path = ? LIMIT 1`);
     const reviewed = db.prepare("SELECT 1 FROM UnmappedFiles WHERE file_path = ?");
+    const ofAlbum = db.prepare(`SELECT 1 FROM MetadataFiles WHERE file_path = ? AND canonical_release_group_mbid IS NOT NULL
+        UNION ALL SELECT 1 FROM LyricFiles WHERE file_path = ? LIMIT 1`);
     const started = performance.now();
     let processed = 0;
     while (processed < 500 && performance.now() - started < 15_000) {
@@ -140,12 +142,22 @@ export async function runRootInventoryWorkUnit(job: CommandModelOf<"RescanFolder
                 processed++;
                 continue;
             }
-            const entries = fs.readdirSync(next.directory, { withFileTypes: true });
-            if (entries.length === 0 && next.directory !== root.path && getConfigSection("monitoring").remove_stray_files
+            let entries = fs.readdirSync(next.directory, { withFileTypes: true });
+            if (next.directory !== root.path && getConfigSection("monitoring").remove_stray_files
                 && Date.now() - fs.statSync(next.directory).mtimeMs > ABANDONED_AGE_MS) {
-                removeEmptyParents(next.directory, root.path);
-                processed++;
-                continue;
+                if (entries.length === 0) {
+                    removeEmptyParents(next.directory, root.path);
+                    processed++;
+                    continue;
+                }
+                // Curation only visits followed artists, so nobody else clears these.
+                if (entries.every(entry => entry.isFile())
+                    && entries.some(entry => ofAlbum.get(path.join(next.directory, entry.name), path.join(next.directory, entry.name)))) {
+                    await LibraryFilesService.pruneLeftoversInEditionDirectories(
+                        new Map([[next.directory, { directory: next.directory, libraryRoot: root.path }]]));
+                    if (!fs.existsSync(next.directory)) { processed++; continue; }
+                    entries = fs.readdirSync(next.directory, { withFileTypes: true });
+                }
             }
             assertDirectory(next.directory, root.path, identity, state.rootIdentities?.[next.root]);
             const files: string[] = [];
