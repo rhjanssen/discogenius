@@ -1,7 +1,7 @@
 import path from "node:path";
 import fs from "node:fs";
 import { db, withSqliteWriteGate } from "../../database.js";
-import { SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
+import { MEDIA_FILE_EXTENSIONS, SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
 import { inspectInventorySidecar } from "./inventory-sidecars.js";
 import { linkedLibraryPathExists } from "./linked-library-path.js";
@@ -20,8 +20,10 @@ function protectedPath(file:string): boolean {
 }
 function classify(file:string,root:string,siblings:string[]): Reason | undefined {
     if (protectedPath(file) || isMediaRewriteTemporaryName(path.basename(file))) return undefined;
-    if (SUPPORTED_IMPORT_EXTENSIONS.has(path.extname(file).toLowerCase())) {
+    const extension = path.extname(file).toLowerCase();
+    if (MEDIA_FILE_EXTENSIONS.has(extension)) {
         if (fs.lstatSync(file).size === 0) return "unowned";
+        if (!SUPPORTED_IMPORT_EXTENSIONS.has(extension)) return undefined;
         throw new Error(`Applicable media was not registered during inventory: ${file}`);
     }
     const decision=inspectInventorySidecar(file,root,siblings);

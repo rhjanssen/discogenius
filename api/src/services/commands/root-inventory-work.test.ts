@@ -293,7 +293,9 @@ test("a registered cover leaves with the music of its album, also when nobody fo
     };
     const left = cover("Brahms/Symphonies", "album-1"), artist = cover("Artist", null);
     const owned = cover("Artist/Album", "album-2"); wav(path.join(root, "Artist", "Album", "01 Song.wav"));
-    for (const file of [left, artist, owned]) fs.utimesSync(path.dirname(file), old, old);
+    const kept = ["Aiff", "Transport", "Wavpack"].map((name) => cover(`Kinds/${name}`, `album-${name}`));
+    [".aif", ".ts", ".wv"].forEach((kind, index) => fs.writeFileSync(path.join(path.dirname(kept[index]), `Song${kind}`), "music"));
+    for (const file of [left, artist, owned, ...kept]) fs.utimesSync(path.dirname(file), old, old);
 
     await finish();
     assert.equal(fs.existsSync(left), true, "stray files stay while the setting is off");
@@ -301,8 +303,10 @@ test("a registered cover leaves with the music of its album, also when nobody fo
     config.updateConfig("monitoring", { remove_stray_files: true });
     try { await finish(); } finally { config.updateConfig("monitoring", { remove_stray_files: false }); }
     assert.equal(fs.existsSync(path.join(root, "Brahms")), false);
-    assert.deepEqual(database.db.prepare("SELECT file_path FROM MetadataFiles ORDER BY file_path").pluck().all(), [owned, artist].sort());
-    assert.equal(fs.existsSync(owned) && fs.existsSync(artist), true);
+    assert.deepEqual(database.db.prepare("SELECT file_path FROM MetadataFiles ORDER BY file_path").pluck().all(), [owned, artist, ...kept].sort());
+    assert.deepEqual([owned, artist, ...kept].filter((file) => !fs.existsSync(file)), []);
+    assert.deepEqual(kept.map((file) => fs.readdirSync(path.dirname(file)).length), [2, 2, 2]);
+    assert.deepEqual(database.db.prepare("SELECT file_path FROM LibraryCleanupCandidates WHERE file_path LIKE '%Kinds%'").all(), []);
     database.db.prepare("DELETE FROM MetadataFiles").run();
 });
 

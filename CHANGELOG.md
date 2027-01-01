@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 - A cover or lyrics that an album without music left behind also goes when nobody follows the artist. "Remove stray files" did that for
   files it did not know, and curation for followed artists only.
+- "Remove stray files" leaves music alone that cannot be imported, such as WavPack, DSD and AVI files. It saw them as strays.
 - Some FLAC files never got their tags: when the new tags were one to three bytes shorter than the space for them, writing failed.
 - Choosing the albums of an artist failed every time when the main edition of a shared album went and another artist still had
   an edition of it. That edition now becomes the main one.
