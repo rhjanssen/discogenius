@@ -4,22 +4,25 @@ What changed per version is in `CHANGELOG.md`; the backlog is `docs/TASKS.md`. T
 
 ## State (1 January 2027)
 - Branch `agent/next` holds `main` plus this note. Nothing is half done in the code.
-- 2.74.5 is live since 31 December 23:54 (no snapshot left). The live server downloads, imports and cleans up by itself; nobody has to start the steps below unless it says so.
-- 585 of 610 artists, 13,497 of 22,888 albums and 210,053 of 319,315 songs were there at 22:40. About 80 albums per hour come in, so the
-  missing ones take about five days more.
+- 2.74.6 is live since 1 January 11:03 (no snapshot left). The server keeps 2.74.6 and the previous version 2.74.5 as images.
+- **Robert, 1 January: pause until the albums are downloaded.** Then process and check everything (below). The live server downloads and
+  imports by itself meanwhile.
+- 585 of 610 artists, 14,063 of 22,839 albums and 218,085 of 316,223 songs were there at 11:06, with 7,828 downloads queued. At 650 songs
+  per hour (measured over the last ten hours) that takes until about 7 January.
 
 ## Live library round
 Done: refresh, curation of all artists, removal of unmonitored and stray files switched on, queue rebuilt.
 
 Goes on by itself, in this order:
-1. `CleanupLibrary` waits for the imports. The rescan before it (command 62983, 1 January 01:00) found one stray file in the whole library.
-2. Missing downloads.
-3. `CheckUpgrades` skips itself until no missing download waits. It then replaces 103 files that hold another song and 75 that are cut off.
+1. Missing downloads.
+2. `CheckUpgrades` skips itself until no missing download waits. It then replaces 103 files that hold another song and 75 that are cut off.
    Check afterwards that they are gone.
-4. Queued: rename (62985), ALAC to FLAC (59644), ReplayGain (59769), lyrics (59991).
+3. Queued: rename (62985), ALAC to FLAC (59644), ReplayGain (59769), lyrics (59991).
 
 To do by hand:
-- **Before 12 January:** compare the recycle bin with the library and restore what no service offers any more.
+- **Before 11 January:** compare the recycle bin (`/library/stereo-music/.discogenius-recycle`, one folder per day) with the library and
+  restore what no service offers any more. Robert keeps it at 14 days. The folder of 27 December (over 15,000 files) goes on 11 January,
+  that of 29 December (the files that were moved too coarsely) on 13 January.
 - After the rename and the conversion: `POST /api/v1/retag/library`, once. It also repairs the labels and covers of older hybrid albums.
 - Then: start the server apps that were stopped for the round, turn the periodic Plex scan on, compare Plex and Jellyfin and repair.
 - Then the one-off check of the whole library (plan in `docs/TASKS.md`).
@@ -43,6 +46,9 @@ To do by hand:
 - A YouTube Music login copied from Chrome ended after two hours. Whether one from Firefox lasts is not known.
 - "Album metadata refresh failed … AcquisitionPlanInUseError" during an import is an expected deferral. `[write-profile]` and "hold budget
   exceeded" are timings, not errors.
+
+- `CleanupLibrary` (63774) ended as failed: the one stray file of the last scan had changed since. The next scan lists it again if it is still there.
+- The next scan removes the folders of Brahms, Britten, Стравинский and Чайковский that hold only a cover; then close #357.
 
 ## Not verified
 - The levels of a followed playlist ran with a real list on a copy, up to the queue. The live library follows no playlist yet.
