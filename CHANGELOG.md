@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- A cover or lyrics that an album without music left behind also goes when nobody follows the artist. "Remove stray files" did that for
+  files it did not know, and curation for followed artists only.
+
 ## [2.74.5] - 2026-12-31
 
 ### Fixed

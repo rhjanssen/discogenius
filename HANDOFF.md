@@ -12,8 +12,7 @@ What changed per version is in `CHANGELOG.md`; the backlog is `docs/TASKS.md`. T
 Done: refresh, curation of all artists, removal of unmonitored and stray files switched on, queue rebuilt.
 
 Goes on by itself, in this order:
-1. The rescan (command 62983) lists every file, then `CleanupLibrary` runs. **Issue 357:** the four artist folders with only a `cover.jpg`
-   (Brahms, Britten, Stravinsky and Tchaikovsky in their old spelling) should be gone after it. Check that, then close the issue.
+1. `CleanupLibrary` waits for the imports. The rescan before it (command 62983, 1 January 01:00) found one stray file in the whole library.
 2. Missing downloads.
 3. `CheckUpgrades` skips itself until no missing download waits. It then replaces 103 files that hold another song and 75 that are cut off.
    Check afterwards that they are gone.

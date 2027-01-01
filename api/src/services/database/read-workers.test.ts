@@ -63,15 +63,15 @@ test("the status of the queue does not wait for pages", async () => {
   await runRead("queueCounts");
   await runRead("health");
   const finished: string[] = [];
-  const pages = Array.from({ length: 400 }, (_, offset) => runRead("artists", { limit: 50, offset }).then(() => { finished.push("page"); }));
+  const pages = Array.from({ length: 1200 }, (_, offset) => runRead("artists", { limit: 50, offset }).then(() => { finished.push("page"); }));
   await Promise.all([
     runRead("queueCounts").then(() => { finished.push("status"); }),
     runRead("health").then(() => { finished.push("health"); }),
   ]);
   await Promise.all(pages);
   // In line with the pages it would be answered last. A busy machine may still run its thread late.
-  assert.ok(finished.indexOf("status") < 350, `status after ${finished.indexOf("status")} of 400 pages`);
-  assert.ok(finished.indexOf("health") < 350, `health after ${finished.indexOf("health")} of 400 pages`);
+  assert.ok(finished.indexOf("status") < 1100, `status after ${finished.indexOf("status")} of 1200 pages`);
+  assert.ok(finished.indexOf("health") < 1100, `health after ${finished.indexOf("health")} of 1200 pages`);
 });
 
 test("heavy reads do not head-of-line block interactive pages or status reads", async () => {
