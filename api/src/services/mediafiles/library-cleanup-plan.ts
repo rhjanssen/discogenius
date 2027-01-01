@@ -14,16 +14,16 @@ export type CleanupCandidate = {file_path:string;root_path:string;source_identit
 /** Playlists of the user, and the ones Discogenius writes, belong to no album. */
 const PLAYLIST_EXTENSIONS = new Set([".m3u", ".m3u8", ".pls", ".wpl", ".zpl", ".xspf"]);
 function protectedPath(file:string): boolean {
-    return PLAYLIST_EXTENSIONS.has(path.extname(file).toLowerCase()) || linkedLibraryPathExists(file) || Boolean(db.prepare(
+    const extension = path.extname(file).toLowerCase();
+    if (MEDIA_FILE_EXTENSIONS.has(extension) && !SUPPORTED_IMPORT_EXTENSIONS.has(extension)) return true;
+    return PLAYLIST_EXTENSIONS.has(extension) || linkedLibraryPathExists(file) || Boolean(db.prepare(
         "SELECT 1 FROM UnmappedFiles WHERE file_path IN (SELECT value FROM json_each(?)) LIMIT 1",
     ).get(JSON.stringify(unicodeSpellings(file))));
 }
 function classify(file:string,root:string,siblings:string[]): Reason | undefined {
     if (protectedPath(file) || isMediaRewriteTemporaryName(path.basename(file))) return undefined;
-    const extension = path.extname(file).toLowerCase();
-    if (MEDIA_FILE_EXTENSIONS.has(extension)) {
+    if (SUPPORTED_IMPORT_EXTENSIONS.has(path.extname(file).toLowerCase())) {
         if (fs.lstatSync(file).size === 0) return "unowned";
-        if (!SUPPORTED_IMPORT_EXTENSIONS.has(extension)) return undefined;
         throw new Error(`Applicable media was not registered during inventory: ${file}`);
     }
     const decision=inspectInventorySidecar(file,root,siblings);

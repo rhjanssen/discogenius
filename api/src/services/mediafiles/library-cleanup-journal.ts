@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { db, withSqliteWriteGate } from "../../database.js";
 import { scanConfigRevision } from "../commands/scan-config-revision.js";
 import type { RescanFoldersCommand, RootInventoryCheckpoint, ScanWorkCheckpoint } from "../commands/command-bodies.js";
-import { SUPPORTED_IMPORT_EXTENSIONS } from "./import-discovery.js";
+import { MEDIA_FILE_EXTENSIONS } from "./import-discovery.js";
 import { distinctLibraryRoots, isReservedLibraryDirectory } from "./library-paths.js";
 import { isMediaRewriteTemporaryName } from "./media-file-rewrite.js";
 import { moveFileNoOverwrite } from "./path-utils.js";
@@ -105,7 +105,7 @@ export class LibraryCleanupJournal {
         const reviewed = review(source);
         if (options.discardReviewId !== undefined && (!Number.isSafeInteger(options.discardReviewId) || options.discardReviewId < 1
             || reviewed?.id !== options.discardReviewId)) throw new Error("Explicit review disposition does not match the file");
-        if (options.discardReviewId === undefined && SUPPORTED_IMPORT_EXTENSIONS.has(path.extname(source).toLowerCase())
+        if (options.discardReviewId === undefined && MEDIA_FILE_EXTENSIONS.has(path.extname(source).toLowerCase())
             && fs.lstatSync(source).size > 0) {
             throw new Error("Applicable media must be identified or registered for review before cleanup");
         }
